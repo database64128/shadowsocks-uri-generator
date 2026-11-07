@@ -635,6 +635,8 @@ namespace ShadowsocksUriGenerator.Data
         public static async Task<(Nodes nodes, string? errMsg)> LoadNodesAsync(CancellationToken cancellationToken = default)
         {
             var (nodes, errMsg) = await FileHelper.LoadJsonAsync("Nodes.json", DataJsonSerializerContext.Default.Nodes, cancellationToken);
+            if (errMsg is null && (nodes.Version < 0 || nodes.Version > DefaultVersion))
+                return (nodes, $"Error: unsupported Nodes.json version {nodes.Version}; supported versions are 0 through {DefaultVersion}.");
             if (errMsg is null && nodes.Version != DefaultVersion)
             {
                 nodes.UpdateNodes();
@@ -660,6 +662,9 @@ namespace ShadowsocksUriGenerator.Data
         /// </summary>
         public void UpdateNodes()
         {
+            if (Version < 0 || Version > DefaultVersion)
+                throw new InvalidDataException($"Unsupported nodes version {Version}; supported versions are 0 through {DefaultVersion}.");
+
             switch (Version)
             {
                 case 0: // generate UUID for each node
