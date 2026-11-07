@@ -5,9 +5,6 @@ using ShadowsocksUriGenerator.Services;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-[ApiController]
-[ApiConventionType(typeof(DefaultApiConventions))]
-[Route("sip008")]
 public class SIP008Controller(ILogger<SIP008Controller> logger, DataService dataService) : OnlineConfigControllerBase(logger, dataService)
 {
 
@@ -44,6 +41,7 @@ public class SIP008Controller(ILogger<SIP008Controller> logger, DataService data
     ///     }
     ///
     /// </remarks>
+    /// <param name="httpContext">The current HTTP request context.</param>
     /// <param name="id">User ID.</param>
     /// <param name="tag">Select nodes that contain all tags in this array.</param>
     /// <param name="group">Select nodes from groups in this array.</param>
@@ -54,18 +52,14 @@ public class SIP008Controller(ILogger<SIP008Controller> logger, DataService data
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    [HttpGet("{id}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<SIP008Config> GetByUserId(string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool sortByName)
+    public IResult GetByUserId(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool? sortByName)
     {
-        if (!TryGetUserEntry(id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
+        if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(DataService.UsersData, DataService.NodesData, group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName)
+        if (sortByName == true)
             servers = servers.OrderBy(x => x.Name);
 
         var resp = new SIP008Config()
@@ -77,6 +71,6 @@ public class SIP008Controller(ILogger<SIP008Controller> logger, DataService data
             Servers = servers.Select(x => new SIP008Server(x)),
         };
 
-        return new JsonResult(resp, JsonHelper.APISnakeCaseJsonSerializerOptions);
+        return Results.Json(resp, JsonHelper.APISnakeCaseJsonSerializerOptions);
     }
 }

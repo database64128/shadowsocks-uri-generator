@@ -4,9 +4,6 @@ using ShadowsocksUriGenerator.Services;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-[ApiController]
-[ApiConventionType(typeof(DefaultApiConventions))]
-[Route("ooc/v1")]
 public class OOCv1Controller(ILogger<OOCv1Controller> logger, DataService dataService) : OnlineConfigControllerBase(logger, dataService)
 {
 
@@ -42,6 +39,7 @@ public class OOCv1Controller(ILogger<OOCv1Controller> logger, DataService dataSe
     ///     }
     ///
     /// </remarks>
+    /// <param name="httpContext">The current HTTP request context.</param>
     /// <param name="id">User ID.</param>
     /// <param name="tag">Select nodes that contain all tags in this array.</param>
     /// <param name="group">Select nodes from groups in this array.</param>
@@ -52,26 +50,22 @@ public class OOCv1Controller(ILogger<OOCv1Controller> logger, DataService dataSe
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    [HttpGet("{id}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<OOCv1ShadowsocksConfig> GetByUserId(string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool sortByName)
+    public IResult GetByUserId(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool? sortByName)
     {
-        if (!TryGetUserEntry(id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
+        if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(DataService.UsersData, DataService.NodesData, group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName)
+        if (sortByName == true)
             servers = servers.OrderBy(x => x.Name);
 
-        return new OOCv1ShadowsocksConfig()
+        return Results.Ok(new OOCv1ShadowsocksConfig()
         {
             Username = username,
             BytesUsed = user.BytesUsed > 0UL ? user.BytesUsed : null,
             BytesRemaining = user.BytesRemaining > 0UL ? user.BytesRemaining : null,
             Shadowsocks = servers.Select(x => new OOCv1ShadowsocksServer(x)),
-        };
+        });
     }
 }

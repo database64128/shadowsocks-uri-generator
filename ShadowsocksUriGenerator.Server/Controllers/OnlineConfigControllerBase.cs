@@ -1,5 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using ShadowsocksUriGenerator.Data;
+﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
 using System.Diagnostics.CodeAnalysis;
@@ -7,11 +6,12 @@ using System.Net;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-public abstract partial class OnlineConfigControllerBase(ILogger logger, DataService dataService) : ControllerBase
+public abstract partial class OnlineConfigControllerBase(ILogger logger, DataService dataService)
 {
     protected DataService DataService => dataService;
 
     protected bool TryGetUserEntry(
+        HttpContext httpContext,
         string id,
         string[] group,
         string[] groupOwner,
@@ -20,7 +20,7 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger, DataSer
         [NotNullWhen(true)] out User? user,
         [NotNullWhen(true)] out string[]? targetGroupOwnerIds,
         [NotNullWhen(true)] out string[]? targetNodeOwnerIds,
-        [NotNullWhen(false)] out ObjectResult? objectResult)
+        [NotNullWhen(false)] out IResult? objectResult)
     {
         username = "";
         user = null;
@@ -30,7 +30,7 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger, DataSer
 
         if (!dataService.UsersData.TryGetUserById(id, out var userEntry))
         {
-            objectResult = NotFound($"User ID {id} doesn't exist.");
+            objectResult = Results.Text($"User ID {id} doesn't exist.", statusCode: StatusCodes.Status404NotFound);
             return false;
         }
 
@@ -39,28 +39,28 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger, DataSer
 
         if (logger.IsEnabled(LogLevel.Information))
         {
-            IPAddress? ip = HeaderHelper.GetRealIP(HttpContext);
-            LogRequest(username, id, ip, HttpContext.Request.Query);
+            IPAddress? ip = HeaderHelper.GetRealIP(httpContext);
+            LogRequest(username, id, ip, httpContext.Request.Query);
         }
 
         var validGroups = group.All(x => dataService.NodesData.Groups.ContainsKey(x));
         if (!validGroups)
         {
-            objectResult = BadRequest("Not all groups exist.");
+            objectResult = Results.Text("Not all groups exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
         var validGroupOwners = FilterHelper.TryGetUserIds(dataService.UsersData, groupOwner, out targetGroupOwnerIds);
         if (!validGroupOwners)
         {
-            objectResult = BadRequest("Not all group owners exist.");
+            objectResult = Results.Text("Not all group owners exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
         var validNodeOwners = FilterHelper.TryGetUserIds(dataService.UsersData, nodeOwner, out targetNodeOwnerIds);
         if (!validNodeOwners)
         {
-            objectResult = BadRequest("Not all node owners exist.");
+            objectResult = Results.Text("Not all node owners exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
