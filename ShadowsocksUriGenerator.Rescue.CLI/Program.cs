@@ -27,7 +27,7 @@ internal class Program
         rootCommand.SetAction((parseResult, cancellationToken) =>
         {
             var onlineConfigDir = parseResult.GetValue(onlineConfigDirOption)!;
-            var outputDir = parseResult.GetValue(onlineConfigDirOption)!;
+            var outputDir = parseResult.GetValue(outputDirOption)!;
             return HandleRootCommand(onlineConfigDir, outputDir, cancellationToken);
         });
 
