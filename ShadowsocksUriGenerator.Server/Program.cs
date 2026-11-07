@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
+using ShadowsocksUriGenerator.Server.Controllers;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
 using System.Text.Encodings.Web;
@@ -14,18 +15,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<DataService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
-builder.Services.AddControllers()
-                .AddJsonOptions(options =>
-                {
-                    options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
-                    options.JsonSerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
-                    options.JsonSerializerOptions.IgnoreReadOnlyProperties = true;
-
-                    // STJ source generation only works with minimal API.
-                    // So the following lines effectively do nothing right now.
-                    options.JsonSerializerOptions.TypeInfoResolverChain.Add(OnlineConfigCamelCaseJsonSerializerContext.Default);
-                    options.JsonSerializerOptions.TypeInfoResolverChain.Add(OnlineConfigSnakeCaseJsonSerializerContext.Default);
-                });
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.Configure<JsonOptions>(options =>
+{
+    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
+    options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+    options.SerializerOptions.IgnoreReadOnlyProperties = true;
+});
 
 TelegramBotWebhookOptions botWebhookOptions = new();
 var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
@@ -79,9 +75,14 @@ app.UseReDoc();
 
 app.UseForwardedHeaders();
 
-app.UseAuthorization();
-
-app.MapControllers();
+var ooc = ActivatorUtilities.CreateInstance<OOCv1Controller>(app.Services);
+var sip008 = ActivatorUtilities.CreateInstance<SIP008Controller>(app.Services);
+var shadowsocksGo = ActivatorUtilities.CreateInstance<ShadowsocksGoClientConfigController>(app.Services);
+var singBox = ActivatorUtilities.CreateInstance<SingBoxOutboundConfigController>(app.Services);
+app.MapGet("/ooc/v1/{id}", ooc.GetByUserId).WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
+app.MapGet("/sip008/{id}", sip008.GetByUserId).WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
+app.MapGet("/shadowsocks-go/clients/{id}", shadowsocksGo.GetByUserId).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
+app.MapGet("/sing-box/outbounds/{id}", singBox.GetByUserId).WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
 
 if (enableBotWebhook)
 {
