@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
+using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
@@ -47,6 +48,7 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Shadowsocks URI Generator API Specifications",
         Version = "v1",
     });
+    c.SchemaFilter<SnakeCaseSchemaFilter>();
 
     var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
 
