@@ -447,6 +447,8 @@ namespace ShadowsocksUriGenerator.Data
         public static async Task<(Users users, string? errMsg)> LoadUsersAsync(CancellationToken cancellationToken = default)
         {
             var (users, errMsg) = await FileHelper.LoadJsonAsync("Users.json", DataJsonSerializerContext.Default.Users, cancellationToken);
+            if (errMsg is null && (users.Version < 0 || users.Version > DefaultVersion))
+                return (users, $"Error: unsupported Users.json version {users.Version}; supported versions are 0 through {DefaultVersion}.");
             if (errMsg is null && users.Version != DefaultVersion)
             {
                 users.UpdateUsers();
@@ -472,6 +474,9 @@ namespace ShadowsocksUriGenerator.Data
         /// </summary>
         public void UpdateUsers()
         {
+            if (Version < 0 || Version > DefaultVersion)
+                throw new InvalidDataException($"Unsupported users version {Version}; supported versions are 0 through {DefaultVersion}.");
+
             switch (Version)
             {
                 case 0: // generate UUID for each user

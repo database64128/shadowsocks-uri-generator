@@ -148,6 +148,8 @@ namespace ShadowsocksUriGenerator
         public static async Task<(Settings settings, string? errMsg)> LoadSettingsAsync(CancellationToken cancellationToken = default)
         {
             var (settings, errMsg) = await FileHelper.LoadJsonAsync("Settings.json", SettingsJsonSerializerContext.Default.Settings, cancellationToken);
+            if (errMsg is null && (settings.Version < 0 || settings.Version > DefaultVersion))
+                return (settings, $"Error: unsupported Settings.json version {settings.Version}; supported versions are 0 through {DefaultVersion}.");
             if (errMsg is null && settings.Version != DefaultVersion)
             {
                 settings.UpdateSettings();
@@ -173,6 +175,9 @@ namespace ShadowsocksUriGenerator
         /// </summary>
         public void UpdateSettings()
         {
+            if (Version < 0 || Version > DefaultVersion)
+                throw new InvalidDataException($"Unsupported settings version {Version}; supported versions are 0 through {DefaultVersion}.");
+
             switch (Version)
             {
                 case 0: // nothing to do
