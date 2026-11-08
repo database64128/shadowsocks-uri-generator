@@ -1,0 +1,123 @@
+using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.SSMv1;
+
+namespace ShadowsocksUriGenerator.Storage;
+
+public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
+{
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        var created = await db.Database.EnsureCreatedAsync(cancellationToken);
+        if (created)
+        {
+            db.Revisions.Add(new RevisionRecord { Id = 1 });
+            db.Settings.Add(SnapshotMapper.ToRecord(new Settings()));
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        else if (!await db.Revisions.AnyAsync(x => x.Id == 1, cancellationToken))
+        {
+            throw new InvalidDataException("The SQLite database is missing its storage revision.");
+        }
+    }
+
+    public async Task<StorageSnapshot> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        long revision = await db.Revisions.Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync(cancellationToken);
+        var settings = SnapshotMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
+        var users = new Users();
+        foreach (var row in await db.Users.AsNoTracking().ToListAsync(cancellationToken))
+            users.UserDict.Add(row.Name, new User { Uuid = row.Uuid, DataLimitInBytes = row.DataLimitInBytes, PerGroupDataLimitInBytes = row.PerGroupDataLimitInBytes, BytesUsed = row.BytesUsed });
+        foreach (var row in await db.Memberships.AsNoTracking().ToListAsync(cancellationToken))
+            users.UserDict[row.UserName].Memberships.Add(row.GroupName, new MemberInfo(row.Method, row.Password) { DataLimitInBytes = row.DataLimitInBytes, BytesUsed = row.BytesUsed, BytesRemaining = row.BytesRemaining });
+
+        var nodes = new Nodes();
+        try
+        {
+            foreach (var row in await db.Groups.AsNoTracking().ToListAsync(cancellationToken))
+            {
+                var group = new Group { OwnerUuid = row.OwnerUuid, DataLimitInBytes = row.DataLimitInBytes, PerUserDataLimitInBytes = row.PerUserDataLimitInBytes, BytesUsed = row.BytesUsed };
+                if (row.OutlineApiUrl is not null)
+                    group.OutlineApiKey = new(new Uri(row.OutlineApiUrl), row.OutlineCertSha256);
+                if (row.HasOutlineServerInfo)
+                    group.OutlineServerInfo = new OutlineServerInfo { Name = row.OutlineName!, ServerId = row.OutlineServerId!, MetricsEnabled = row.OutlineMetricsEnabled, CreatedTimestampMs = row.OutlineCreatedTimestamp, Version = row.OutlineVersion!, AccessKeyDataLimit = row.OutlineAccessKeyDataLimit is ulong limit ? new(limit) : null, PortForNewAccessKeys = row.OutlinePortForNewAccessKeys, HostnameForAccessKeys = row.OutlineHostnameForAccessKeys! };
+                if (row.HasOutlineAccessKeys)
+                    group.OutlineAccessKeys = [];
+                if (row.HasOutlineDataUsage)
+                    group.OutlineDataUsage = new([]);
+                if (row.SsmBaseUri is not null)
+                {
+                    group.SSMv1Server = new SSMv1Server { BaseUri = new Uri(row.SsmBaseUri), ServerMethod = row.SsmServerMethod! };
+                    if (row.SsmServerName is not null && row.SsmApiVersion is not null)
+                        group.SSMv1Server.ServerInfo = new SSMv1ServerInfo { Server = row.SsmServerName, ApiVersion = row.SsmApiVersion };
+                }
+                nodes.Groups.Add(row.Name, group);
+            }
+            foreach (var row in await db.Nodes.AsNoTracking().ToListAsync(cancellationToken))
+                nodes.Groups[row.GroupName].NodeDict.Add(row.Name, new Node { Uuid = row.Uuid, Host = row.Host, Port = row.Port, Plugin = row.Plugin, PluginVersion = row.PluginVersion, PluginOpts = row.PluginOpts, PluginArguments = row.PluginArguments, Deactivated = row.Deactivated, OwnerUuid = row.OwnerUuid });
+            foreach (var row in await db.NodeValues.AsNoTracking().OrderBy(x => x.Position).ToListAsync(cancellationToken))
+            {
+                var node = nodes.Groups[row.GroupName].NodeDict[row.NodeName];
+                (row.IsIdentityPsk ? node.IdentityPSKs : node.Tags).Add(row.Value);
+            }
+            foreach (var row in await db.OutlineKeys.AsNoTracking().OrderBy(x => x.Position).ToListAsync(cancellationToken))
+                nodes.Groups[row.GroupName].OutlineAccessKeys!.Add(new OutlineAccessKey { Id = row.Id, Name = row.Name, Password = row.Password, Port = row.Port, Method = row.Method, DataLimit = row.DataLimit is ulong limit ? new(limit) : null, AccessUrl = row.AccessUrl });
+            foreach (var row in await db.OutlineUsage.AsNoTracking().ToListAsync(cancellationToken))
+                nodes.Groups[row.GroupName].OutlineDataUsage!.BytesTransferredByUserId.Add(row.KeyId, row.Bytes);
+            var statsByKey = new Dictionary<(string, int), SSMv1Server.SSMv1StatsWithDate>();
+            foreach (var row in await db.SsmStats.AsNoTracking().OrderBy(x => x.Position).ToListAsync(cancellationToken))
+            {
+                var stats = new SSMv1Server.SSMv1StatsWithDate { Date = row.Date, GroupStats = new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions } };
+                statsByKey.Add((row.GroupName, row.Position), stats);
+                var server = nodes.Groups[row.GroupName].SSMv1Server!;
+                if (row.Position == -1) server.CurrentStats = stats;
+                else server.HistoricalStats.Enqueue(stats);
+            }
+            foreach (var row in await db.SsmUserStats.AsNoTracking().ToListAsync(cancellationToken))
+                statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
+            await transaction.CommitAsync(cancellationToken);
+            return new StorageSnapshot(revision, users, nodes, settings);
+        }
+        catch
+        {
+            nodes.Dispose();
+            throw;
+        }
+    }
+
+    public Task<long> SaveAsync(StorageSnapshot snapshot, CancellationToken cancellationToken = default) => SaveAsync(snapshot, null, cancellationToken);
+
+    public async Task<long> SaveAsync(StorageSnapshot snapshot, BotData? botData, CancellationToken cancellationToken = default)
+    {
+        long nextRevision = checked(snapshot.Revision + 1);
+        if (snapshot.Users.Version != Users.DefaultVersion || snapshot.Nodes.Version != Nodes.DefaultVersion || snapshot.Settings.Version != Settings.DefaultVersion || snapshot.Users.UserDict.Values.Any(user => user.Credentials is not null))
+            throw new InvalidDataException("Legacy data must be upgraded before saving to SQLite.");
+
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        int updated = await db.Revisions.Where(x => x.Id == 1 && x.Revision == snapshot.Revision).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
+        if (updated != 1)
+            throw new DbUpdateConcurrencyException("The database changed since this snapshot was loaded.");
+        await db.Users.ExecuteDeleteAsync(cancellationToken);
+        await db.Groups.ExecuteDeleteAsync(cancellationToken);
+        await db.Settings.ExecuteDeleteAsync(cancellationToken);
+        SnapshotMapper.AddUsers(db, snapshot.Users);
+        SnapshotMapper.AddNodes(db, snapshot.Nodes);
+        db.Settings.Add(SnapshotMapper.ToRecord(snapshot.Settings));
+        if (botData is not null)
+        {
+            await db.BotAssociations.ExecuteDeleteAsync(cancellationToken);
+            await db.BotSettings.ExecuteDeleteAsync(cancellationToken);
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = botData.BotToken, ServiceName = botData.ServiceName, UsersCanSeeAllUsers = botData.UsersCanSeeAllUsers, UsersCanSeeAllGroups = botData.UsersCanSeeAllGroups, UsersCanSeeGroupDataUsage = botData.UsersCanSeeGroupDataUsage, UsersCanSeeGroupDataLimit = botData.UsersCanSeeGroupDataLimit, AllowChatAssociation = botData.AllowChatAssociation });
+            foreach (var (telegramId, userUuid) in botData.ChatAssociations)
+                db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserUuid = userUuid });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return nextRevision;
+    }
+}

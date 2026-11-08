@@ -151,9 +151,24 @@ $ ss-uri-gen settings set --outline-server-global-default-user MyUserA
 $ # Settings: change the online configuration generation output directory to 'sip008'.
 $ ss-uri-gen settings set --online-config-output-directory sip008
 
-$ # Rescue tool: rebuild database from generated online config.
-$ ss-uri-gen-rescue --online-config-dir /path/to/online/config
+$ # Rescue tool: reconstruct JSON files from generated online config.
+$ ss-uri-gen-rescue --online-config-dir /path/to/online/config --output-dir /path/to/output
 ```
+
+### SQLite migration (in progress)
+
+The rescue tool can import legacy `Users.json`, `Nodes.json`, `Settings.json`, and
+`TelegramBotConfig.json` into a new SQLite database without modifying the source
+files. It refuses to overwrite an existing destination:
+
+```console
+$ ss-uri-gen-rescue migrate-json --source-dir /path/to/legacy/data --database /path/to/new/data.db
+```
+
+The database contains passwords and bot credentials; protect it like the JSON
+files. **The CLI, server, and bot still use the JSON files** until the storage
+integration is complete. Do not remove the JSON files or rely on the database as
+live storage yet. EF Core does not support Native AOT for this rescue command.
 
 ## Telegram Bot
 
