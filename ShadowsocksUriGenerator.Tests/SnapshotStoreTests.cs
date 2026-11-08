@@ -120,4 +120,27 @@ public class SnapshotStoreTests
         await using var check = new StorageContext(options);
         await Assert.That((await check.Revisions.SingleAsync()).Revision).IsEqualTo(0);
     }
+
+    [Test]
+    public async Task BotDataParticipatesInSnapshotConcurrency()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        using var original = await store.LoadAsync();
+        await store.SaveAsync(original, new BotData { BotToken = "token", ChatAssociations = new() { [123] = "user-id" } });
+        using var current = await store.LoadAsync();
+        using var stale = await store.LoadAsync();
+        current.Bot!.ChatAssociations[456] = "another-user";
+        await store.SaveAsync(current);
+        stale.Bot!.ChatAssociations.Clear();
+
+        await Assert.That(() => store.SaveAsync(stale)).Throws<DbUpdateConcurrencyException>();
+        using var result = await store.LoadAsync();
+        await Assert.That(result.Bot!.BotToken).IsEqualTo("token");
+        await Assert.That(result.Bot.ChatAssociations[123]).IsEqualTo("user-id");
+        await Assert.That(result.Bot.ChatAssociations[456]).IsEqualTo("another-user");
+        await Assert.That(result.Revision).IsEqualTo(2);
+    }
 }

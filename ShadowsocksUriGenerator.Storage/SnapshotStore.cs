@@ -35,6 +35,17 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         ValidateSchema(revisionRecord.SchemaVersion);
         long revision = revisionRecord.Revision;
         var settings = SnapshotMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
+        var botRecord = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        var botAssociations = await db.BotAssociations.AsNoTracking().ToDictionaryAsync(x => x.TelegramUserId, x => x.UserUuid, cancellationToken);
+        if (botRecord is null && botAssociations.Count != 0)
+            throw new InvalidDataException("The database contains Telegram associations without bot settings.");
+        BotData? bot = botRecord is null ? null : new BotData
+        {
+            BotToken = botRecord.BotToken, ServiceName = botRecord.ServiceName, UsersCanSeeAllUsers = botRecord.UsersCanSeeAllUsers,
+            UsersCanSeeAllGroups = botRecord.UsersCanSeeAllGroups, UsersCanSeeGroupDataUsage = botRecord.UsersCanSeeGroupDataUsage,
+            UsersCanSeeGroupDataLimit = botRecord.UsersCanSeeGroupDataLimit, AllowChatAssociation = botRecord.AllowChatAssociation,
+            ChatAssociations = botAssociations,
+        };
         var users = new Users();
         foreach (var row in await db.Users.AsNoTracking().ToListAsync(cancellationToken))
             users.UserDict.Add(row.Name, new User { Uuid = row.Uuid, DataLimitInBytes = row.DataLimitInBytes, PerGroupDataLimitInBytes = row.PerGroupDataLimitInBytes, BytesUsed = row.BytesUsed });
@@ -86,7 +97,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             foreach (var row in await db.SsmUserStats.AsNoTracking().ToListAsync(cancellationToken))
                 statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
             await transaction.CommitAsync(cancellationToken);
-            return new StorageSnapshot(revision, users, nodes, settings);
+            return new StorageSnapshot(revision, users, nodes, settings, bot);
         }
         catch
         {
@@ -95,7 +106,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         }
     }
 
-    public Task<long> SaveAsync(StorageSnapshot snapshot, CancellationToken cancellationToken = default) => SaveAsync(snapshot, null, cancellationToken);
+    public Task<long> SaveAsync(StorageSnapshot snapshot, CancellationToken cancellationToken = default) => SaveAsync(snapshot, snapshot.Bot, cancellationToken);
 
     public async Task<long> SaveAsync(StorageSnapshot snapshot, BotData? botData, CancellationToken cancellationToken = default)
     {
