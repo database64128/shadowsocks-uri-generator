@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible>false</IsAotCompatible>
     <AssemblyName>ss-uri-gen-rescue</AssemblyName>
     <ApplicationIcon>ss-uri-gen-rescue.ico</ApplicationIcon>
     <PackageId>ShadowsocksUriGenerator.Rescue.CLI</PackageId>
@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ShadowsocksUriGenerator.Rescue\ShadowsocksUriGenerator.Rescue.csproj" />
+    <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
+    <ProjectReference Include="..\ShadowsocksUriGenerator.Chatbot.Telegram\ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   </ItemGroup>
 
   <ItemGroup>

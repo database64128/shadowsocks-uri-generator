@@ -18,10 +18,20 @@ internal class Program
             Required = true,
         };
 
+        var sourceDirOption = new Option<string>("--source-dir") { Description = "Directory containing legacy JSON data.", Required = true };
+        var databaseOption = new Option<string>("--database") { Description = "Path to a new SQLite database; existing files are never overwritten.", Required = true };
+        var migrateCommand = new Command("migrate-json", "Import legacy JSON data into a new SQLite database.")
+        {
+            sourceDirOption,
+            databaseOption,
+        };
+        migrateCommand.SetAction((parseResult, cancellationToken) => JsonMigration.RunAsync(parseResult.GetValue(sourceDirOption)!, parseResult.GetValue(databaseOption)!, cancellationToken));
+
         var rootCommand = new RootCommand("A rescue tool CLI for restoring ss-uri-gen config from generated online config directory.")
         {
             onlineConfigDirOption,
             outputDirOption,
+            migrateCommand,
         };
 
         rootCommand.SetAction((parseResult, cancellationToken) =>
