@@ -7,19 +7,23 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
+    public const int CurrentSchemaVersion = 1;
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         var created = await db.Database.EnsureCreatedAsync(cancellationToken);
         if (created)
         {
-            db.Revisions.Add(new RevisionRecord { Id = 1 });
+            db.Revisions.Add(new RevisionRecord { Id = 1, SchemaVersion = CurrentSchemaVersion });
             db.Settings.Add(SnapshotMapper.ToRecord(new Settings()));
             await db.SaveChangesAsync(cancellationToken);
         }
-        else if (!await db.Revisions.AnyAsync(x => x.Id == 1, cancellationToken))
+        else
         {
-            throw new InvalidDataException("The SQLite database is missing its storage revision.");
+            var revision = await db.Revisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken)
+                ?? throw new InvalidDataException("The SQLite database is missing its storage revision.");
+            ValidateSchema(revision.SchemaVersion);
         }
     }
 
@@ -27,7 +31,9 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        long revision = await db.Revisions.Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync(cancellationToken);
+        var revisionRecord = await db.Revisions.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
+        ValidateSchema(revisionRecord.SchemaVersion);
+        long revision = revisionRecord.Revision;
         var settings = SnapshotMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
         var users = new Users();
         foreach (var row in await db.Users.AsNoTracking().ToListAsync(cancellationToken))
@@ -99,6 +105,8 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var schemaVersion = await db.Revisions.Where(x => x.Id == 1).Select(x => x.SchemaVersion).SingleAsync(cancellationToken);
+        ValidateSchema(schemaVersion);
         int updated = await db.Revisions.Where(x => x.Id == 1 && x.Revision == snapshot.Revision).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
         if (updated != 1)
             throw new DbUpdateConcurrencyException("The database changed since this snapshot was loaded.");
@@ -119,5 +127,11 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return nextRevision;
+    }
+
+    private static void ValidateSchema(int version)
+    {
+        if (version != CurrentSchemaVersion)
+            throw new InvalidDataException($"Unsupported SQLite schema version {version}; expected {CurrentSchemaVersion}.");
     }
 }

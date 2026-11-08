@@ -99,4 +99,25 @@ public class SnapshotStoreTests
         await Assert.That(loaded.Revision).IsEqualTo(0);
         await Assert.That(loaded.Users.UserDict.Count).IsEqualTo(0);
     }
+
+    [Test]
+    public async Task RejectsUnsupportedSchemaForInitializationReadingAndWriting()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options;
+        var store = new SnapshotStore(options);
+        await store.InitializeAsync();
+        using var snapshot = await store.LoadAsync();
+        await using (var context = new StorageContext(options))
+        {
+            await context.Revisions.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.SchemaVersion, SnapshotStore.CurrentSchemaVersion + 1));
+        }
+
+        await Assert.That(() => store.InitializeAsync()).Throws<InvalidDataException>();
+        await Assert.That(() => store.LoadAsync()).Throws<InvalidDataException>();
+        await Assert.That(() => store.SaveAsync(snapshot)).Throws<InvalidDataException>();
+        await using var check = new StorageContext(options);
+        await Assert.That((await check.Revisions.SingleAsync()).Revision).IsEqualTo(0);
+    }
 }

@@ -3,6 +3,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class RevisionRecord
 {
     public int Id { get; set; }
+    public int SchemaVersion { get; set; }
     public long Revision { get; set; }
 }
 
