@@ -34,6 +34,8 @@ public class JsonMigrationIntegrationTests
                 await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].BytesUsed).IsEqualTo(ulong.MaxValue);
                 await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node"].Plugin).IsNull();
                 await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo("user-id");
+                await Assert.That(snapshot.Bot!.BotToken).IsEqualTo("test-token");
+                await Assert.That(snapshot.Bot.ChatAssociations[123]).IsEqualTo("user-id");
             }
             await using (var context = new StorageContext(options))
             {
