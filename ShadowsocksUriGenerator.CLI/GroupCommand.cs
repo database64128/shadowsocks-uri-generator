@@ -1177,13 +1177,19 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
+            var commandResult = 0;
             try
             {
                 await nodes.PullGroupsAsync(groupNames, users, settings, cancellationToken);
             }
+            catch (AggregateException ex)
+            {
+                Console.Error.WriteLine(ex);
+                commandResult = 1;
+            }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
+                Console.Error.WriteLine(ex);
                 return 1;
             }
 
@@ -1201,7 +1207,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
-            return 0;
+            return commandResult;
         }
 
         public static async Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, CancellationToken cancellationToken = default)
@@ -1228,13 +1234,19 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
+            var commandResult = 0;
             try
             {
                 await nodes.DeployGroupsAsync(groupNames, users, settings, cancellationToken);
             }
+            catch (AggregateException ex)
+            {
+                Console.Error.WriteLine(ex);
+                commandResult = 1;
+            }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
+                Console.Error.WriteLine(ex);
                 return 1;
             }
 
@@ -1252,7 +1264,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
-            return 0;
+            return commandResult;
         }
     }
 }

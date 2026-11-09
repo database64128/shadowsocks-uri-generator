@@ -63,6 +63,13 @@ $ systemctl --user enable --now ss-uri-gen-server.service
 
 Some `appsettings.json` samples are included in the project directory. `appsettings.systemd.json` is configured to use the systemd logging format.
 
+To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
+server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
+The task interval and operations are configured through the existing CLI settings.
+The worker is disabled by default to avoid running it twice during an upgrade:
+stop the separate `ss-uri-gen service` before enabling it in the server. During
+the SQLite transition, the worker still uses the JSON files described below.
+
 To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`:
 
 ```console
@@ -85,8 +92,8 @@ $ ss-uri-gen --help
 $ # Enter interactive mode (REPL).
 $ ss-uri-gen interactive
 
-$ # Run as a service to execute scheduled tasks.
-$ ss-uri-gen service --interval 3600 --pull-outline-server --generate-online-config
+$ # Configure the scheduled worker; enable it in the server configuration.
+$ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-servers true --service-generate-online-config true
 
 $ # Add users.
 $ ss-uri-gen user add MyUserA MyUserB

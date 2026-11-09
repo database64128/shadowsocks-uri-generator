@@ -1,7 +1,7 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
 
-namespace ShadowsocksUriGenerator.CLI;
+namespace ShadowsocksUriGenerator.Services;
 
 public static class ServiceCommand
 {
@@ -30,40 +30,51 @@ public static class ServiceCommand
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            if (settings.ServiceRunIntervalSecs <= 0)
+            {
+                Console.Error.WriteLine("Service run interval must be greater than zero.");
+                return 1;
+            }
 
             if (settings.ServicePullFromServers)
             {
                 try
                 {
                     await nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings, cancellationToken);
+                    Console.WriteLine("Pulled from servers.");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine(ex);
+                    Console.Error.WriteLine(ex);
                 }
-
-                Console.WriteLine("Pulled from servers.");
             }
             if (settings.ServiceDeployToServers)
             {
                 try
                 {
                     await nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings, cancellationToken);
+                    Console.WriteLine("Deployed to servers.");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine(ex);
+                    Console.Error.WriteLine(ex);
                 }
-
-                Console.WriteLine("Deployed to servers.");
             }
             if (settings.ServiceGenerateOnlineConfig)
             {
                 var errMsg = await SIP008StaticGen.GenerateAndSave(users, nodes, settings, cancellationToken);
                 if (errMsg is not null)
-                    Console.Write(errMsg);
-
-                Console.WriteLine("Generated online config.");
+                    Console.Error.Write(errMsg);
+                else
+                    Console.WriteLine("Generated online config.");
             }
             if (settings.ServiceRegenerateOnlineConfig)
             {
@@ -73,9 +84,9 @@ public static class ServiceCommand
 
                 var errMsg = await SIP008StaticGen.GenerateAndSave(users, nodes, settings, cancellationToken);
                 if (errMsg is not null)
-                    Console.Write(errMsg);
-
-                Console.WriteLine("Generated online config.");
+                    Console.Error.Write(errMsg);
+                else
+                    Console.WriteLine("Generated online config.");
             }
 
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
@@ -94,7 +105,7 @@ public static class ServiceCommand
 
             try
             {
-                await Task.Delay(settings.ServiceRunIntervalSecs * 1000, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(settings.ServiceRunIntervalSecs), cancellationToken);
             }
             catch (TaskCanceledException)
             {
