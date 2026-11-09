@@ -1,0 +1,81 @@
+using ShadowsocksUriGenerator.Data;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class OwnedResourceManagerTests
+{
+    private static readonly OwnedNodeDetails ValidDetails = new("example.com", 8388, null, null, null, null, false, ["tag"], ["psk"]);
+
+    [Test]
+    public async Task OwnersCanManageTheirResourcesAndMemberships()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        users.UserDict.Add("bob", new User { Uuid = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+
+        await Assert.That(manager.CreateGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Success);
+        users.UserDict["bob"].Memberships.Add("group", new MemberInfo("method", "password"));
+        await Assert.That(manager.CreateNode("alice-id", "group", "node", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);
+        var node = nodes.Groups["group"].NodeDict["node"];
+        var nodeId = node.Uuid;
+        await Assert.That(node.OwnerUuid).IsEqualTo("alice-id");
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { Host = "new.example.com", Port = 443, Deactivated = true })).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(node.Host).IsEqualTo("new.example.com");
+        await Assert.That(node.Port).IsEqualTo(443);
+        await Assert.That(node.Deactivated).IsTrue();
+        await Assert.That(node.Uuid).IsEqualTo(nodeId);
+        await Assert.That(manager.RenameNode("alice-id", "group", "node", "renamed-node")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.RenameGroup("alice-id", "group", "renamed-group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["bob"].Memberships.ContainsKey("group")).IsFalse();
+        await Assert.That(users.UserDict["bob"].Memberships["renamed-group"].Password).IsEqualTo("password");
+        await Assert.That(nodes.Groups["renamed-group"].NodeDict["renamed-node"].Uuid).IsEqualTo(nodeId);
+        await Assert.That(manager.DeleteNode("alice-id", "renamed-group", "renamed-node")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.DeleteGroup("alice-id", "renamed-group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups.Count).IsEqualTo(0);
+        await Assert.That(users.UserDict["bob"].Memberships.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task OwnershipAndValidationPreventCrossUserChanges()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        users.UserDict.Add("bob", new User { Uuid = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        manager.CreateGroup("alice-id", "group");
+        manager.CreateNode("alice-id", "group", "node", ValidDetails);
+
+        await Assert.That(manager.CreateGroup("unknown", "other")).IsEqualTo(OwnedResourceResult.UserNotFound);
+        await Assert.That(manager.CreateGroup("alice-id", "../invalid")).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.CreateGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.CreateNode("bob-id", "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.UpdateNode("bob-id", "group", "node", ValidDetails)).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.DeleteNode("bob-id", "group", "node")).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.DeleteGroup("bob-id", "group")).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { Port = 0 })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.CreateNode("alice-id", "group", "new", ValidDetails with { Host = "https://example.com" })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(nodes.Groups["group"].NodeDict["node"].Host).IsEqualTo("example.com");
+        await Assert.That(nodes.Groups["group"].NodeDict.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task GroupOwnerCannotDeleteOrRenameOtherOwnersNodes()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        users.UserDict.Add("bob", new User { Uuid = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        manager.CreateGroup("alice-id", "group");
+        nodes.Groups["group"].NodeDict.Add("bob-node", new Node { OwnerUuid = "bob-id", Host = "example.com", Port = 8388 });
+        await Assert.That(manager.RenameGroup("alice-id", "group", "new-group")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.DeleteGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.RenameNode("bob-id", "group", "bob-node", "renamed")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.DeleteNode("bob-id", "group", "renamed")).IsEqualTo(OwnedResourceResult.Success);
+        nodes.Groups["group"].NodeDict.Add("unowned", new Node());
+        await Assert.That(manager.DeleteGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
+    }
+}
