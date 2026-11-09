@@ -540,6 +540,11 @@ namespace ShadowsocksUriGenerator.Data
                 groups = groupArray;
             }
 
+            if (groups.Count == 0)
+                return;
+            if (settings.ApiRequestConcurrency <= 0)
+                throw new ArgumentOutOfRangeException(nameof(settings), "API request concurrency must be greater than zero.");
+
             int concurrency = Math.Min(settings.ApiRequestConcurrency, groups.Count);
 
             Channel<KeyValuePair<string, Group>> channel = Channel.CreateBounded<KeyValuePair<string, Group>>(new BoundedChannelOptions(concurrency)
@@ -566,7 +571,15 @@ namespace ShadowsocksUriGenerator.Data
                 channel.Writer.Complete();
             }
 
-            await Task.WhenAll(tasks);
+            Task allTasks = Task.WhenAll(tasks);
+            try
+            {
+                await allTasks;
+            }
+            catch when (allTasks.Exception is not null)
+            {
+                throw allTasks.Exception.Flatten();
+            }
         }
 
         private static async Task DoPullDeployJobAsync(
@@ -575,6 +588,7 @@ namespace ShadowsocksUriGenerator.Data
             Users users,
             CancellationToken cancellationToken = default)
         {
+            var errors = new List<Exception>();
             await foreach (KeyValuePair<string, Group> groupEntry in reader.ReadAllAsync(cancellationToken))
             {
                 try
@@ -585,17 +599,28 @@ namespace ShadowsocksUriGenerator.Data
                         {
                             await task;
                         }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
                         catch (Exception ex)
                         {
-                            Console.WriteLine(ex);
+                            errors.Add(ex);
                         }
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
-                    Console.WriteLine(ex);
+                    errors.Add(ex);
                 }
             }
+
+            if (errors.Count != 0)
+                throw new AggregateException("One or more server operations failed.", errors);
         }
 
         /// <summary>

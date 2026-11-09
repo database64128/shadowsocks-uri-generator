@@ -1,4 +1,5 @@
-﻿using System.CommandLine;
+﻿using ShadowsocksUriGenerator.Services;
+using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text;
 

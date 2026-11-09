@@ -15,6 +15,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<DataService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
+if (builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled"))
+    builder.Services.AddHostedService<ScheduledTaskService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
 {
