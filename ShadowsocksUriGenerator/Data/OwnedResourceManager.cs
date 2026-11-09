@@ -33,6 +33,8 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return OwnedResourceResult.InvalidInput;
         if (!IsKnownUser(userId))
             return OwnedResourceResult.UserNotFound;
+        if (users.UserDict.Values.Any(user => user.Memberships.ContainsKey(groupName)))
+            return OwnedResourceResult.Conflict;
         return nodes.AddGroup(groupName, userId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
@@ -59,7 +61,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)))
+        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)) || group.OutlineApiKey is not null || group.SSMv1Server is not null)
             return OwnedResourceResult.Conflict;
         users.RemoveAllUsersFromGroups([groupName]);
         nodes.RemoveGroup(groupName);

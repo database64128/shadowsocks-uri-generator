@@ -47,8 +47,11 @@ public class OwnedResourceManagerTests
         var manager = new OwnedResourceManager(users, nodes);
         manager.CreateGroup("alice-id", "group");
         manager.CreateNode("alice-id", "group", "node", ValidDetails);
+        users.UserDict["bob"].Memberships.Add("orphan", new MemberInfo("method", "password"));
 
         await Assert.That(manager.CreateGroup("unknown", "other")).IsEqualTo(OwnedResourceResult.UserNotFound);
+        await Assert.That(manager.CreateGroup("alice-id", "orphan")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(nodes.Groups.ContainsKey("orphan")).IsFalse();
         await Assert.That(manager.CreateGroup("alice-id", "../invalid")).IsEqualTo(OwnedResourceResult.InvalidInput);
         await Assert.That(manager.CreateGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(manager.CreateNode("bob-id", "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Forbidden);
@@ -77,5 +80,9 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.DeleteNode("bob-id", "group", "renamed")).IsEqualTo(OwnedResourceResult.Success);
         nodes.Groups["group"].NodeDict.Add("unowned", new Node());
         await Assert.That(manager.DeleteGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
+        nodes.Groups["group"].NodeDict.Clear();
+        nodes.Groups["group"].OutlineApiKey = new(new Uri("https://example.com/api"), "certificate");
+        await Assert.That(manager.DeleteGroup("alice-id", "group")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(nodes.Groups.ContainsKey("group")).IsTrue();
     }
 }
