@@ -99,10 +99,10 @@ namespace ShadowsocksUriGenerator
         public string ApiServerBaseUrl { get; set; } = "";
 
         /// <summary>
-        /// Gets or sets the secret path to the API endpoint.
-        /// This is required to conceal the presence of the API.
+        /// Gets or sets the secret path included in generated API URLs.
+        /// The server does not enforce this path; a reverse proxy must strip it before forwarding requests.
         /// The secret MAY contain zero or more forward slashes (/) to allow flexible path hierarchy.
-        /// But it's recommended to put non-secret part of the path in the base URL.
+        /// A secret path is not a substitute for authentication or transport security.
         /// Defaults to an empty string.
         /// </summary>
         public string ApiServerSecretPath { get; set; } = "";
