@@ -70,7 +70,12 @@ The worker is disabled by default to avoid running it twice during an upgrade:
 stop the separate `ss-uri-gen service` before enabling it in the server. During
 the SQLite transition, the worker still uses the JSON files described below.
 
-To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`:
+To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`.
+The secret path is a **URL-generation setting**, not an access-control rule in the
+server. Configure a reverse proxy to accept that prefix and strip it before
+forwarding requests to the server's root routes, and restrict direct access to the
+server. Treat user IDs and generated links as credentials; a secret path alone is
+not a substitute for authentication or transport security.
 
 ```console
 $ # Set ApiServerBaseUrl and ApiServerSecretPath.

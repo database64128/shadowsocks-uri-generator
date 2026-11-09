@@ -520,7 +520,7 @@ internal class Program
         };
         var settingsApiServerSecretPathOption = new Option<string?>("--api-server-secret-path")
         {
-            Description = "The secret path to the API endpoint. This is required to conceal the presence of the API. The secret MAY contain zero or more forward slashes (/) to allow flexible path hierarchy. But it's recommended to put non-secret part of the path in the base URL.",
+            Description = "The secret path included in generated API URLs. The server does not enforce it; configure a reverse proxy to strip it before forwarding requests.",
         };
         var settingsServiceRunIntervalSecsOption = new Option<int?>("--service-run-interval-secs")
         {
