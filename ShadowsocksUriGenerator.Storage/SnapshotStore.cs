@@ -31,6 +31,38 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var snapshot = await LoadCoreAsync(db, cancellationToken);
+        try
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return snapshot;
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Executes one mutation under a SQLite write transaction, serializing it with other writers.
+    /// The callback is not retried and must not retain or dispose the snapshot. External effects
+    /// cannot be rolled back if the process fails or the database commit fails.
+    /// </summary>
+    public async Task<TResult> ExecuteWriteAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<TResult>> action, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        using var snapshot = await LoadCoreAsync(db, cancellationToken);
+        var result = await action(snapshot, cancellationToken);
+        await SaveCoreAsync(db, snapshot, snapshot.Bot, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    private static async Task<StorageSnapshot> LoadCoreAsync(StorageContext db, CancellationToken cancellationToken)
+    {
         var revisionRecord = await db.Revisions.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
         ValidateSchema(revisionRecord.SchemaVersion);
         long revision = revisionRecord.Revision;
@@ -96,7 +128,6 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             }
             foreach (var row in await db.SsmUserStats.AsNoTracking().ToListAsync(cancellationToken))
                 statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
-            await transaction.CommitAsync(cancellationToken);
             return new StorageSnapshot(revision, users, nodes, settings, bot);
         }
         catch
@@ -110,12 +141,19 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 
     public async Task<long> SaveAsync(StorageSnapshot snapshot, BotData? botData, CancellationToken cancellationToken = default)
     {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var revision = await SaveCoreAsync(db, snapshot, botData, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return revision;
+    }
+
+    private static async Task<long> SaveCoreAsync(StorageContext db, StorageSnapshot snapshot, BotData? botData, CancellationToken cancellationToken)
+    {
         long nextRevision = checked(snapshot.Revision + 1);
         if (snapshot.Users.Version != Users.DefaultVersion || snapshot.Nodes.Version != Nodes.DefaultVersion || snapshot.Settings.Version != Settings.DefaultVersion || snapshot.Users.UserDict.Values.Any(user => user.Credentials is not null))
             throw new InvalidDataException("Legacy data must be upgraded before saving to SQLite.");
 
-        await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var schemaVersion = await db.Revisions.Where(x => x.Id == 1).Select(x => x.SchemaVersion).SingleAsync(cancellationToken);
         ValidateSchema(schemaVersion);
         int updated = await db.Revisions.Where(x => x.Id == 1 && x.Revision == snapshot.Revision).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
@@ -136,7 +174,6 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
                 db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserUuid = userUuid });
         }
         await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
         return nextRevision;
     }
 
