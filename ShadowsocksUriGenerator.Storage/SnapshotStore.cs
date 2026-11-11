@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Outline;
@@ -30,7 +31,11 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
     public async Task<StorageSnapshot> LoadAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var sqliteTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(sqliteTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
         var snapshot = await LoadCoreAsync(db, cancellationToken);
         try
         {

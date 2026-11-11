@@ -67,6 +67,9 @@ public class SnapshotWriteTransactionTests
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                using var duringWrite = await Task.Run(() => store.LoadAsync());
+                await Assert.That(duringWrite.Revision).IsEqualTo(0);
+                await Assert.That(duringWrite.Users.UserDict.ContainsKey("first")).IsFalse();
                 stale.Users.AddUser("second");
                 await Assert.That(() => Task.Run(() => store.SaveAsync(stale))).Throws<SqliteException>();
             }
