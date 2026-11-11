@@ -164,22 +164,69 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         int updated = await db.Revisions.Where(x => x.Id == 1 && x.Revision == snapshot.Revision).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
         if (updated != 1)
             throw new DbUpdateConcurrencyException("The database changed since this snapshot was loaded.");
-        await db.Users.ExecuteDeleteAsync(cancellationToken);
-        await db.Groups.ExecuteDeleteAsync(cancellationToken);
-        await db.Settings.ExecuteDeleteAsync(cancellationToken);
         SnapshotMapper.AddUsers(db, snapshot.Users);
         SnapshotMapper.AddNodes(db, snapshot.Nodes);
         db.Settings.Add(SnapshotMapper.ToRecord(snapshot.Settings));
         if (botData is not null)
         {
-            await db.BotAssociations.ExecuteDeleteAsync(cancellationToken);
-            await db.BotSettings.ExecuteDeleteAsync(cancellationToken);
             db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = botData.BotToken, ServiceName = botData.ServiceName, UsersCanSeeAllUsers = botData.UsersCanSeeAllUsers, UsersCanSeeAllGroups = botData.UsersCanSeeAllGroups, UsersCanSeeGroupDataUsage = botData.UsersCanSeeGroupDataUsage, UsersCanSeeGroupDataLimit = botData.UsersCanSeeGroupDataLimit, AllowChatAssociation = botData.AllowChatAssociation });
             foreach (var (telegramId, userUuid) in botData.ChatAssociations)
                 db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserUuid = userUuid });
         }
+        await SynchronizeAsync(db, db.Users, cancellationToken);
+        await SynchronizeAsync(db, db.Memberships, cancellationToken);
+        await SynchronizeAsync(db, db.Groups, cancellationToken);
+        await SynchronizeAsync(db, db.Nodes, cancellationToken);
+        await SynchronizeAsync(db, db.NodeValues, cancellationToken);
+        await SynchronizeAsync(db, db.OutlineKeys, cancellationToken);
+        await SynchronizeAsync(db, db.OutlineUsage, cancellationToken);
+        await SynchronizeAsync(db, db.SsmStats, cancellationToken);
+        await SynchronizeAsync(db, db.SsmUserStats, cancellationToken);
+        await SynchronizeAsync(db, db.Settings, cancellationToken);
+        if (botData is not null)
+        {
+            await SynchronizeAsync(db, db.BotSettings, cancellationToken);
+            await SynchronizeAsync(db, db.BotAssociations, cancellationToken);
+        }
         await db.SaveChangesAsync(cancellationToken);
         return nextRevision;
+    }
+
+    private static async Task SynchronizeAsync<TEntity>(StorageContext db, DbSet<TEntity> set, CancellationToken cancellationToken) where TEntity : class
+    {
+        var keyProperties = db.Model.FindEntityType(typeof(TEntity))!.FindPrimaryKey()!.Properties;
+        object?[] Key(TEntity entity)
+        {
+            var values = db.Entry(entity).CurrentValues;
+            return keyProperties.Select(property => values[property.Name]).ToArray();
+        }
+
+        var desired = db.ChangeTracker.Entries<TEntity>()
+            .Where(entry => entry.State == EntityState.Added)
+            .ToDictionary(entry => Key(entry.Entity), entry => entry, KeyComparer.Instance);
+        foreach (var existing in await set.AsNoTracking().ToListAsync(cancellationToken))
+        {
+            if (desired.TryGetValue(Key(existing), out var entry))
+            {
+                entry.State = EntityState.Unchanged;
+                entry.OriginalValues.SetValues(existing);
+            }
+            else
+                set.Remove(existing);
+        }
+    }
+
+    private sealed class KeyComparer : IEqualityComparer<object?[]>
+    {
+        public static KeyComparer Instance { get; } = new();
+        public bool Equals(object?[]? x, object?[]? y) => ReferenceEquals(x, y) || (x is not null && y is not null && x.SequenceEqual(y));
+        public int GetHashCode(object?[] values)
+        {
+            var hash = new HashCode();
+            foreach (var value in values)
+                hash.Add(value);
+            return hash.ToHashCode();
+        }
     }
 
     private static void ValidateSchema(int version)

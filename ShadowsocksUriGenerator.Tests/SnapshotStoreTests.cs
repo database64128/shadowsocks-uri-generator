@@ -142,5 +142,13 @@ public class SnapshotStoreTests
         await Assert.That(result.Bot.ChatAssociations[123]).IsEqualTo("user-id");
         await Assert.That(result.Bot.ChatAssociations[456]).IsEqualTo("another-user");
         await Assert.That(result.Revision).IsEqualTo(2);
+        result.Bot.BotToken = "updated-token";
+        result.Bot.ChatAssociations.Remove(123);
+        result.Bot.ChatAssociations[456] = "changed-user";
+        await store.SaveAsync(result);
+        using var updated = await store.LoadAsync();
+        await Assert.That(updated.Bot!.BotToken).IsEqualTo("updated-token");
+        await Assert.That(updated.Bot.ChatAssociations.ContainsKey(123)).IsFalse();
+        await Assert.That(updated.Bot.ChatAssociations[456]).IsEqualTo("changed-user");
     }
 }
