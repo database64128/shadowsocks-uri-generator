@@ -175,7 +175,13 @@ files. It refuses to overwrite an existing destination:
 
 ```console
 $ ss-uri-gen-rescue migrate-json --source-dir /path/to/legacy/data --database /path/to/new/data.db
+$ # Alternatively, recover the available user and node data from static online config.
+$ ss-uri-gen-rescue restore-db --online-config-dir /path/to/online/config --database /path/to/new/data.db
 ```
+
+Recovery from online config is incomplete: settings and Telegram configuration are
+not included, and some server metadata and ownership information cannot be recovered.
+Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. **The CLI, server, and bot still use the JSON files** until the storage

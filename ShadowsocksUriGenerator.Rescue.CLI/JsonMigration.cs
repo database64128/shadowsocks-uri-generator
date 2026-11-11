@@ -1,5 +1,3 @@
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -12,7 +10,6 @@ internal static class JsonMigration
 {
     public static async Task<int> RunAsync(string sourceDir, string databasePath, CancellationToken cancellationToken)
     {
-        bool created = false;
         try
         {
             if (!Directory.Exists(sourceDir))
@@ -44,22 +41,15 @@ internal static class JsonMigration
                 UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage, UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
                 AllowChatAssociation = bot.AllowChatAssociation, ChatAssociations = bot.ChatAssociations,
             };
-            await using (new FileStream(databasePath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-            created = true;
-            var connectionString = new SqliteConnectionStringBuilder { DataSource = databasePath, ForeignKeys = true, Pooling = false }.ToString();
-            var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options;
-            var store = new SnapshotStore(options);
-            await store.InitializeAsync(cancellationToken);
             var snapshot = new StorageSnapshot(0, users, nodes, settings);
-            await store.SaveAsync(snapshot, botData, cancellationToken);
-            Console.WriteLine($"Imported legacy data into {databasePath}. The source files were not modified.");
-            return 0;
+            int result = await NewDatabaseWriter.WriteAsync(databasePath, snapshot, botData, cancellationToken);
+            if (result == 0)
+                Console.WriteLine($"Imported legacy data into {databasePath}. The source files were not modified.");
+            return result;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or SqliteException or DbUpdateException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
         {
             Console.Error.WriteLine($"Migration failed: {ex.Message}");
-            if (created)
-                Console.Error.WriteLine($"The incomplete database remains at {databasePath}; inspect or remove it before retrying.");
             return 1;
         }
     }
