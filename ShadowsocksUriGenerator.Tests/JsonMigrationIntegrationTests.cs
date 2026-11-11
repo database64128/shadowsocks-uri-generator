@@ -27,7 +27,7 @@ public class JsonMigrationIntegrationTests
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"))).IsEqualTo(botJson);
 
             var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
-            var store = new SnapshotStore(options);
+            var store = await ApplicationDatabase.OpenAsync(directory);
             using (var snapshot = await store.LoadAsync())
             {
                 await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
