@@ -1,5 +1,9 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Text.Json;
 
@@ -38,6 +42,45 @@ public class ScheduledTaskTests
         var settings = new Settings();
         await Assert.That(() => nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings)).Throws<AggregateException>();
         await Assert.That(() => nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings)).Throws<AggregateException>();
+    }
+
+    [Test]
+    public async Task IterationUsesTheSuppliedDatabaseSnapshot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-iteration-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await using var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+            await store.InitializeAsync();
+            using var initial = await store.LoadAsync();
+            initial.Users.AddUser("alice");
+            var id = initial.Users.UserDict["alice"].Uuid;
+            initial.Settings.ServicePullFromServers = false;
+            initial.Settings.ServiceGenerateOnlineConfig = true;
+            initial.Settings.OnlineConfigOutputDirectory = directory;
+            await store.SaveAsync(initial);
+            var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
+            await Assert.That(succeeded).IsTrue();
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, $"{id}.json")));
+            await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
+            using var saved = await store.LoadAsync();
+            await Assert.That(saved.Revision).IsEqualTo(2);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task IterationRejectsInvalidIntervalBeforeGeneratingFiles()
+    {
+        using var nodes = new Nodes();
+        var settings = new Settings { ServiceRunIntervalSecs = 0, ServiceGenerateOnlineConfig = true };
+        await Assert.That(await ServiceCommand.RunIterationAsync(new Users(), nodes, settings)).IsFalse();
     }
 
     [Test]
