@@ -66,6 +66,14 @@ public class MinimalApiIntegrationTests
                 }
             }
 
+            using var redoc = await client.GetAsync("/api-docs/", timeout.Token);
+            await Assert.That(redoc.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var redocHtml = await redoc.Content.ReadAsStringAsync(timeout.Token);
+            await Assert.That(redocHtml).Contains("redoc");
+            var redocScript = await client.GetStringAsync("/api-docs/index.js", timeout.Token);
+            await Assert.That(redocScript).Contains("../swagger/v1/swagger.json");
+            using var swaggerUi = await client.GetAsync("/swagger/", timeout.Token);
+            await Assert.That(swaggerUi.StatusCode).IsEqualTo(HttpStatusCode.OK);
             using var ooc = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{user.Uuid}", timeout.Token));
             await Assert.That(ooc.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
             await Assert.That(ooc.RootElement.GetProperty("shadowsocks")[0].GetProperty("password").GetString()).IsEqualTo("test-password");
