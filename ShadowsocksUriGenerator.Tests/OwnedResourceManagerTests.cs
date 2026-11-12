@@ -65,6 +65,38 @@ public class OwnedResourceManagerTests
     }
 
     [Test]
+    public async Task GroupNamesAvoidStaticFileCollisions()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        users.UserDict["alice"].Memberships.Add("orphan", new MemberInfo("method", "password"));
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.CreateGroup("alice-id", "Alpha")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.CreateGroup("alice-id", "alpha")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.CreateGroup("alice-id", "ORPHAN")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.RenameGroup("alice-id", "Alpha", "ALPHA")).IsEqualTo(OwnedResourceResult.Conflict);
+        foreach (var name in new[] { "CON", "con.json", "NUL", "AUX", "COM1", "LPT9.txt", "bad.", "bad " })
+            await Assert.That(manager.CreateGroup("alice-id", name)).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(nodes.Groups.Keys).IsEquivalentTo(new[] { "Alpha" });
+    }
+
+    [Test]
+    public async Task LegacyNamesCanStillBeManaged()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        using var nodes = new Nodes();
+        nodes.AddGroup("old.", "alice-id");
+        nodes.Groups["old."].NodeDict.Add("CON", new Node { OwnerUuid = "alice-id" });
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.UpdateNode("alice-id", "old.", "CON", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.RenameNode("alice-id", "old.", "CON", "node")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.RenameGroup("alice-id", "old.", "new")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups["new"].NodeDict["node"].Host).IsEqualTo("example.com");
+    }
+
+    [Test]
     public async Task GroupOwnerCannotDeleteOrRenameOtherOwnersNodes()
     {
         var users = new Users();

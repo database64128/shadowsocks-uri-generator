@@ -33,19 +33,19 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return OwnedResourceResult.InvalidInput;
         if (!IsKnownUser(userId))
             return OwnedResourceResult.UserNotFound;
-        if (users.UserDict.Values.Any(user => user.Memberships.ContainsKey(groupName)))
+        if (GroupNameExists(groupName))
             return OwnedResourceResult.Conflict;
         return nodes.AddGroup(groupName, userId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
     public OwnedResourceResult RenameGroup(string userId, string groupName, string newName)
     {
-        if (!IsValidName(groupName) || !IsValidName(newName))
+        if (string.IsNullOrEmpty(groupName) || !IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (nodes.Groups.ContainsKey(newName) || users.UserDict.Values.Any(user => user.Memberships.ContainsKey(newName)))
+        if (GroupNameExists(newName))
             return OwnedResourceResult.Conflict;
         if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)))
             return OwnedResourceResult.Conflict;
@@ -56,7 +56,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult DeleteGroup(string userId, string groupName)
     {
-        if (!IsValidName(groupName))
+        if (string.IsNullOrEmpty(groupName))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
@@ -71,7 +71,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult CreateNode(string userId, string groupName, string nodeName, OwnedNodeDetails details)
     {
-        if (!IsValidName(groupName) || !IsValidName(nodeName) || !IsValidDetails(details))
+        if (string.IsNullOrEmpty(groupName) || !IsValidName(nodeName) || !IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
@@ -84,7 +84,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult UpdateNode(string userId, string groupName, string nodeName, OwnedNodeDetails details)
     {
-        if (!IsValidName(groupName) || !IsValidName(nodeName) || !IsValidDetails(details))
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedNode(userId, groupName, nodeName, out var node);
         if (result != OwnedResourceResult.Success)
@@ -95,7 +95,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult RenameNode(string userId, string groupName, string nodeName, string newName)
     {
-        if (!IsValidName(groupName) || !IsValidName(nodeName) || !IsValidName(newName))
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedNode(userId, groupName, nodeName, out _);
         if (result != OwnedResourceResult.Success)
@@ -105,7 +105,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult DeleteNode(string userId, string groupName, string nodeName)
     {
-        if (!IsValidName(groupName) || !IsValidName(nodeName))
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedNode(userId, groupName, nodeName, out _);
         if (result != OwnedResourceResult.Success)
@@ -135,8 +135,23 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
     }
 
     private bool IsKnownUser(string userId) => !string.IsNullOrEmpty(userId) && users.UserDict.Values.Count(user => SameUser(user.Uuid, userId)) == 1;
+    private bool GroupNameExists(string name) => nodes.Groups.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) ||
+        users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
     private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-    private static bool IsValidName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Length <= 128 && name is not "." and not ".." && name.All(c => !char.IsControl(c) && "<>:\"/\\|?*".IndexOf(c) < 0);
+
+    private static bool IsValidName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.EndsWith(' ') || name.EndsWith('.') ||
+            name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".IndexOf(c) >= 0))
+            return false;
+        var stem = name.Split('.')[0];
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+            (stem[3] is >= '1' and <= '9' or '\u00b9' or '\u00b2' or '\u00b3'));
+    }
+
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null && !string.IsNullOrWhiteSpace(details.Host) && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown && details.Port is > 0 and <= 65535 && details.Tags is not null && details.IdentityPsks is not null && details.Tags.All(x => x is not null) && details.IdentityPsks.All(x => x is not null);
 
     private static Node CreateNodeValue(string userId, OwnedNodeDetails details)
