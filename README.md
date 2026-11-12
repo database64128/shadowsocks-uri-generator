@@ -63,6 +63,10 @@ $ systemctl --user enable --now ss-uri-gen-server.service
 
 Some `appsettings.json` samples are included in the project directory. `appsettings.systemd.json` is configured to use the systemd logging format.
 
+API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
+(ReDoc); the OpenAPI document is at `/swagger/v1/swagger.json`. When using a
+reverse-proxy prefix, expose these routes under that prefix too.
+
 To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
 server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
 The task interval and operations are configured through the existing CLI settings.
