@@ -6,16 +6,22 @@ using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Controllers;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using Telegram.Bot.Types;
 
 var builder = WebApplication.CreateBuilder(args);
 
+bool useSqlite = builder.Configuration.GetValue<bool>("Storage:UseSqlite");
+bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
+if (useSqlite && scheduledTasksEnabled)
+    throw new InvalidOperationException("The scheduled worker is not yet available with SQLite delivery mode.");
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<DataService>();
-builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
-if (builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled"))
+if (!useSqlite)
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
+if (scheduledTasksEnabled)
     builder.Services.AddHostedService<ScheduledTaskService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
@@ -29,6 +35,8 @@ TelegramBotWebhookOptions botWebhookOptions = new();
 var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
 botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
+if (useSqlite && enableBotWebhook)
+    throw new InvalidOperationException("The Telegram bot is not yet available with SQLite delivery mode.");
 
 if (enableBotWebhook)
 {
@@ -76,6 +84,24 @@ app.UseSwaggerUI();
 app.UseReDoc();
 
 app.UseForwardedHeaders();
+
+if (useSqlite)
+{
+    var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
+    app.Use(async (context, next) =>
+    {
+        using var snapshot = await store.LoadAsync(context.RequestAborted);
+        context.Features.Set(snapshot);
+        try
+        {
+            await next(context);
+        }
+        finally
+        {
+            context.Features.Set<StorageSnapshot>(null);
+        }
+    });
+}
 
 var ooc = ActivatorUtilities.CreateInstance<OOCv1Controller>(app.Services);
 var sip008 = ActivatorUtilities.CreateInstance<SIP008Controller>(app.Services);

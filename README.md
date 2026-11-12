@@ -188,9 +188,18 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. **The CLI, server, and bot still use the JSON files** until the storage
-integration is complete. Do not remove the JSON files or rely on the database as
-live storage yet. EF Core does not support Native AOT for this rescue command.
+files. **The CLI, bot and scheduled worker still use JSON**; their changes are
+not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
+complete live storage backend yet. EF Core does not support Native AOT for the
+rescue command.
+
+For isolated delivery-server testing only, migrate to `data.db` in the server's
+working directory, stop all JSON-based writers and set `Storage:UseSqlite=true`
+(or `Storage__UseSqlite=true`). Delivery requests then read the database directly.
+This mode refuses to run the still-JSON-backed scheduled worker or webhook bot;
+the separate CLI and bot must also remain stopped to avoid divergent data. If
+legacy JSON exists without `data.db`, SQLite mode refuses to start rather than
+silently creating an empty database. It is not a complete migration path.
 
 ## Telegram Bot
 

@@ -1,6 +1,7 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
@@ -8,7 +9,8 @@ namespace ShadowsocksUriGenerator.Server.Controllers;
 
 public abstract partial class OnlineConfigControllerBase(ILogger logger, DataService dataService)
 {
-    protected DataService DataService => dataService;
+    protected Users GetUsersData(HttpContext context) => context.Features.Get<StorageSnapshot>()?.Users ?? dataService.UsersData;
+    protected Nodes GetNodesData(HttpContext context) => context.Features.Get<StorageSnapshot>()?.Nodes ?? dataService.NodesData;
 
     protected bool TryGetUserEntry(
         HttpContext httpContext,
@@ -27,8 +29,10 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger, DataSer
         targetGroupOwnerIds = null;
         targetNodeOwnerIds = null;
         objectResult = null;
+        var users = GetUsersData(httpContext);
+        var nodes = GetNodesData(httpContext);
 
-        if (!dataService.UsersData.TryGetUserById(id, out var userEntry))
+        if (!users.TryGetUserById(id, out var userEntry))
         {
             objectResult = Results.Text($"User ID {id} doesn't exist.", statusCode: StatusCodes.Status404NotFound);
             return false;
@@ -43,21 +47,21 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger, DataSer
             LogRequest(username, id, ip, httpContext.Request.Query);
         }
 
-        var validGroups = group.All(x => dataService.NodesData.Groups.ContainsKey(x));
+        var validGroups = group.All(x => nodes.Groups.ContainsKey(x));
         if (!validGroups)
         {
             objectResult = Results.Text("Not all groups exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
-        var validGroupOwners = FilterHelper.TryGetUserIds(dataService.UsersData, groupOwner, out targetGroupOwnerIds);
+        var validGroupOwners = FilterHelper.TryGetUserIds(users, groupOwner, out targetGroupOwnerIds);
         if (!validGroupOwners)
         {
             objectResult = Results.Text("Not all group owners exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
-        var validNodeOwners = FilterHelper.TryGetUserIds(dataService.UsersData, nodeOwner, out targetNodeOwnerIds);
+        var validNodeOwners = FilterHelper.TryGetUserIds(users, nodeOwner, out targetNodeOwnerIds);
         if (!validNodeOwners)
         {
             objectResult = Results.Text("Not all node owners exist.", statusCode: StatusCodes.Status400BadRequest);

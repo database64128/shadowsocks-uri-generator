@@ -55,7 +55,7 @@ public class OOCv1Controller(ILogger<OOCv1Controller> logger, DataService dataSe
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
-        var servers = user.GetShadowsocksServers(DataService.UsersData, DataService.NodesData, group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
+        var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
         if (sortByName == true)
             servers = servers.OrderBy(x => x.Name);
