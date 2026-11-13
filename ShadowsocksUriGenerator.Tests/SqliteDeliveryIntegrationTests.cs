@@ -68,7 +68,7 @@ public class SqliteDeliveryIntegrationTests
     }
 
     [Test]
-    public async Task RefusesSqliteModeWithJsonScheduledWorkerOrUnmigratedData()
+    public async Task RefusesSqliteModeWithJsonBotOrUnmigratedData()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-server-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -83,19 +83,67 @@ public class SqliteDeliveryIntegrationTests
                 await Assert.That(await stderr).Contains("Run the rescue migrate-json command");
                 await Assert.That(File.Exists(Path.Combine(directory, ApplicationDatabase.DefaultFileName))).IsFalse();
             }
-            using (var process = StartServer(directory, GetPort(), "--ScheduledTasks:Enabled=true"))
-            {
-                var stderr = process.StandardError.ReadToEndAsync();
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-                await Assert.That(process.ExitCode).IsNotEqualTo(0);
-                await Assert.That(await stderr).Contains("scheduled worker is not yet available");
-            }
             using (var process = StartServer(directory, GetPort(), "--TelegramBotWebhook:Url=https://example.com/webhook"))
             {
                 var stderr = process.StandardError.ReadToEndAsync();
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
                 await Assert.That(process.ExitCode).IsNotEqualTo(0);
                 await Assert.That(await stderr).Contains("Telegram bot is not yet available");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task ServerRunsScheduledGenerationFromSqlite()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-worker-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            using (var snapshot = await store.LoadAsync())
+            {
+                snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+                snapshot.Settings.ServicePullFromServers = false;
+                snapshot.Settings.ServiceGenerateOnlineConfig = true;
+                snapshot.Settings.ServiceRunIntervalSecs = 3600;
+                snapshot.Settings.OnlineConfigOutputDirectory = "generated";
+                await store.SaveAsync(snapshot);
+            }
+            var port = GetPort();
+            using var process = StartServer(directory, port, "--ScheduledTasks:Enabled=true");
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                await WaitForServer(process, client, timeout.Token);
+                var output = Path.Combine(directory, "generated", "alice-id.json");
+                while (true)
+                {
+                    if (process.HasExited)
+                        throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await process.StandardError.ReadToEndAsync(timeout.Token)}");
+                    using var current = await store.LoadAsync(timeout.Token);
+                    if (current.Revision >= 2)
+                        break;
+                    await Task.Delay(100, timeout.Token);
+                }
+                using var json = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
+                await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
+                using var response = await client.GetAsync("/sip008/alice-id", timeout.Token);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
             }
         }
         finally

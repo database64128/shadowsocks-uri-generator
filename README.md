@@ -71,8 +71,11 @@ To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
 server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
 The task interval and operations are configured through the existing CLI settings.
 The worker is disabled by default to avoid running it twice during an upgrade:
-stop the separate `ss-uri-gen service` before enabling it in the server. During
-the SQLite transition, the worker still uses the JSON files described below.
+stop the separate `ss-uri-gen service` before enabling it in the server. In the
+experimental SQLite delivery mode described below, the worker uses SQLite as well.
+A database transaction cannot undo remote calls or generated files; in particular,
+SSMv1 statistics cleared remotely can be lost if a request or database commit
+fails. Monitor worker errors and maintain independent backups.
 
 To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`.
 The secret path is a **URL-generation setting**, not an access-control rule in the
@@ -188,15 +191,14 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. **The CLI, bot and scheduled worker still use JSON**; their changes are
-not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
-complete live storage backend yet. EF Core does not support Native AOT for the
-rescue command.
+files. **The CLI and bot still use JSON**; their changes are not reflected in
+SQLite. Do not remove the JSON files or rely on SQLite as the complete live
+storage backend yet. EF Core does not support Native AOT for the rescue command.
 
-For isolated delivery-server testing only, migrate to `data.db` in the server's
-working directory, stop all JSON-based writers and set `Storage:UseSqlite=true`
-(or `Storage__UseSqlite=true`). Delivery requests then read the database directly.
-This mode refuses to run the still-JSON-backed scheduled worker or webhook bot;
+For isolated server testing only, migrate to `data.db` in the server's working
+directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
+`Storage__UseSqlite=true`). Delivery requests and the optional scheduled worker
+then use the database. This mode refuses to run the still-JSON-backed webhook bot;
 the separate CLI and bot must also remain stopped to avoid divergent data. If
 legacy JSON exists without `data.db`, SQLite mode refuses to start rather than
 silently creating an empty database. It is not a complete migration path.
