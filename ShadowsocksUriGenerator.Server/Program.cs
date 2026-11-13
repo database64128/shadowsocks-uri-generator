@@ -15,14 +15,14 @@ var builder = WebApplication.CreateBuilder(args);
 
 bool useSqlite = builder.Configuration.GetValue<bool>("Storage:UseSqlite");
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
-if (useSqlite && scheduledTasksEnabled)
-    throw new InvalidOperationException("The scheduled worker is not yet available with SQLite delivery mode.");
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<DataService>();
 if (!useSqlite)
+{
     builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
-if (scheduledTasksEnabled)
-    builder.Services.AddHostedService<ScheduledTaskService>();
+    if (scheduledTasksEnabled)
+        builder.Services.AddHostedService<ScheduledTaskService>();
+}
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
 {
@@ -37,6 +37,14 @@ botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 if (useSqlite && enableBotWebhook)
     throw new InvalidOperationException("The Telegram bot is not yet available with SQLite delivery mode.");
+
+var sqliteStore = useSqlite ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory) : null;
+if (sqliteStore is not null)
+{
+    builder.Services.AddSingleton(sqliteStore);
+    if (scheduledTasksEnabled)
+        builder.Services.AddHostedService<SqliteScheduledTaskService>();
+}
 
 if (enableBotWebhook)
 {
@@ -85,12 +93,11 @@ app.UseReDoc();
 
 app.UseForwardedHeaders();
 
-if (useSqlite)
+if (sqliteStore is not null)
 {
-    var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
     app.Use(async (context, next) =>
     {
-        using var snapshot = await store.LoadAsync(context.RequestAborted);
+        using var snapshot = await sqliteStore.LoadAsync(context.RequestAborted);
         context.Features.Set(snapshot);
         try
         {
