@@ -68,7 +68,7 @@ public class SqliteDeliveryIntegrationTests
     }
 
     [Test]
-    public async Task RefusesSqliteModeWithJsonBotOrUnmigratedData()
+    public async Task RefusesUnmigratedDataAndWebhookWithoutSecret()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-server-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -88,7 +88,7 @@ public class SqliteDeliveryIntegrationTests
                 var stderr = process.StandardError.ReadToEndAsync();
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
                 await Assert.That(process.ExitCode).IsNotEqualTo(0);
-                await Assert.That(await stderr).Contains("Telegram bot is not yet available");
+                await Assert.That(await stderr).Contains("Telegram webhook requires a secret token");
             }
         }
         finally

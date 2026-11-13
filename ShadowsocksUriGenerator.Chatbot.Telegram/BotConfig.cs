@@ -1,9 +1,22 @@
-﻿using ShadowsocksUriGenerator.Utils;
+﻿using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public sealed class BotConfig
 {
+    public static BotConfig FromDatabase(BotData? data) => data is null ? new() : new()
+    {
+        BotToken = data.BotToken,
+        ServiceName = data.ServiceName,
+        UsersCanSeeAllUsers = data.UsersCanSeeAllUsers,
+        UsersCanSeeAllGroups = data.UsersCanSeeAllGroups,
+        UsersCanSeeGroupDataUsage = data.UsersCanSeeGroupDataUsage,
+        UsersCanSeeGroupDataLimit = data.UsersCanSeeGroupDataLimit,
+        AllowChatAssociation = data.AllowChatAssociation,
+        ChatAssociations = data.ChatAssociations,
+    };
+
     /// Gets the default bot config version
     /// used by this version of the app.
     /// </summary>

@@ -1,7 +1,9 @@
 ﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.Threading.Channels;
 using Telegram.Bot;
 using Telegram.Bot.Types;
@@ -9,7 +11,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
-public sealed partial class UpdateHandler(string botUsername, BotConfig botConfig, DataService dataService, ILogger logger, ITelegramBotClient botClient)
+public sealed partial class UpdateHandler(string botUsername, BotConfig botConfig, DataService dataService, ILogger logger, ITelegramBotClient botClient, SnapshotStore? store = null)
 {
     /// <summary>
     /// Gets public bot commands that are available to all types of chats.
@@ -43,6 +45,17 @@ public sealed partial class UpdateHandler(string botUsername, BotConfig botConfi
         new() { Command = "get_credentials", Description = "Get your credentials to all servers or servers from the specified group", },
     ];
 
+    public static BotCommand[] BotCommandsSqlitePrivate =>
+    [
+        new() { Command = "create_group", Description = "Create an owned group using JSON" },
+        new() { Command = "rename_group", Description = "Rename an owned group using JSON" },
+        new() { Command = "delete_group", Description = "Delete an owned group using JSON" },
+        new() { Command = "create_node", Description = "Create an owned node using JSON" },
+        new() { Command = "update_node", Description = "Update an owned node using JSON" },
+        new() { Command = "rename_node", Description = "Rename an owned node using JSON" },
+        new() { Command = "delete_node", Description = "Delete an owned node using JSON" },
+    ];
+
     public async Task RunAsync(ChannelReader<Update> reader, CancellationToken cancellationToken = default)
     {
         await foreach (Update update in reader.ReadAllAsync(cancellationToken))
@@ -65,34 +78,51 @@ public sealed partial class UpdateHandler(string botUsername, BotConfig botConfi
 
         try
         {
+            using var snapshot = store is null ? null : await store.LoadAsync(cancellationToken);
+            var config = snapshot is null ? botConfig : BotConfig.FromDatabase(snapshot.Bot);
+            var data = snapshot is null ? dataService : new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {
-                "start" => await AuthCommands.StartAsync(botClient, message, botConfig, cancellationToken),
-                "link" => await AuthCommands.LinkAsync(botClient, message, argument, botConfig, dataService, logger, cancellationToken),
-                "unlink" => await AuthCommands.UnlinkAsync(botClient, message, botConfig, logger, cancellationToken),
-                "list_users" => await ListCommands.ListUsersAsync(botClient, message, botConfig, dataService, cancellationToken),
-                "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "list_groups" => await ListCommands.ListGroupsAsync(botClient, message, botConfig, dataService, cancellationToken),
-                "list_group_members" => await ListCommands.ListGroupMembersAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "list_owned_nodes" => await ListCommands.ListOwnedNodesAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "list_owned_groups" => await ListCommands.ListOwnedGroupsAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_user_data_usage" => await DataCommands.GetUserDataUsageAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_user_data_limit" => await DataCommands.GetUserDataLimitAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_group_data_usage" => await DataCommands.GetGroupDataUsageAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_group_data_limit" => await DataCommands.GetGroupDataLimitAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_ss_links" => await CredCommands.GetSsLinksAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "get_online_config_links" => await CredCommands.GetOnlineConfigLinksAsync(botClient, message, botConfig, dataService, cancellationToken),
-                "get_credentials" => await CredCommands.GetCredentialsAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "report" => await ReportCommand.GenerateReportAsync(botClient, message, argument, botConfig, dataService, cancellationToken),
-                "report_csv" => await ReportCommand.GenerateReportAsync(botClient, message, "csv", botConfig, dataService, cancellationToken),
+                "link" or "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" when store is not null =>
+                    await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
+                "start" => await AuthCommands.StartAsync(botClient, message, config, cancellationToken),
+                "link" => await AuthCommands.LinkAsync(botClient, message, argument, config, data, logger, cancellationToken),
+                "unlink" => await AuthCommands.UnlinkAsync(botClient, message, config, logger, cancellationToken),
+                "list_users" => await ListCommands.ListUsersAsync(botClient, message, config, data, cancellationToken),
+                "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, config, data, cancellationToken),
+                "list_groups" => await ListCommands.ListGroupsAsync(botClient, message, config, data, cancellationToken),
+                "list_group_members" => await ListCommands.ListGroupMembersAsync(botClient, message, argument, config, data, cancellationToken),
+                "list_owned_nodes" => await ListCommands.ListOwnedNodesAsync(botClient, message, argument, config, data, cancellationToken),
+                "list_owned_groups" => await ListCommands.ListOwnedGroupsAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_user_data_usage" => await DataCommands.GetUserDataUsageAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_user_data_limit" => await DataCommands.GetUserDataLimitAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_group_data_usage" => await DataCommands.GetGroupDataUsageAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_group_data_limit" => await DataCommands.GetGroupDataLimitAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_ss_links" => await CredCommands.GetSsLinksAsync(botClient, message, argument, config, data, cancellationToken),
+                "get_online_config_links" => await CredCommands.GetOnlineConfigLinksAsync(botClient, message, config, data, cancellationToken),
+                "get_credentials" => await CredCommands.GetCredentialsAsync(botClient, message, argument, config, data, cancellationToken),
+                "report" => await ReportCommand.GenerateReportAsync(botClient, message, argument, config, data, cancellationToken),
+                "report_csv" => await ReportCommand.GenerateReportAsync(botClient, message, "csv", config, data, cancellationToken),
                 _ => "unknown command",
             };
 
             LogHandledCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, result);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             LogFailedToHandleCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, ex);
+            try
+            {
+                await botClient.SendMessage(message.Chat.Id, "The command outcome is uncertain. Check your resources before retrying or contact the administrator.", replyParameters: message, cancellationToken: cancellationToken);
+            }
+            catch (Exception replyException) when (replyException is not OperationCanceledException)
+            {
+                LogFailedToHandleCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, replyException);
+            }
         }
     }
 

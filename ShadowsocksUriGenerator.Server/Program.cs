@@ -39,8 +39,6 @@ TelegramBotWebhookOptions botWebhookOptions = new();
 var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
 botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
-if (useSqlite && enableBotWebhook)
-    throw new InvalidOperationException("The Telegram bot is not yet available with SQLite delivery mode.");
 var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
 
 var sqliteStore = useSqlite ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory) : null;

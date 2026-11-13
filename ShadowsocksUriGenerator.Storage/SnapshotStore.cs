@@ -54,14 +54,22 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
     /// The callback is not retried and must not retain or dispose the snapshot. External effects
     /// cannot be rolled back if the process fails or the database commit fails.
     /// </summary>
-    public async Task<TResult> ExecuteWriteAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<TResult>> action, CancellationToken cancellationToken = default)
+    public Task<TResult> ExecuteWriteAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<TResult>> action, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return ExecuteWriteIfChangedAsync(async (snapshot, token) => (await action(snapshot, token), true), cancellationToken);
+    }
+
+    /// <summary>Executes a serialized mutation, saving only when the callback reports a change.</summary>
+    public async Task<TResult> ExecuteWriteIfChangedAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<(TResult Result, bool Changed)>> action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         using var snapshot = await LoadCoreAsync(db, cancellationToken);
-        var result = await action(snapshot, cancellationToken);
-        await SaveCoreAsync(db, snapshot, snapshot.Bot, cancellationToken);
+        var (result, changed) = await action(snapshot, cancellationToken);
+        if (changed)
+            await SaveCoreAsync(db, snapshot, snapshot.Bot, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
     }
