@@ -41,6 +41,7 @@ botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 if (useSqlite && enableBotWebhook)
     throw new InvalidOperationException("The Telegram bot is not yet available with SQLite delivery mode.");
+var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
 
 var sqliteStore = useSqlite ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory) : null;
 if (sqliteStore is not null)
@@ -157,15 +158,18 @@ if (sqliteStore is not null && managementCredentials is not null)
     management.MapDelete("/groups/{group}/nodes/{node}", owned.DeleteNode).WithSummary("Delete an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
 }
 
-if (enableBotWebhook)
+if (webhookAuthentication is not null)
 {
-    app.MapPost(botWebhookOptions.RoutePattern, HandleUpdateAsync);
+    app.MapPost(botWebhookOptions.RoutePattern, async (HttpContext context, TelegramBotWebhookService botService, CancellationToken cancellationToken) =>
+    {
+        if (!webhookAuthentication.IsAuthenticated(context.Request))
+            return Results.Unauthorized();
+        var update = await context.Request.ReadFromJsonAsync<Update>(cancellationToken);
+        if (update is null)
+            return Results.BadRequest();
+        await botService.UpdateWriter.WriteAsync(update, cancellationToken);
+        return Results.Ok();
+    });
 }
 
 app.Run();
-
-static async Task<IResult> HandleUpdateAsync(Update update, TelegramBotWebhookService botService, CancellationToken cancellationToken = default)
-{
-    await botService.UpdateWriter.WriteAsync(update, cancellationToken);
-    return TypedResults.Ok();
-}
