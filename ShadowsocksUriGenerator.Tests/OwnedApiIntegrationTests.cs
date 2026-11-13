@@ -1,0 +1,165 @@
+using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Storage;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class OwnedApiIntegrationTests
+{
+    [Test]
+    public async Task ManagementRequiresSeparateTokenAndEnforcesOwnership()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-owner-api-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            using (var snapshot = await store.LoadAsync())
+            {
+                snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+                snapshot.Users.UserDict.Add("bob", new User { Uuid = "bob-id" });
+                await store.SaveAsync(snapshot);
+            }
+            var (aliceToken, aliceHash) = MakeToken();
+            var (bobToken, bobHash) = MakeToken();
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
+            info.ArgumentList.Add("--urls");
+            info.ArgumentList.Add($"http://127.0.0.1:{port}");
+            info.ArgumentList.Add("--Storage:UseSqlite=true");
+            info.ArgumentList.Add("--Management:Enabled=true");
+            info.ArgumentList.Add("--Management:TrustedProxies:0=127.0.0.1");
+            info.ArgumentList.Add($"--Management:Tokens:{aliceHash}=alice-id");
+            info.ArgumentList.Add($"--Management:Tokens:{bobHash}=bob-id");
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                while (true)
+                {
+                    if (process.HasExited)
+                        throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr}");
+                    try
+                    {
+                        using var response = await client.GetAsync("/swagger/v1/swagger.json", timeout.Token);
+                        response.EnsureSuccessStatusCode();
+                        using var swagger = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+                        var operation = swagger.RootElement.GetProperty("paths").GetProperty("/manage/v1/groups/{group}").GetProperty("post");
+                        await Assert.That(operation.GetProperty("summary").GetString()).IsNotNullOrEmpty();
+                        await Assert.That(operation.GetProperty("description").GetString()).Contains("bearer token");
+                        await Assert.That(operation.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+                        await Assert.That(operation.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
+                        var scheme = swagger.RootElement.GetProperty("components").GetProperty("securitySchemes").GetProperty("ManagementBearer");
+                        await Assert.That(scheme.GetProperty("scheme").GetString()).IsEqualTo("bearer");
+                        await Assert.That(swagger.RootElement.GetProperty("paths").GetProperty("/sip008/{id}").GetProperty("get").TryGetProperty("security", out _)).IsFalse();
+                        break;
+                    }
+                    catch (HttpRequestException) when (!timeout.IsCancellationRequested)
+                    {
+                        await Task.Delay(100, timeout.Token);
+                    }
+                }
+
+                using (var insecure = await Send(client, HttpMethod.Get, "/manage/v1/groups", aliceToken, false, null, timeout.Token))
+                    await Assert.That(insecure.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                using (var missing = await Send(client, HttpMethod.Get, "/manage/v1/groups", null, true, null, timeout.Token))
+                    await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                using (var deliveryId = await Send(client, HttpMethod.Get, "/manage/v1/groups", "alice-id", true, null, timeout.Token))
+                    await Assert.That(deliveryId.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                using (var created = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha", aliceToken, true, null, timeout.Token))
+                    await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var duplicate = await Send(client, HttpMethod.Post, "/manage/v1/groups/ALPHA", bobToken, true, null, timeout.Token))
+                    await Assert.That(duplicate.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                var details = new OwnedNodeDetails("example.com", 8388, null, null, null, null, false, ["tag"], ["identity-psk"]);
+                using (var invalid = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/node", aliceToken, true, details with { Port = 0 }, timeout.Token))
+                    await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                using (var createdNode = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/node", aliceToken, true, details, timeout.Token))
+                    await Assert.That(createdNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var forbidden = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/other", bobToken, true, details, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var forbidden = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/nodes/node", bobToken, true, details, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var forbidden = await Send(client, HttpMethod.Patch, "/manage/v1/groups/alpha/nodes/node", bobToken, true, new { name = "other" }, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var forbidden = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/nodes/node", bobToken, true, null, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var forbidden = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha", bobToken, true, null, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", aliceToken, true, null, timeout.Token))
+                {
+                    using var json = JsonDocument.Parse(await nodes.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetArrayLength()).IsEqualTo(1);
+                    await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("host").GetString()).IsEqualTo("example.com");
+                }
+                using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", bobToken, true, null, timeout.Token))
+                {
+                    using var json = JsonDocument.Parse(await nodes.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetArrayLength()).IsEqualTo(0);
+                }
+                using (var updated = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/nodes/node", aliceToken, true, details with { Port = 443 }, timeout.Token))
+                    await Assert.That(updated.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var renamed = await Send(client, HttpMethod.Patch, "/manage/v1/groups/alpha/nodes/node", aliceToken, true, new { name = "new-node" }, timeout.Token))
+                    await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var renamed = await Send(client, HttpMethod.Patch, "/manage/v1/groups/alpha", aliceToken, true, new { name = "new-group" }, timeout.Token))
+                    await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var snapshot = await store.LoadAsync())
+                {
+                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].Port).IsEqualTo(443);
+                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerUuid).IsEqualTo("alice-id");
+                }
+                using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/new-group", aliceToken, true, null, timeout.Token))
+                    await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using var final = await store.LoadAsync();
+                await Assert.That(final.Nodes.Groups.Count).IsEqualTo(0);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+            var logs = await stdout + await stderr;
+            await Assert.That(logs.Contains(aliceToken, StringComparison.Ordinal)).IsFalse();
+            await Assert.That(logs.Contains(bobToken, StringComparison.Ordinal)).IsFalse();
+            await Assert.That(logs.Contains("identity-psk", StringComparison.Ordinal)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static (string token, string hash) MakeToken()
+    {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        return (Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_'), Convert.ToHexString(SHA256.HashData(secret)));
+    }
+
+    private static async Task<HttpResponseMessage> Send(HttpClient client, HttpMethod method, string path, string? token, bool https, object? body, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (token is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (https)
+            request.Headers.Add("X-Forwarded-Proto", "https");
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        return await client.SendAsync(request, cancellationToken);
+    }
+}

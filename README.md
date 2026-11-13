@@ -203,6 +203,58 @@ the separate CLI and bot must also remain stopped to avoid divergent data. If
 legacy JSON exists without `data.db`, SQLite mode refuses to start rather than
 silently creating an empty database. It is not a complete migration path.
 
+### Owner management API (experimental)
+
+In isolated SQLite mode, administrators can enable `/manage/v1` for users with
+separately provisioned bearer tokens. Generate a random token and its SHA-256
+hash with `ss-uri-gen generate-management-token`. Give the token to its user
+through a secure channel; place **only the hash**, mapped to that user's ID, in
+protected server configuration. User IDs and delivery links are not management
+credentials. Multiple tokens may map to the same user. Remove a hash and restart
+the server to revoke its token. Protect token output, configuration, backups,
+proxy logs and telemetry; never include bearer tokens in URLs or logs.
+
+Example `appsettings.json` (replace the placeholder hash and user ID):
+
+```json
+{
+  "Storage": { "UseSqlite": true },
+  "Management": {
+    "Enabled": true,
+    "Tokens": { "SHA256_HASH_HEX": "USER_ID" },
+    "TrustedProxies": [ "127.0.0.1" ]
+  }
+}
+```
+
+Management requires HTTPS. Direct TLS connections need no trusted proxy entry.
+For TLS termination at a reverse proxy, list each proxy's actual socket IP in
+`Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
+headers** and set its own `X-Forwarded-Proto` based on the client connection;
+restrict direct access to the server and trusted proxy ports. Forwarded HTTPS
+headers from unlisted peers do not authorize management requests. The server's
+existing general forwarded-header behavior trusts all proxies, so restricting
+network access remains essential for the rest of the application too.
+
+Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
+and ReDoc):
+
+- `GET /manage/v1/groups` lists owned groups; `POST`, `PATCH`, and `DELETE`
+  `/manage/v1/groups/{group}` create, rename, and delete an owned group.
+- `GET /manage/v1/nodes` lists owned nodes; `POST`, `PUT`, `PATCH`, and `DELETE`
+  `/manage/v1/groups/{group}/nodes/{node}` create, update, rename, and delete a node.
+
+Rename requests have JSON body `{ "name": "new-name" }`. Node create/update
+requests supply `host`, `port`, optional `plugin`, `pluginVersion`,
+`pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and `identityPsks`;
+provide arrays for the last two fields. A group owner can create nodes in their
+group; only the node owner can update or delete a node. Group rename/delete is
+rejected if it would affect another owner's nodes; externally managed groups
+cannot be deleted. A successful mutation returns 204, invalid input 400,
+unauthenticated requests 401, unauthorized ownership 403, missing resources
+404, and conflicts 409. This API shares the experimental mode's limitations:
+keep JSON-based writers stopped and maintain independent backups.
+
 ## Telegram Bot
 
 The Telegram bot can act as a client portal for your service. The user ID is used as the secret key for authentication.

@@ -169,6 +169,8 @@ internal class Program
         var interactiveCommand = new Command("interactive", "Enter interactive mode (REPL). Exit with 'exit' or 'quit'.");
 
         var serviceCommand = new Command("service", "Run as a service to execute scheduled tasks. Configure the service in settings.");
+        var managementTokenCommand = new Command("generate-management-token", "Generate a separate owner-management token and its SHA-256 hash.");
+        managementTokenCommand.SetAction(_ => ManagementTokenCommand.Generate());
 
         var rootCommand = new RootCommand("A light-weight command line automation tool for managing federated Shadowsocks servers. Automate deployments of Outline servers. Deliver configurations to users with Open Online Config (OOC).")
         {
@@ -181,6 +183,7 @@ internal class Program
             settingsCommand,
             interactiveCommand,
             serviceCommand,
+            managementTokenCommand,
         };
 
         var usernameArgument = new Argument<string>("username")
