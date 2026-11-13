@@ -8,7 +8,7 @@ public sealed class StorageSnapshot(long revision, Users users, Nodes nodes, Set
     public Users Users { get; } = users;
     public Nodes Nodes { get; } = nodes;
     public Settings Settings { get; } = settings;
-    public BotData? Bot { get; } = bot;
+    public BotData? Bot { get; set; } = bot;
 
     public void Dispose() => Nodes.Dispose();
 }

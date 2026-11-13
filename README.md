@@ -191,17 +191,18 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. **The CLI and bot still use JSON**; their changes are not reflected in
-SQLite. Do not remove the JSON files or rely on SQLite as the complete live
-storage backend yet. EF Core does not support Native AOT for the rescue command.
+files. **The CLI and separate long-polling bot still use JSON**; their changes are
+not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
+complete live storage backend yet. EF Core does not support Native AOT for the
+rescue command or database-backed bot.
 
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
-`Storage__UseSqlite=true`). Delivery requests and the optional scheduled worker
-then use the database. This mode refuses to run the still-JSON-backed webhook bot;
-the separate CLI and bot must also remain stopped to avoid divergent data. If
-legacy JSON exists without `data.db`, SQLite mode refuses to start rather than
-silently creating an empty database. It is not a complete migration path.
+`Storage__UseSqlite=true`). Delivery requests, the webhook bot and the optional
+scheduled worker then use the database. The separate CLI and bot must remain
+stopped to avoid divergent data. If legacy JSON exists without `data.db`, SQLite
+mode refuses to start rather than silently creating an empty database. It is not
+a complete migration path.
 
 ### Owner management API (experimental)
 
@@ -263,7 +264,25 @@ Send your users their user ID, so they can use `/link <user_id>` to link their T
 
 See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandler.cs) for what the bot can do. Some commands can be disabled in the config.
 
-To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it. The webhook remains unavailable in experimental SQLite mode.
+To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
+
+In experimental SQLite mode, linked users can manage their resources in private
+chats. Commands accept a JSON object following the command, so names can contain
+spaces. For example:
+
+```text
+/create_group {"group":"My group"}
+/create_node {"group":"My group","node":"Node A","details":{"host":"example.com","port":8388,"tags":[],"identityPsks":[]}}
+/rename_node {"group":"My group","node":"Node A","name":"Node B"}
+/delete_node {"group":"My group","node":"Node B"}
+/rename_group {"group":"My group","name":"New group"}
+/delete_group {"group":"New group"}
+```
+
+`/update_node` uses the same fields as `/create_node` and replaces the node's
+details; optional fields are the same as the HTTP API. The ownership and
+conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
+These commands are not available in the separate JSON-backed polling bot.
 
 For the separate long-polling bot, choose one of the following methods:
 
