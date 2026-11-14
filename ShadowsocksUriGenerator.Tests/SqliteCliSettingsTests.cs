@@ -29,16 +29,54 @@ public class SqliteCliSettingsTests
             using var updated = await store.LoadAsync();
             await Assert.That(updated.Settings.ServiceRunIntervalSecs).IsEqualTo(99);
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
-            var denied = await Run(directory, ["--sqlite", "user", "add", "alice"]);
+            var denied = await Run(directory, ["--sqlite", "user", "remove", "alice"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite user add alice\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite user remove alice\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UserCreationAndListingUseSqliteAcrossProcesses()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-users-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var added = await Task.WhenAll(Run(directory, ["--sqlite", "user", "add", "alice"]), Run(directory, ["--sqlite", "user", "add", "bob"]));
+            foreach (var result in added)
+                await Assert.That(result.ExitCode).IsEqualTo(0);
+            var list = await Run(directory, ["--sqlite", "user", "list", "--names-only"]);
+            await Assert.That(list.ExitCode).IsEqualTo(0);
+            await Assert.That(list.Output).Contains("alice");
+            await Assert.That(list.Output).Contains("bob");
+            var duplicate = await Run(directory, ["--sqlite", "user", "add", "alice"]);
+            await Assert.That(duplicate.Output).Contains("already exists");
+            var group = await Run(directory, ["--sqlite", "group", "add", "alpha", "--owner", "alice"]);
+            await Assert.That(group.ExitCode).IsEqualTo(0);
+            var node = await Run(directory, ["--sqlite", "node", "add", "alpha", "node1", "example.com", "8388", "--owner", "alice"]);
+            await Assert.That(node.ExitCode).IsEqualTo(0);
+            var groupList = await Run(directory, ["--sqlite", "group", "list", "--names-only"]);
+            var nodeList = await Run(directory, ["--sqlite", "node", "list", "--names-only"]);
+            await Assert.That(groupList.Output).Contains("alpha");
+            await Assert.That(nodeList.Output).Contains("node1");
+            using var snapshot = await store.LoadAsync();
+            await Assert.That(snapshot.Users.UserDict.Count).IsEqualTo(2);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
+            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
         }
         finally
         {

@@ -1,4 +1,5 @@
 ﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
 using System.CommandLine.Parsing;
@@ -14,9 +15,11 @@ namespace ShadowsocksUriGenerator.CLI
             string? owner,
             Uri? ssmv1BaseUri,
             string? ssmv1ServerMethod,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            SnapshotStore? store = null)
         {
-            var commandResult = 0;
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddGroups(snapshot.Nodes, snapshot.Users, groups, owner, ssmv1BaseUri, ssmv1ServerMethod)), cancellationToken);
 
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
@@ -26,27 +29,38 @@ namespace ShadowsocksUriGenerator.CLI
             }
             using var nodes = loadedNodes;
 
-            // Retrieve owner user UUID.
-            string? ownerUuid = null;
+            Users? users = null;
             if (!string.IsNullOrEmpty(owner))
             {
-                var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
+                var (loadedUsers, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
                 if (loadUsersErrMsg is not null)
                 {
                     Console.WriteLine(loadUsersErrMsg);
                     return 1;
                 }
-
-                if (users.UserDict.TryGetValue(owner, out var targetUser))
-                {
-                    ownerUuid = targetUser.Uuid;
-                }
-                else
-                {
-                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-                }
+                users = loadedUsers;
             }
+            var commandResult = AddGroups(nodes, users, groups, owner, ssmv1BaseUri, ssmv1ServerMethod);
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
+        private static int AddGroups(Nodes nodes, Users? users, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod)
+        {
+            string? ownerUuid = null;
+            if (!string.IsNullOrEmpty(owner))
+            {
+                if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
+                    ownerUuid = targetUser.Uuid;
+                else
+                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
+            }
+            var commandResult = 0;
             foreach (var group in groups)
             {
                 var result = nodes.AddGroup(group, ownerUuid, ssmv1BaseUri, ssmv1ServerMethod);
@@ -64,14 +78,6 @@ namespace ShadowsocksUriGenerator.CLI
                 }
                 commandResult += result;
             }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
@@ -285,8 +291,13 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> List(bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default)
+        public static async Task<int> List(bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintGroups(snapshot.Users, snapshot.Nodes, namesOnly, onePerLine);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -301,7 +312,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintGroups(users, nodes, namesOnly, onePerLine);
+        }
 
+        private static int PrintGroups(Users users, Nodes nodes, bool namesOnly, bool onePerLine)
+        {
             List<(string group, int nodesCount, string owner, string ssmv1Status, string outlineServerStatus)> groups = [];
 
             foreach (var groupEntry in nodes.Groups)

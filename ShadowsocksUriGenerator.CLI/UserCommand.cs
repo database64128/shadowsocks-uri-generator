@@ -1,5 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
 using System.CommandLine.Parsing;
@@ -8,9 +9,10 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class UserCommand
     {
-        public static async Task<int> Add(string[] usernames, CancellationToken cancellationToken = default)
+        public static async Task<int> Add(string[] usernames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddToUsers(snapshot.Users, usernames)), cancellationToken);
 
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
@@ -19,6 +21,20 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
+            var commandResult = AddToUsers(users, usernames);
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+
+            return commandResult;
+        }
+
+        private static int AddToUsers(Users users, string[] usernames)
+        {
+            var commandResult = 0;
             foreach (var username in usernames)
             {
                 var result = users.AddUser(username);
@@ -28,14 +44,6 @@ namespace ShadowsocksUriGenerator.CLI
                 else
                     Console.WriteLine($"{username} already exists.");
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
@@ -151,15 +159,24 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> List(bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default)
+        public static async Task<int> List(bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintUsers(snapshot.Users, namesOnly, onePerLine);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            return PrintUsers(users, namesOnly, onePerLine);
+        }
 
+        private static int PrintUsers(Users users, bool namesOnly, bool onePerLine)
+        {
             Console.WriteLine($"Users: {users.UserDict.Count}");
 
             if (users.UserDict.Count == 0)
