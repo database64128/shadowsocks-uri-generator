@@ -1,5 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
+using ShadowsocksUriGenerator.Storage;
 using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.CLI
@@ -40,10 +41,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetLinks(string[] usernames, CancellationToken cancellationToken = default)
+        public static async Task<int> GetLinks(string[] usernames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintLinks(snapshot.Users, snapshot.Settings, usernames);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -57,7 +61,12 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            return PrintLinks(users, settings, usernames);
+        }
 
+        private static int PrintLinks(Users users, Settings settings, string[] usernames)
+        {
+            var commandResult = 0;
             var printApiLinks = !string.IsNullOrEmpty(settings.ApiServerBaseUrl) && !string.IsNullOrEmpty(settings.ApiServerSecretPath);
             var printStaticLinks = !string.IsNullOrEmpty(settings.OnlineConfigDeliveryRootUri);
 
