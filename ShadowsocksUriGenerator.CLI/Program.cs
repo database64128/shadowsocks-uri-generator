@@ -616,24 +616,24 @@ internal class Program
         userJoinGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
         userJoinGroupsCommand.Options.Add(allGroupsOption);
         userJoinGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userJoinGroupsCommand.SetAction((parseResult, cancellationToken) =>
+        userJoinGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return UserCommand.JoinGroups(username, groups, allGroups, cancellationToken);
+            return await UserCommand.JoinGroups(username, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userLeaveGroupsCommand.Arguments.Add(usernameArgument);
         userLeaveGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
         userLeaveGroupsCommand.Options.Add(allGroupsOption);
         userLeaveGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userLeaveGroupsCommand.SetAction((parseResult, cancellationToken) =>
+        userLeaveGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return UserCommand.LeaveGroups(username, groups, allGroups, cancellationToken);
+            return await UserCommand.LeaveGroups(username, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userAddCredentialCommand.Aliases.Add("ac");
@@ -643,14 +643,14 @@ internal class Program
         userAddCredentialCommand.Arguments.Add(groupsArgumentZeroOrMore);
         userAddCredentialCommand.Options.Add(allGroupsOption);
         userAddCredentialCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userAddCredentialCommand.SetAction((parseResult, cancellationToken) =>
+        userAddCredentialCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var method = parseResult.GetValue(methodArgument)!;
             var password = parseResult.GetValue(passwordArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return UserCommand.AddCredential(username, method, password, groups, allGroups, cancellationToken);
+            return await UserCommand.AddCredential(username, method, password, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userRemoveCredentialsCommand.Aliases.Add("rc");
@@ -1295,10 +1295,10 @@ internal class Program
         onlineConfigGetLinksCommand.Aliases.Add("url");
         onlineConfigGetLinksCommand.Aliases.Add("urls");
         onlineConfigGetLinksCommand.Arguments.Add(usernamesArgumentZeroOrMore);
-        onlineConfigGetLinksCommand.SetAction((parseResult, cancellationToken) =>
+        onlineConfigGetLinksCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
-            return OnlineConfigCommand.GetLinks(usernames, cancellationToken);
+            return await OnlineConfigCommand.GetLinks(usernames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         onlineConfigCleanCommand.Aliases.Add("c");
@@ -1490,6 +1490,8 @@ internal class Program
                 parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
                 parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand &&
                 parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
+                parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
+                parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand)
             {

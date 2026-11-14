@@ -71,12 +71,55 @@ public class SqliteCliSettingsTests
             var nodeList = await Run(directory, ["--sqlite", "node", "list", "--names-only"]);
             await Assert.That(groupList.Output).Contains("alpha");
             await Assert.That(nodeList.Output).Contains("node1");
+            var invalid = await Run(directory, ["--sqlite", "user", "add-credential", "bob", "aes-256-gcm", "password", "alpha", "missing"]);
+            await Assert.That(invalid.ExitCode).IsNotEqualTo(0);
+            using (var afterInvalid = await store.LoadAsync())
+                await Assert.That(afterInvalid.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
+            var joined = await Run(directory, ["--sqlite", "user", "join", "bob", "alpha"]);
+            await Assert.That(joined.ExitCode).IsEqualTo(0);
+            using (var afterJoin = await store.LoadAsync())
+                await Assert.That(afterJoin.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsTrue();
+            var left = await Run(directory, ["--sqlite", "user", "leave", "bob", "alpha"]);
+            await Assert.That(left.ExitCode).IsEqualTo(0);
+            using (var afterLeave = await store.LoadAsync())
+                await Assert.That(afterLeave.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
+            var credential = await Run(directory, ["--sqlite", "user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"]);
+            await Assert.That(credential.ExitCode).IsEqualTo(0);
+            var settings = await Run(directory, ["--sqlite", "settings", "set", "--api-server-base-url", "https://example.com", "--api-server-secret-path", "private"]);
+            await Assert.That(settings.ExitCode).IsEqualTo(0);
+            var links = await Run(directory, ["--sqlite", "online-config", "get-links", "alice"]);
+            await Assert.That(links.ExitCode).IsEqualTo(0);
+            await Assert.That(links.Output).Contains("https://example.com/private/sip008/");
             using var snapshot = await store.LoadAsync();
             await Assert.That(snapshot.Users.UserDict.Count).IsEqualTo(2);
+            await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("password");
             await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task LegacyJsonCommandsStillWorkWithoutSqliteOption()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-json-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await Assert.That((await Run(directory, ["user", "add", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["group", "add", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["user", "leave", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"])).ExitCode).IsEqualTo(0);
+            var users = await Run(directory, ["user", "list", "--names-only"]);
+            await Assert.That(users.Output).Contains("alice");
+            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
         }
         finally
         {
