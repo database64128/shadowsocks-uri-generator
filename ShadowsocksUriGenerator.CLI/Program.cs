@@ -576,10 +576,10 @@ internal class Program
 
         userAddCommand.Aliases.Add("a");
         userAddCommand.Arguments.Add(usernamesArgumentOneOrMore);
-        userAddCommand.SetAction((parseResult, cancellationToken) =>
+        userAddCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesArgumentOneOrMore)!;
-            return UserCommand.Add(usernames, cancellationToken);
+            return await UserCommand.Add(usernames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userRenameCommand.Arguments.Add(oldNameArgument);
@@ -605,11 +605,11 @@ internal class Program
         userListCommand.Aliases.Add("ls");
         userListCommand.Options.Add(namesOnlyOption);
         userListCommand.Options.Add(onePerLineOption);
-        userListCommand.SetAction((parseResult, cancellationToken) =>
+        userListCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var namesOnly = parseResult.GetValue(namesOnlyOption);
             var onePerLine = parseResult.GetValue(onePerLineOption);
-            return UserCommand.List(namesOnly, onePerLine, cancellationToken);
+            return await UserCommand.List(namesOnly, onePerLine, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userJoinGroupsCommand.Arguments.Add(usernameArgument);
@@ -821,7 +821,7 @@ internal class Program
         nodeAddCommand.Options.Add(tagsOption);
         nodeAddCommand.Options.Add(iPSKOption);
         nodeAddCommand.Validators.Add(validateNodePlugin);
-        nodeAddCommand.SetAction((parseResult, cancellationToken) =>
+        nodeAddCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var nodename = parseResult.GetValue(nodenameArgument)!;
@@ -834,7 +834,7 @@ internal class Program
             var owner = parseResult.GetValue(ownerOption);
             var tags = parseResult.GetValue(tagsOption)!;
             var iPSK = parseResult.GetValue(iPSKOption)!;
-            return NodeCommand.Add(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, iPSK, cancellationToken);
+            return await NodeCommand.Add(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, iPSK, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeEditCommand.Aliases.Add("e");
@@ -905,12 +905,12 @@ internal class Program
         nodeListCommand.Arguments.Add(groupsArgumentZeroOrMore);
         nodeListCommand.Options.Add(namesOnlyOption);
         nodeListCommand.Options.Add(onePerLineOption);
-        nodeListCommand.SetAction((parseResult, cancellationToken) =>
+        nodeListCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var namesOnly = parseResult.GetValue(namesOnlyOption);
             var onePerLine = parseResult.GetValue(onePerLineOption);
-            return NodeCommand.List(groups, namesOnly, onePerLine, cancellationToken);
+            return await NodeCommand.List(groups, namesOnly, onePerLine, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeListAnnotationsCommand.Aliases.Add("la");
@@ -1065,13 +1065,13 @@ internal class Program
         groupAddCommand.Options.Add(ownerOption);
         groupAddCommand.Options.Add(ssmv1BaseUriOption);
         groupAddCommand.Options.Add(ssmv1ServerMethodOption);
-        groupAddCommand.SetAction((parseResult, cancellationToken) =>
+        groupAddCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var owner = parseResult.GetValue(ownerOption);
             var ssmv1BaseUri = parseResult.GetValue(ssmv1BaseUriOption);
             var ssmv1ServerMethod = parseResult.GetValue(ssmv1ServerMethodOption);
-            return GroupCommand.Add(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, cancellationToken);
+            return await GroupCommand.Add(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupEditCommand.Aliases.Add("e");
@@ -1116,11 +1116,11 @@ internal class Program
         groupListCommand.Aliases.Add("ls");
         groupListCommand.Options.Add(namesOnlyOption);
         groupListCommand.Options.Add(onePerLineOption);
-        groupListCommand.SetAction((parseResult, cancellationToken) =>
+        groupListCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var namesOnly = parseResult.GetValue(namesOnlyOption);
             var onePerLine = parseResult.GetValue(onePerLineOption);
-            return GroupCommand.List(namesOnly, onePerLine, cancellationToken);
+            return await GroupCommand.List(namesOnly, onePerLine, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupGetCommand.Arguments.Add(groupArgument);
@@ -1481,11 +1481,17 @@ internal class Program
         Console.OutputEncoding = Encoding.UTF8;
         return InvokeChecked(rootCommand.Parse(args));
 
+        async Task<SnapshotStore?> SelectedStore(ParseResult parsed, CancellationToken cancellationToken) =>
+            parsed.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
+
         Task<int> InvokeChecked(ParseResult parsed, CancellationToken cancellationToken = default)
         {
             if (parsed.GetValue(sqliteOption) && parsed.Errors.Count == 0 && parsed.Action is not HelpAction &&
                 parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
-                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand)
+                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand &&
+                parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
+                parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
+                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);

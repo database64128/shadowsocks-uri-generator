@@ -1,4 +1,5 @@
 ﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
 using System.CommandLine.Parsing;
@@ -40,8 +41,12 @@ namespace ShadowsocksUriGenerator.CLI
             string? owner,
             string[] tags,
             string[] identityPSKs,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddNode(snapshot.Nodes, snapshot.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs)), cancellationToken);
+
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -50,25 +55,36 @@ namespace ShadowsocksUriGenerator.CLI
             }
             using var nodes = loadedNodes;
 
-            // Retrieve owner user UUID.
-            string? ownerUuid = null;
+            Users? users = null;
             if (!string.IsNullOrEmpty(owner))
             {
-                var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
+                var (loadedUsers, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
                 if (loadUsersErrMsg is not null)
                 {
                     Console.WriteLine(loadUsersErrMsg);
                     return 1;
                 }
+                users = loadedUsers;
+            }
+            var result = AddNode(nodes, users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs);
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return result;
+        }
 
-                if (users.UserDict.TryGetValue(owner, out var targetUser))
-                {
+        private static int AddNode(Nodes nodes, Users? users, string group, string nodename, string host, int port, string? pluginName, string? pluginVersion, string? pluginOptions, string? pluginArguments, string? owner, string[] tags, string[] identityPSKs)
+        {
+            string? ownerUuid = null;
+            if (!string.IsNullOrEmpty(owner))
+            {
+                if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
                     ownerUuid = targetUser.Uuid;
-                }
                 else
-                {
                     Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-                }
             }
 
             // Deduplicate tags.
@@ -93,14 +109,6 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Unknown error.");
                     break;
             }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
             return result;
         }
 
@@ -330,8 +338,13 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default)
+        public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintNodes(snapshot.Nodes, groups, namesOnly, onePerLine);
+            }
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -339,7 +352,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintNodes(nodes, groups, namesOnly, onePerLine);
+        }
 
+        private static int PrintNodes(Nodes nodes, string[] groups, bool namesOnly, bool onePerLine)
+        {
             if (namesOnly)
             {
                 foreach (var groupEntry in nodes.Groups)
