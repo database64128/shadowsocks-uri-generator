@@ -191,18 +191,19 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. **The CLI and separate long-polling bot still use JSON**; their changes are
-not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
+files. **The main CLI and Telegram configuration CLI still use JSON**; their changes
+are not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
 complete live storage backend yet. EF Core does not support Native AOT for the
 rescue command or database-backed bot.
 
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
 `Storage__UseSqlite=true`). Delivery requests, the webhook bot and the optional
-scheduled worker then use the database. The separate CLI and bot must remain
-stopped to avoid divergent data. If legacy JSON exists without `data.db`, SQLite
-mode refuses to start rather than silently creating an empty database. It is not
-a complete migration path.
+scheduled worker then use the database. The separate long-polling bot also accepts
+`Storage__UseSqlite=true`; run only one bot instance at a time. The JSON-backed
+CLIs must remain stopped to avoid divergent data. If legacy JSON exists without
+`data.db`, SQLite mode refuses to start rather than silently creating an empty
+database. It is not a complete migration path.
 
 ### Owner management API (experimental)
 
@@ -282,7 +283,8 @@ spaces. For example:
 `/update_node` uses the same fields as `/create_node` and replaces the node's
 details; optional fields are the same as the HTTP API. The ownership and
 conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
-These commands are not available in the separate JSON-backed polling bot.
+The commands are also available in the long-polling bot when SQLite mode is enabled;
+they are not available in its legacy JSON mode.
 
 For the separate long-polling bot, choose one of the following methods:
 
