@@ -1,5 +1,7 @@
 ﻿using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
+using System.CommandLine.Help;
 using System.CommandLine.Parsing;
 using System.Text;
 
@@ -172,8 +174,10 @@ internal class Program
         var managementTokenCommand = new Command("generate-management-token", "Generate a separate owner-management token and its SHA-256 hash.");
         managementTokenCommand.SetAction(_ => ManagementTokenCommand.Generate());
 
+        var sqliteOption = new Option<bool>("--sqlite") { Description = "Use the experimental SQLite backend for supported commands.", Recursive = true };
         var rootCommand = new RootCommand("A light-weight command line automation tool for managing federated Shadowsocks servers. Automate deployments of Outline servers. Deliver configurations to users with Open Online Config (OOC).")
         {
+            sqliteOption,
             userCommand,
             nodeCommand,
             groupCommand,
@@ -1377,7 +1381,14 @@ internal class Program
             return ReportCommand.Generate(groupSortBy, userSortBy, csvOutdir, cancellationToken);
         });
 
-        settingsGetCommand.SetAction((_, cancellationToken) => SettingsCommand.Get(cancellationToken));
+        settingsGetCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            if (!parseResult.GetValue(sqliteOption))
+                return await SettingsCommand.Get(cancellationToken);
+            var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
+            using var snapshot = await store.LoadAsync(cancellationToken);
+            return SettingsCommand.Print(snapshot.Settings);
+        });
 
         settingsSetCommand.Options.Add(settingsUserDataUsageDefaultSortByOption);
         settingsSetCommand.Options.Add(settingsGroupDataUsageDefaultSortByOption);
@@ -1397,8 +1408,9 @@ internal class Program
         settingsSetCommand.Options.Add(settingsServiceDeployToServersOption);
         settingsSetCommand.Options.Add(settingsServiceGenerateOnlineConfigOption);
         settingsSetCommand.Options.Add(settingsServiceRegenerateOnlineConfigOption);
-        settingsSetCommand.SetAction((parseResult, cancellationToken) =>
+        settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
+            var store = parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
             var userDataUsageDefaultSortBy = parseResult.GetValue(settingsUserDataUsageDefaultSortByOption);
             var groupDataUsageDefaultSortBy = parseResult.GetValue(settingsGroupDataUsageDefaultSortByOption);
             var onlineConfigSortByName = parseResult.GetValue(settingsOnlineConfigSortByNameOption);
@@ -1417,7 +1429,7 @@ internal class Program
             var serviceDeployToServers = parseResult.GetValue(settingsServiceDeployToServersOption);
             var serviceGenerateOnlineConfig = parseResult.GetValue(settingsServiceGenerateOnlineConfigOption);
             var serviceRegenerateOnlineConfig = parseResult.GetValue(settingsServiceRegenerateOnlineConfigOption);
-            return SettingsCommand.Set(
+            return await SettingsCommand.Set(
                 userDataUsageDefaultSortBy,
                 groupDataUsageDefaultSortBy,
                 onlineConfigSortByName,
@@ -1436,7 +1448,8 @@ internal class Program
                 serviceDeployToServers,
                 serviceGenerateOnlineConfig,
                 serviceRegenerateOnlineConfig,
-                cancellationToken);
+                cancellationToken,
+                store);
         });
 
         interactiveCommand.SetAction(
@@ -1456,7 +1469,7 @@ internal class Program
                         continue;
                     }
 
-                    await rootCommand.Parse(inputLine).InvokeAsync(cancellationToken: cancellationToken);
+                    await InvokeChecked(rootCommand.Parse(inputLine), cancellationToken);
                 }
             });
 
@@ -1466,6 +1479,18 @@ internal class Program
         });
 
         Console.OutputEncoding = Encoding.UTF8;
-        return rootCommand.Parse(args).InvokeAsync();
+        return InvokeChecked(rootCommand.Parse(args));
+
+        Task<int> InvokeChecked(ParseResult parsed, CancellationToken cancellationToken = default)
+        {
+            if (parsed.GetValue(sqliteOption) && parsed.Errors.Count == 0 && parsed.Action is not HelpAction &&
+                parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
+                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand)
+            {
+                Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
+                return Task.FromResult(1);
+            }
+            return parsed.InvokeAsync(cancellationToken: cancellationToken);
+        }
     }
 }

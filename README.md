@@ -39,7 +39,7 @@ $ dotnet publish ShadowsocksUriGenerator.CLI -c Release
 $ # Publish as self-contained for Linux x64
 $ dotnet publish ShadowsocksUriGenerator.CLI -c Release \
     -p:PublishSingleFile=true \
-    -p:PublishTrimmed=true \
+    -p:PublishTrimmed=false \
     -p:DebuggerSupport=false \
     -p:EnableUnsafeBinaryFormatterSerialization=false \
     -p:EnableUnsafeUTF7Encoding=false \
@@ -191,10 +191,13 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. **The main CLI and Telegram configuration CLI still use JSON**; their changes
-are not reflected in SQLite. Do not remove the JSON files or rely on SQLite as the
-complete live storage backend yet. EF Core does not support Native AOT for the
-rescue command or database-backed bot.
+files. The main CLI supports `settings get` and `settings set` against SQLite
+when passed `--sqlite`, for example `ss-uri-gen --sqlite settings set
+--service-run-interval-secs 3600`. Other data commands reject `--sqlite` rather
+than silently accessing JSON. Without that option the CLI still uses JSON, as
+does the Telegram configuration CLI; their changes are not reflected in SQLite.
+Do not remove the JSON files or rely on SQLite as the complete live storage backend
+yet. EF Core does not support Native AOT or trimming for these executables.
 
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or

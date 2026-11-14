@@ -1,0 +1,85 @@
+using System.Diagnostics;
+using ShadowsocksUriGenerator.Storage;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class SqliteCliSettingsTests
+{
+    [Test]
+    public async Task SettingsUseDatabaseAndOtherCommandsCannotFallBackToJson()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-db-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var set = await Run(directory, ["--sqlite", "settings", "set", "--service-run-interval-secs", "42", "--api-server-base-url", "https://example.com"]);
+            await Assert.That(set.ExitCode).IsEqualTo(0);
+            var get = await Run(directory, ["settings", "get", "--sqlite"]);
+            await Assert.That(get.ExitCode).IsEqualTo(0);
+            await Assert.That(get.Output).Contains("https://example.com");
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            using var snapshot = await store.LoadAsync();
+            await Assert.That(snapshot.Settings.ServiceRunIntervalSecs).IsEqualTo(42);
+            await Assert.That(snapshot.Settings.ApiServerBaseUrl).IsEqualTo("https://example.com");
+            var parallel = await Task.WhenAll(
+                Run(directory, ["--sqlite", "settings", "set", "--service-run-interval-secs", "99"]),
+                Run(directory, ["--sqlite", "settings", "set", "--api-server-base-url", "https://new.example.com"]));
+            foreach (var result in parallel)
+                await Assert.That(result.ExitCode).IsEqualTo(0);
+            using var updated = await store.LoadAsync();
+            await Assert.That(updated.Settings.ServiceRunIntervalSecs).IsEqualTo(99);
+            await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
+            var denied = await Run(directory, ["--sqlite", "user", "add", "alice"]);
+            await Assert.That(denied.ExitCode).IsNotEqualTo(0);
+            await Assert.That(denied.Output).Contains("not yet available with --sqlite");
+            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
+            var help = await Run(directory, ["--sqlite", "user", "--help"]);
+            await Assert.That(help.ExitCode).IsEqualTo(0);
+            var interactive = await Run(directory, ["interactive"], "--sqlite user add alice\nexit\n");
+            await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
+            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task SqliteSettingsRefuseUnmigratedData()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-db-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), "{}");
+            var result = await Run(directory, ["settings", "get", "--sqlite"]);
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(result.Output).Contains("migrate-json");
+            await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<(int ExitCode, string Output)> Run(string directory, string[] arguments, string? input = null)
+    {
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;
+        var dll = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "ShadowsocksUriGenerator.CLI", configuration, "ss-uri-gen.dll"));
+        var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        info.ArgumentList.Add(dll);
+        foreach (var argument in arguments)
+            info.ArgumentList.Add(argument);
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start CLI.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (input is not null)
+            await process.StandardInput.WriteAsync(input);
+        process.StandardInput.Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        return (process.ExitCode, (await stdout) + (await stderr));
+    }
+}
