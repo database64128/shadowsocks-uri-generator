@@ -1,4 +1,5 @@
-﻿using ShadowsocksUriGenerator.Utils;
+﻿using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.CLI
 {
@@ -13,6 +14,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
+            return Print(settings);
+        }
+
+        public static int Print(Settings settings)
+        {
             ConsoleHelper.PrintTableBorder(42, 40);
             Console.WriteLine($"|{"Key",-42}|{"Value",40}|");
             ConsoleHelper.PrintTableBorder(42, 40);
@@ -61,8 +67,16 @@ namespace ShadowsocksUriGenerator.CLI
             bool? serviceDeployToServers,
             bool? serviceGenerateOnlineConfig,
             bool? serviceRegenerateOnlineConfig,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) =>
+                {
+                    Apply(snapshot.Settings);
+                    return Task.FromResult(0);
+                }, cancellationToken);
+
             var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
             if (loadSettingsErrMsg is not null)
             {
@@ -70,56 +84,59 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
-            if (userDataUsageDefaultSortBy is SortBy userSortBy)
-                settings.UserDataUsageDefaultSortBy = userSortBy;
-            if (groupDataUsageDefaultSortBy is SortBy groupSortBy)
-                settings.GroupDataUsageDefaultSortBy = groupSortBy;
-
-            if (onlineConfigSortByName is bool sortByName)
-                settings.OnlineConfigSortByName = sortByName;
-            if (onlineConfigDeliverByGroup is bool deliverByGroup)
-                settings.OnlineConfigDeliverByGroup = deliverByGroup;
-            if (onlineConfigCleanOnUserRemoval is bool cleanOnUserRemoval)
-                settings.OnlineConfigCleanOnUserRemoval = cleanOnUserRemoval;
-            if (!string.IsNullOrEmpty(onlineConfigOutputDirectory))
-                settings.OnlineConfigOutputDirectory = onlineConfigOutputDirectory;
-            if (!string.IsNullOrEmpty(onlineConfigDeliveryRootUri))
-                settings.OnlineConfigDeliveryRootUri = onlineConfigDeliveryRootUri;
-
-            if (outlineServerApplyDefaultUserOnAssociation is bool applyDefaultUserOnAssociation)
-                settings.OutlineServerApplyDefaultUserOnAssociation = applyDefaultUserOnAssociation;
-            if (outlineServerApplyDataLimitOnAssociation is bool applyDataLimitOnAssociation)
-                settings.OutlineServerApplyDataLimitOnAssociation = applyDataLimitOnAssociation;
-            if (!string.IsNullOrEmpty(outlineServerGlobalDefaultUser))
-                settings.OutlineServerGlobalDefaultUser = outlineServerGlobalDefaultUser;
-
-            if (apiRequestConcurrency is int concurrency)
-                settings.ApiRequestConcurrency = concurrency;
-
-            if (!string.IsNullOrEmpty(apiServerBaseUrl))
-                settings.ApiServerBaseUrl = apiServerBaseUrl;
-            if (!string.IsNullOrEmpty(apiServerSecretPath))
-                settings.ApiServerSecretPath = apiServerSecretPath;
-
-            if (serviceRunIntervalSecs is int intervalSecs)
-                settings.ServiceRunIntervalSecs = intervalSecs;
-            if (servicePullFromServers is bool pullFromServers)
-                settings.ServicePullFromServers = pullFromServers;
-            if (serviceDeployToServers is bool deployToServers)
-                settings.ServiceDeployToServers = deployToServers;
-            if (serviceGenerateOnlineConfig is bool generateOnlineConfig)
-                settings.ServiceGenerateOnlineConfig = generateOnlineConfig;
-            if (serviceRegenerateOnlineConfig is bool regenerateOnlineConfig)
-                settings.ServiceRegenerateOnlineConfig = regenerateOnlineConfig;
-
+            Apply(settings);
             var saveSettingsErrMsg = await Settings.SaveSettingsAsync(settings, cancellationToken);
             if (saveSettingsErrMsg is not null)
             {
                 Console.WriteLine(saveSettingsErrMsg);
                 return 1;
             }
-
             return 0;
+
+            void Apply(Settings settings)
+            {
+                if (userDataUsageDefaultSortBy is SortBy userSortBy)
+                    settings.UserDataUsageDefaultSortBy = userSortBy;
+                if (groupDataUsageDefaultSortBy is SortBy groupSortBy)
+                    settings.GroupDataUsageDefaultSortBy = groupSortBy;
+
+                if (onlineConfigSortByName is bool sortByName)
+                    settings.OnlineConfigSortByName = sortByName;
+                if (onlineConfigDeliverByGroup is bool deliverByGroup)
+                    settings.OnlineConfigDeliverByGroup = deliverByGroup;
+                if (onlineConfigCleanOnUserRemoval is bool cleanOnUserRemoval)
+                    settings.OnlineConfigCleanOnUserRemoval = cleanOnUserRemoval;
+                if (!string.IsNullOrEmpty(onlineConfigOutputDirectory))
+                    settings.OnlineConfigOutputDirectory = onlineConfigOutputDirectory;
+                if (!string.IsNullOrEmpty(onlineConfigDeliveryRootUri))
+                    settings.OnlineConfigDeliveryRootUri = onlineConfigDeliveryRootUri;
+
+                if (outlineServerApplyDefaultUserOnAssociation is bool applyDefaultUserOnAssociation)
+                    settings.OutlineServerApplyDefaultUserOnAssociation = applyDefaultUserOnAssociation;
+                if (outlineServerApplyDataLimitOnAssociation is bool applyDataLimitOnAssociation)
+                    settings.OutlineServerApplyDataLimitOnAssociation = applyDataLimitOnAssociation;
+                if (!string.IsNullOrEmpty(outlineServerGlobalDefaultUser))
+                    settings.OutlineServerGlobalDefaultUser = outlineServerGlobalDefaultUser;
+
+                if (apiRequestConcurrency is int concurrency)
+                    settings.ApiRequestConcurrency = concurrency;
+
+                if (!string.IsNullOrEmpty(apiServerBaseUrl))
+                    settings.ApiServerBaseUrl = apiServerBaseUrl;
+                if (!string.IsNullOrEmpty(apiServerSecretPath))
+                    settings.ApiServerSecretPath = apiServerSecretPath;
+
+                if (serviceRunIntervalSecs is int intervalSecs)
+                    settings.ServiceRunIntervalSecs = intervalSecs;
+                if (servicePullFromServers is bool pullFromServers)
+                    settings.ServicePullFromServers = pullFromServers;
+                if (serviceDeployToServers is bool deployToServers)
+                    settings.ServiceDeployToServers = deployToServers;
+                if (serviceGenerateOnlineConfig is bool generateOnlineConfig)
+                    settings.ServiceGenerateOnlineConfig = generateOnlineConfig;
+                if (serviceRegenerateOnlineConfig is bool regenerateOnlineConfig)
+                    settings.ServiceRegenerateOnlineConfig = regenerateOnlineConfig;
+            }
         }
     }
 }
