@@ -880,12 +880,12 @@ internal class Program
         nodeRenameCommand.Arguments.Add(groupArgument);
         nodeRenameCommand.Arguments.Add(oldNameArgument);
         nodeRenameCommand.Arguments.Add(newNameArgument);
-        nodeRenameCommand.SetAction((parseResult, cancellationToken) =>
+        nodeRenameCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var oldName = parseResult.GetValue(oldNameArgument)!;
             var newName = parseResult.GetValue(newNameArgument)!;
-            return NodeCommand.Rename(group, oldName, newName, cancellationToken);
+            return await NodeCommand.Rename(group, oldName, newName, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeRemoveCommand.Aliases.Add("rm");
@@ -893,11 +893,11 @@ internal class Program
         nodeRemoveCommand.Aliases.Add("delete");
         nodeRemoveCommand.Arguments.Add(groupArgument);
         nodeRemoveCommand.Arguments.Add(nodenamesArgumentOneOrMore);
-        nodeRemoveCommand.SetAction((parseResult, cancellationToken) =>
+        nodeRemoveCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var nodenames = parseResult.GetValue(nodenamesArgumentOneOrMore)!;
-            return NodeCommand.Remove(group, nodenames, cancellationToken);
+            return await NodeCommand.Remove(group, nodenames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeListCommand.Aliases.Add("l");
@@ -1095,21 +1095,21 @@ internal class Program
 
         groupRenameCommand.Arguments.Add(oldNameArgument);
         groupRenameCommand.Arguments.Add(newNameArgument);
-        groupRenameCommand.SetAction((parseResult, cancellationToken) =>
+        groupRenameCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var oldName = parseResult.GetValue(oldNameArgument)!;
             var newName = parseResult.GetValue(newNameArgument)!;
-            return GroupCommand.Rename(oldName, newName, cancellationToken);
+            return await GroupCommand.Rename(oldName, newName, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupRemoveCommand.Aliases.Add("rm");
         groupRemoveCommand.Aliases.Add("del");
         groupRemoveCommand.Aliases.Add("delete");
         groupRemoveCommand.Arguments.Add(groupsArgumentOneOrMore);
-        groupRemoveCommand.SetAction((parseResult, cancellationToken) =>
+        groupRemoveCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
-            return GroupCommand.Remove(groups, cancellationToken);
+            return await GroupCommand.Remove(groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupListCommand.Aliases.Add("l");
@@ -1493,7 +1493,9 @@ internal class Program
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
-                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand)
+                parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
+                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
+                parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);

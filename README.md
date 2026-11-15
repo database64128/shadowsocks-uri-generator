@@ -192,9 +192,9 @@ Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
-`add/list`, `user join/leave/add-credential`, and `online-config get-links`
-against SQLite when passed `--sqlite`, for example `ss-uri-gen --sqlite settings
-set --service-run-interval-secs 3600`. Other data commands reject `--sqlite`
+`add/list`, `group` and `node` `rename/remove`, `user join/leave/add-credential`,
+and `online-config get-links` against SQLite when passed `--sqlite`, for example
+`ss-uri-gen --sqlite settings set --service-run-interval-secs 3600`. Other data commands reject `--sqlite`
 rather than silently accessing JSON. The Telegram configuration CLI also accepts
 `--sqlite` for `config get/set`; updates preserve existing chat associations.
 Without that option both CLIs still use JSON, whose changes are not reflected in
