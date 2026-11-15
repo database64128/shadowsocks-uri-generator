@@ -584,21 +584,21 @@ internal class Program
 
         userRenameCommand.Arguments.Add(oldNameArgument);
         userRenameCommand.Arguments.Add(newNameArgument);
-        userRenameCommand.SetAction((parseResult, cancellationToken) =>
+        userRenameCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var oldName = parseResult.GetValue(oldNameArgument)!;
             var newName = parseResult.GetValue(newNameArgument)!;
-            return UserCommand.Rename(oldName, newName, cancellationToken);
+            return await UserCommand.Rename(oldName, newName, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userRemoveCommand.Aliases.Add("rm");
         userRemoveCommand.Aliases.Add("del");
         userRemoveCommand.Aliases.Add("delete");
         userRemoveCommand.Arguments.Add(usernamesArgumentOneOrMore);
-        userRemoveCommand.SetAction((parseResult, cancellationToken) =>
+        userRemoveCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesArgumentOneOrMore)!;
-            return UserCommand.Remove(usernames, cancellationToken);
+            return await UserCommand.Remove(usernames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userListCommand.Aliases.Add("l");
@@ -1490,6 +1490,7 @@ internal class Program
                 parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
                 parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand &&
                 parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
+                parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&

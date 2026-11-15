@@ -192,12 +192,14 @@ Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
-`add/list`, `group` and `node` `rename/remove`, `user join/leave/add-credential`,
-and `online-config get-links` against SQLite when passed `--sqlite`, for example
-`ss-uri-gen --sqlite settings set --service-run-interval-secs 3600`. Other data commands reject `--sqlite`
-rather than silently accessing JSON. The Telegram configuration CLI also accepts
-`--sqlite` for `config get/set`; updates preserve existing chat associations.
-Without that option both CLIs still use JSON, whose changes are not reflected in
+`add/list/rename/remove`, `user join/leave/add-credential`, and `online-config
+get-links` against SQLite when passed `--sqlite`, for example `ss-uri-gen --sqlite
+settings set --service-run-interval-secs 3600`. Other data commands reject
+`--sqlite` rather than silently accessing JSON. User removal clears database
+ownership and Telegram associations; user rename may call remote servers, which
+cannot be rolled back if the database transaction fails. The Telegram configuration
+CLI also accepts `--sqlite` for `config get/set`; updates preserve existing chat
+associations. Without that option both CLIs still use JSON, whose changes are not reflected in
 SQLite. Do not remove the JSON files or rely on SQLite as the complete live storage
 backend yet. EF Core does not support Native AOT or trimming for these executables.
 
