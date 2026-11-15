@@ -105,6 +105,38 @@ public class SqliteCliSettingsTests
     }
 
     [Test]
+    public async Task RenameAndRemoveKeepGroupsNodesAndMembershipsConsistent()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-rename-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await Assert.That((await Run(directory, ["--sqlite", "user", "add", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
+            using (var renamed = await store.LoadAsync())
+            {
+                await Assert.That(renamed.Users.UserDict["alice"].Memberships.ContainsKey("beta")).IsTrue();
+                await Assert.That(renamed.Nodes.Groups["beta"].NodeDict.ContainsKey("two")).IsTrue();
+                await Assert.That(renamed.Nodes.Groups.ContainsKey("alpha")).IsFalse();
+            }
+            await Assert.That((await Run(directory, ["--sqlite", "node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "remove", "beta"])).ExitCode).IsEqualTo(0);
+            using var removed = await store.LoadAsync();
+            await Assert.That(removed.Users.UserDict["alice"].Memberships.Count).IsEqualTo(0);
+            await Assert.That(removed.Nodes.Groups.Count).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task LegacyJsonCommandsStillWorkWithoutSqliteOption()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-json-{Guid.NewGuid():N}");
@@ -116,6 +148,11 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["user", "leave", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["group", "remove", "beta"])).ExitCode).IsEqualTo(0);
             var users = await Run(directory, ["user", "list", "--names-only"]);
             await Assert.That(users.Output).Contains("alice");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsTrue();
