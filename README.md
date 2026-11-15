@@ -195,10 +195,11 @@ files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
 `add/list`, `user join/leave/add-credential`, and `online-config get-links`
 against SQLite when passed `--sqlite`, for example `ss-uri-gen --sqlite settings
 set --service-run-interval-secs 3600`. Other data commands reject `--sqlite`
-rather than silently accessing JSON. Without that option the CLI still uses JSON,
-as does the Telegram configuration CLI; their changes are not reflected in SQLite.
-Do not remove the JSON files or rely on SQLite as the complete live storage backend
-yet. EF Core does not support Native AOT or trimming for these executables.
+rather than silently accessing JSON. The Telegram configuration CLI also accepts
+`--sqlite` for `config get/set`; updates preserve existing chat associations.
+Without that option both CLIs still use JSON, whose changes are not reflected in
+SQLite. Do not remove the JSON files or rely on SQLite as the complete live storage
+backend yet. EF Core does not support Native AOT or trimming for these executables.
 
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or

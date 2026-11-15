@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ShadowsocksUriGenerator\ShadowsocksUriGenerator.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.CLI\ShadowsocksUriGenerator.CLI.csproj" />
+    <ProjectReference Include="..\ShadowsocksUriGenerator.Chatbot.Telegram.CLI\ShadowsocksUriGenerator.Chatbot.Telegram.CLI.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling\ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Server\ShadowsocksUriGenerator.Server.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
