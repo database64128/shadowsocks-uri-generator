@@ -1,7 +1,9 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.CLI;
+using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.Text;
 
+var sqliteOption = new Option<bool>("--sqlite") { Description = "Use the experimental SQLite backend.", Recursive = true };
 var botTokenOption = new Option<string?>("--bot-token")
 {
     Description = "Telegram bot token.",
@@ -44,9 +46,11 @@ var configSetCommand = new Command("set", "Change bot config.")
             allowChatAssociationOption,
         };
 
-configGetCommand.SetAction((_, cancellationToken) => ConfigCommand.Get(cancellationToken));
-configSetCommand.SetAction((parseResult, cancellationToken) =>
+configGetCommand.SetAction(async (parseResult, cancellationToken) =>
+    await ConfigCommand.Get(cancellationToken, parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null));
+configSetCommand.SetAction(async (parseResult, cancellationToken) =>
 {
+    var store = parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
     var botToken = parseResult.GetValue(botTokenOption);
     var serviceName = parseResult.GetValue(serviceNameOption);
     var usersCanSeeAllUsers = parseResult.GetValue(usersCanSeeAllUsersOption);
@@ -54,7 +58,7 @@ configSetCommand.SetAction((parseResult, cancellationToken) =>
     var usersCanSeeGroupDataUsage = parseResult.GetValue(usersCanSeeGroupDataUsageOption);
     var usersCanSeeGroupDataLimit = parseResult.GetValue(usersCanSeeGroupDataLimitOption);
     var allowChatAssociation = parseResult.GetValue(allowChatAssociationOption);
-    return ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, cancellationToken);
+    return await ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, cancellationToken, store);
 });
 
 var configCommand = new Command("config", "Print or change bot config.")
@@ -65,6 +69,7 @@ var configCommand = new Command("config", "Print or change bot config.")
 
 var rootCommand = new RootCommand("A Telegram bot for user interactions with Shadowsocks URI Generator.")
         {
+            sqliteOption,
             configCommand,
         };
 

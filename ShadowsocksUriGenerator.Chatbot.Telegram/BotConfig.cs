@@ -17,6 +17,17 @@ public sealed class BotConfig
         ChatAssociations = data.ChatAssociations,
     };
 
+    public void UpdateDatabase(BotData data)
+    {
+        data.BotToken = BotToken;
+        data.ServiceName = ServiceName;
+        data.UsersCanSeeAllUsers = UsersCanSeeAllUsers;
+        data.UsersCanSeeAllGroups = UsersCanSeeAllGroups;
+        data.UsersCanSeeGroupDataUsage = UsersCanSeeGroupDataUsage;
+        data.UsersCanSeeGroupDataLimit = UsersCanSeeGroupDataLimit;
+        data.AllowChatAssociation = AllowChatAssociation;
+    }
+
     /// Gets the default bot config version
     /// used by this version of the app.
     /// </summary>
