@@ -29,14 +29,14 @@ public class SqliteCliSettingsTests
             using var updated = await store.LoadAsync();
             await Assert.That(updated.Settings.ServiceRunIntervalSecs).IsEqualTo(99);
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
-            var denied = await Run(directory, ["--sqlite", "user", "remove", "alice"]);
+            var denied = await Run(directory, ["--sqlite", "user", "get-data-limit", "alice"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite user remove alice\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite user get-data-limit alice\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -129,6 +129,42 @@ public class SqliteCliSettingsTests
             using var removed = await store.LoadAsync();
             await Assert.That(removed.Users.UserDict["alice"].Memberships.Count).IsEqualTo(0);
             await Assert.That(removed.Nodes.Groups.Count).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UserRenameAndRemovalPreserveOrClearRelatedRecords()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-user-lifecycle-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await Assert.That((await Run(directory, ["--sqlite", "user", "add", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add", "alpha", "--owner", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "node", "add", "alpha", "one", "example.com", "8388", "--owner", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            using (var snapshot = await store.LoadAsync())
+            {
+                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Uuid } };
+                await store.SaveAsync(snapshot);
+            }
+            await Assert.That((await Run(directory, ["--sqlite", "user", "rename", "alice", "alicia"])).ExitCode).IsEqualTo(0);
+            using (var renamed = await store.LoadAsync())
+            {
+                await Assert.That(renamed.Users.UserDict["alicia"].Memberships.ContainsKey("alpha")).IsTrue();
+                await Assert.That(renamed.Bot!.ChatAssociations[42]).IsEqualTo(renamed.Users.UserDict["alicia"].Uuid);
+            }
+            await Assert.That((await Run(directory, ["--sqlite", "user", "remove", "alicia"])).ExitCode).IsEqualTo(0);
+            using var removed = await store.LoadAsync();
+            await Assert.That(removed.Users.UserDict.Count).IsEqualTo(0);
+            await Assert.That(removed.Nodes.Groups["alpha"].OwnerUuid).IsNull();
+            await Assert.That(removed.Nodes.Groups["alpha"].NodeDict["one"].OwnerUuid).IsNull();
+            await Assert.That(removed.Bot!.ChatAssociations.Count).IsEqualTo(0);
         }
         finally
         {
