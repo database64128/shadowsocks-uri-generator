@@ -799,8 +799,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default)
-            => EditOwner(groups, allGroups, nodenames, allNodes, owner, false, cancellationToken);
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => EditOwner(groups, allGroups, nodenames, allNodes, owner, false, cancellationToken, store);
 
         public static async Task<int> EditOwner(
             string[] groups,
@@ -809,8 +809,10 @@ namespace ShadowsocksUriGenerator.CLI
             bool allNodes,
             string owner,
             bool unsetOwner,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNodeOwner(snapshot.Nodes, snapshot.Users, groups, allGroups, nodenames, allNodes, owner, unsetOwner)), cancellationToken);
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -818,7 +820,31 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            Users? users = null;
+            if (!string.IsNullOrEmpty(owner) && nodes.Groups.Any(groupEntry =>
+                (allGroups || groups.Contains(groupEntry.Key)) &&
+                groupEntry.Value.NodeDict.Keys.Any(nodename => allNodes || nodenames.Contains(nodename))))
+            {
+                var (loadedUsers, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
+                if (loadUsersErrMsg is not null)
+                {
+                    Console.WriteLine(loadUsersErrMsg);
+                    return 1;
+                }
+                users = loadedUsers;
+            }
+            var result = EditNodeOwner(nodes, users, groups, allGroups, nodenames, allNodes, owner, unsetOwner);
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return result;
+        }
 
+        private static int EditNodeOwner(Nodes nodes, Users? users, string[] groups, bool allGroups, string[] nodenames, bool allNodes, string owner, bool unsetOwner)
+        {
             foreach (var groupEntry in nodes.Groups)
             {
                 if (!allGroups && !groups.Contains(groupEntry.Key))
@@ -834,14 +860,7 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (!string.IsNullOrEmpty(owner))
                     {
-                        var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-                        if (loadUsersErrMsg is not null)
-                        {
-                            Console.WriteLine(loadUsersErrMsg);
-                            return 1;
-                        }
-
-                        if (users.UserDict.TryGetValue(owner, out var targetUser))
+                        if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
                         {
                             node.OwnerUuid = targetUser.Uuid;
                             Console.WriteLine($"Set user {owner} as owner of node {nodename} in group {groupEntry.Key}.");
@@ -860,13 +879,6 @@ namespace ShadowsocksUriGenerator.CLI
                 }
             }
 
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
             return 0;
         }
 
@@ -875,7 +887,7 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default)
-            => EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, cancellationToken);
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, cancellationToken, store);
     }
 }
