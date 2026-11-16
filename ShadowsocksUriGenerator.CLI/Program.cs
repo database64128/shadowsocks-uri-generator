@@ -930,12 +930,12 @@ internal class Program
         nodeActivateCommand.Arguments.Add(nodenamesArgumentZeroOrMore);
         nodeActivateCommand.Options.Add(allNodesOption);
         nodeActivateCommand.Validators.Add(enforceZeroNodenamesArgumentWhenAll);
-        nodeActivateCommand.SetAction((parseResult, cancellationToken) =>
+        nodeActivateCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var nodenames = parseResult.GetValue(nodenamesArgumentZeroOrMore)!;
             var allNodes = parseResult.GetValue(allNodesOption);
-            return NodeCommand.Activate(group, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.Activate(group, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeDeactivateCommand.Aliases.Add("disable");
@@ -944,12 +944,12 @@ internal class Program
         nodeDeactivateCommand.Arguments.Add(nodenamesArgumentZeroOrMore);
         nodeDeactivateCommand.Options.Add(allNodesOption);
         nodeDeactivateCommand.Validators.Add(enforceZeroNodenamesArgumentWhenAll);
-        nodeDeactivateCommand.SetAction((parseResult, cancellationToken) =>
+        nodeDeactivateCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var nodenames = parseResult.GetValue(nodenamesArgumentZeroOrMore)!;
             var allNodes = parseResult.GetValue(allNodesOption);
-            return NodeCommand.Deactivate(group, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.Deactivate(group, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeAddTagsCommand.Aliases.Add("at");
@@ -1496,7 +1496,8 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
-                parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand)
+                parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
+                parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);
