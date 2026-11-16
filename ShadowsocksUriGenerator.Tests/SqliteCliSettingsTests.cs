@@ -140,6 +140,12 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["--sqlite", "node", "remove-tags", "FAST", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var untagged = await store.LoadAsync())
                 await Assert.That(untagged.Nodes.Groups["beta"].NodeDict["two"].Tags.Count).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "node", "set-owner", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            using (var owned = await store.LoadAsync())
+                await Assert.That(owned.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsEqualTo(owned.Users.UserDict["alice"].Uuid);
+            await Assert.That((await Run(directory, ["--sqlite", "node", "unset-owner", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            using (var unowned = await store.LoadAsync())
+                await Assert.That(unowned.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsNull();
             await Assert.That((await Run(directory, ["--sqlite", "node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "group", "remove", "beta"])).ExitCode).IsEqualTo(0);
             using var removed = await store.LoadAsync();

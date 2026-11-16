@@ -1034,14 +1034,14 @@ internal class Program
         nodeSetOwnerCommand.Options.Add(allNodesNoAliasesOption);
         nodeSetOwnerCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeSetOwnerCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeSetOwnerCommand.SetAction((parseResult, cancellationToken) =>
+        nodeSetOwnerCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var owner = parseResult.GetValue(ownerArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return NodeCommand.SetOwner(owner, groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.SetOwner(owner, groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeUnsetOwnerCommand.Aliases.Add("uo");
@@ -1051,13 +1051,13 @@ internal class Program
         nodeUnsetOwnerCommand.Options.Add(allNodesNoAliasesOption);
         nodeUnsetOwnerCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeUnsetOwnerCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeUnsetOwnerCommand.SetAction((parseResult, cancellationToken) =>
+        nodeUnsetOwnerCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return NodeCommand.UnsetOwner(groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.UnsetOwner(groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupAddCommand.Aliases.Add("a");
@@ -1499,7 +1499,8 @@ internal class Program
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
                 parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand &&
                 parsed.CommandResult.Command != nodeAddTagsCommand && parsed.CommandResult.Command != nodeEditTagsCommand &&
-                parsed.CommandResult.Command != nodeRemoveTagsCommand && parsed.CommandResult.Command != nodeClearTagsCommand)
+                parsed.CommandResult.Command != nodeRemoveTagsCommand && parsed.CommandResult.Command != nodeClearTagsCommand &&
+                parsed.CommandResult.Command != nodeSetOwnerCommand && parsed.CommandResult.Command != nodeUnsetOwnerCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);
