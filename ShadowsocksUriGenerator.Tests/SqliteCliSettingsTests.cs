@@ -67,6 +67,8 @@ public class SqliteCliSettingsTests
             await Assert.That(group.ExitCode).IsEqualTo(0);
             var node = await Run(directory, ["--sqlite", "node", "add", "alpha", "node1", "example.com", "8388", "--owner", "alice"]);
             await Assert.That(node.ExitCode).IsEqualTo(0);
+            var edited = await Run(directory, ["--sqlite", "node", "edit", "alpha", "node1", "--host", "new.example.com", "--owner", "bob", "--add-tags", "fast"]);
+            await Assert.That(edited.ExitCode).IsEqualTo(0);
             var groupList = await Run(directory, ["--sqlite", "group", "list", "--names-only"]);
             var nodeList = await Run(directory, ["--sqlite", "node", "list", "--names-only"]);
             await Assert.That(groupList.Output).Contains("alpha");
@@ -94,7 +96,9 @@ public class SqliteCliSettingsTests
             await Assert.That(snapshot.Users.UserDict.Count).IsEqualTo(2);
             await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("password");
             await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
-            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["bob"].Uuid);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Host).IsEqualTo("new.example.com");
+            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Tags).Contains("fast");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
         }
@@ -185,6 +189,9 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["user", "leave", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--host", "new.example.com", "--owner", "alice"])).ExitCode).IsEqualTo(0);
+            var nodes = await Run(directory, ["node", "list"]);
+            await Assert.That(nodes.Output).Contains("new.example.com");
             await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);

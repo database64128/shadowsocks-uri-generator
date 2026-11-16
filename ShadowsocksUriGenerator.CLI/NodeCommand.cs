@@ -129,8 +129,11 @@ namespace ShadowsocksUriGenerator.CLI
             string[] removeTags,
             string[] identityPSKs,
             bool clearIPSKs,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNode(snapshot.Nodes, snapshot.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs)), cancellationToken);
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -138,7 +141,31 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            Users? users = null;
+            if (!string.IsNullOrEmpty(owner) && nodes.Groups.TryGetValue(group, out var target) && target.NodeDict.ContainsKey(nodename))
+            {
+                var (loadedUsers, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
+                if (loadUsersErrMsg is not null)
+                {
+                    Console.WriteLine(loadUsersErrMsg);
+                    return 1;
+                }
+                users = loadedUsers;
+            }
+            var result = EditNode(nodes, users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs);
+            if (result != 0)
+                return result;
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return 0;
+        }
 
+        private static int EditNode(Nodes nodes, Users? users, string group, string nodename, string? host, int port, string? pluginName, string? pluginVersion, string? pluginOptions, string? pluginArguments, bool unsetPlugin, string? owner, bool unsetOwner, bool clearTags, string[] addTags, string[] removeTags, string[] identityPSKs, bool clearIPSKs)
+        {
             if (nodes.Groups.TryGetValue(group, out var targetGroup))
             {
                 if (targetGroup.NodeDict.TryGetValue(nodename, out var node))
@@ -171,14 +198,7 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (!string.IsNullOrEmpty(owner))
                     {
-                        var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-                        if (loadUsersErrMsg is not null)
-                        {
-                            Console.WriteLine(loadUsersErrMsg);
-                            return 1;
-                        }
-
-                        if (users.UserDict.TryGetValue(owner, out var targetUser))
+                        if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
                         {
                             node.OwnerUuid = targetUser.Uuid;
                         }
@@ -232,13 +252,6 @@ namespace ShadowsocksUriGenerator.CLI
                     if (clearIPSKs)
                     {
                         node.IdentityPSKs.Clear();
-                    }
-
-                    var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-                    if (saveNodesErrMsg is not null)
-                    {
-                        Console.WriteLine(saveNodesErrMsg);
-                        return 1;
                     }
 
                     return 0;
