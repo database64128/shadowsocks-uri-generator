@@ -960,14 +960,14 @@ internal class Program
         nodeAddTagsCommand.Options.Add(allNodesNoAliasesOption);
         nodeAddTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeAddTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeAddTagsCommand.SetAction((parseResult, cancellationToken) =>
+        nodeAddTagsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var tags = parseResult.GetValue(tagsArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return NodeCommand.AddTags(tags, groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.AddTags(tags, groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeEditTagsCommand.Aliases.Add("et");
@@ -980,7 +980,7 @@ internal class Program
         nodeEditTagsCommand.Options.Add(removeTagsOption);
         nodeEditTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeEditTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeEditTagsCommand.SetAction((parseResult, cancellationToken) =>
+        nodeEditTagsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
@@ -989,7 +989,7 @@ internal class Program
             var clearTags = parseResult.GetValue(clearTagsOption);
             var addTags = parseResult.GetValue(addTagsOption)!;
             var removeTags = parseResult.GetValue(removeTagsOption)!;
-            return NodeCommand.EditTags(groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags, cancellationToken);
+            return await NodeCommand.EditTags(groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeRemoveTagsCommand.Aliases.Add("rt");
@@ -1000,14 +1000,14 @@ internal class Program
         nodeRemoveTagsCommand.Options.Add(allNodesNoAliasesOption);
         nodeRemoveTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeRemoveTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeRemoveTagsCommand.SetAction((parseResult, cancellationToken) =>
+        nodeRemoveTagsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var tags = parseResult.GetValue(tagsArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return NodeCommand.RemoveTags(tags, groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.RemoveTags(tags, groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeClearTagsCommand.Aliases.Add("ct");
@@ -1017,13 +1017,13 @@ internal class Program
         nodeClearTagsCommand.Options.Add(allNodesNoAliasesOption);
         nodeClearTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         nodeClearTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        nodeClearTagsCommand.SetAction((parseResult, cancellationToken) =>
+        nodeClearTagsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return NodeCommand.ClearTags(groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await NodeCommand.ClearTags(groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeSetOwnerCommand.Aliases.Add("so");
@@ -1497,7 +1497,9 @@ internal class Program
                 parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
-                parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand)
+                parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand &&
+                parsed.CommandResult.Command != nodeAddTagsCommand && parsed.CommandResult.Command != nodeEditTagsCommand &&
+                parsed.CommandResult.Command != nodeRemoveTagsCommand && parsed.CommandResult.Command != nodeClearTagsCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);

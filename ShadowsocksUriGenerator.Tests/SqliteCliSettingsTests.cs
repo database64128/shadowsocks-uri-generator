@@ -134,6 +134,12 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["--sqlite", "node", "activate", "beta", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var activated = await store.LoadAsync())
                 await Assert.That(activated.Nodes.Groups["beta"].NodeDict["two"].Deactivated).IsFalse();
+            await Assert.That((await Run(directory, ["--sqlite", "node", "add-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            using (var tagged = await store.LoadAsync())
+                await Assert.That(tagged.Nodes.Groups["beta"].NodeDict["two"].Tags).Contains("fast");
+            await Assert.That((await Run(directory, ["--sqlite", "node", "remove-tags", "FAST", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            using (var untagged = await store.LoadAsync())
+                await Assert.That(untagged.Nodes.Groups["beta"].NodeDict["two"].Tags.Count).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "group", "remove", "beta"])).ExitCode).IsEqualTo(0);
             using var removed = await store.LoadAsync();
