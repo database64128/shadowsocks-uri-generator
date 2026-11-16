@@ -856,7 +856,7 @@ internal class Program
         nodeEditCommand.Options.Add(clearIPSKOption);
         nodeEditCommand.Validators.Add(validateNodePlugin);
         nodeEditCommand.Validators.Add(validateOwnerOptions);
-        nodeEditCommand.SetAction((parseResult, cancellationToken) =>
+        nodeEditCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var nodename = parseResult.GetValue(nodenameArgument)!;
@@ -874,7 +874,7 @@ internal class Program
             var removeTags = parseResult.GetValue(removeTagsOption)!;
             var iPSK = parseResult.GetValue(iPSKOption)!;
             var clearIPSK = parseResult.GetValue(clearIPSKOption);
-            return NodeCommand.Edit(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, iPSK, clearIPSK, cancellationToken);
+            return await NodeCommand.Edit(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, iPSK, clearIPSK, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeRenameCommand.Arguments.Add(groupArgument);
@@ -1496,7 +1496,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
-                parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand)
+                parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand)
             {
                 Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
                 return Task.FromResult(1);

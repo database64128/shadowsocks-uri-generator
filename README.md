@@ -192,9 +192,9 @@ Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
-`add/list/rename/remove`, `user join/leave/add-credential`, and `online-config
-get-links` against SQLite when passed `--sqlite`, for example `ss-uri-gen --sqlite
-settings set --service-run-interval-secs 3600`. Other data commands reject
+`add/list/rename/remove`, `node edit`, `user join/leave/add-credential`, and
+`online-config get-links` against SQLite when passed `--sqlite`, for example
+`ss-uri-gen --sqlite settings set --service-run-interval-secs 3600`. Other commands reject
 `--sqlite` rather than silently accessing JSON. User removal clears database
 ownership and Telegram associations; user rename may call remote servers, which
 cannot be rolled back if the database transaction fails. The Telegram configuration
