@@ -687,8 +687,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], cancellationToken);
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], cancellationToken, store);
 
         public static async Task<int> EditTags(
             string[] groups,
@@ -698,8 +698,10 @@ namespace ShadowsocksUriGenerator.CLI
             bool clearTags,
             string[] addTags,
             string[] removeTags,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNodeTags(snapshot.Nodes, groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags)), cancellationToken);
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -707,7 +709,18 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var result = EditNodeTags(nodes, groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags);
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return result;
+        }
 
+        private static int EditNodeTags(Nodes nodes, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool clearTags, string[] addTags, string[] removeTags)
+        {
             foreach (var groupEntry in nodes.Groups)
             {
                 if (!allGroups && !groups.Contains(groupEntry.Key))
@@ -760,13 +773,6 @@ namespace ShadowsocksUriGenerator.CLI
                 }
             }
 
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
             return 0;
         }
 
@@ -776,16 +782,16 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, cancellationToken);
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, cancellationToken, store);
 
         public static Task<int> ClearTags(
             string[] groups,
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, true, [], [], cancellationToken);
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => EditTags(groups, allGroups, nodenames, allNodes, true, [], [], cancellationToken, store);
 
         public static Task<int> SetOwner(
             string owner,
