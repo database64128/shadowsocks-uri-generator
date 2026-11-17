@@ -87,6 +87,10 @@ public class SqliteCliSettingsTests
                 await Assert.That(afterLeave.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
             var credential = await Run(directory, ["--sqlite", "user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"]);
             await Assert.That(credential.ExitCode).IsEqualTo(0);
+            var ssLinks = await Run(directory, ["--sqlite", "user", "get-ss-links", "alice"]);
+            await Assert.That(ssLinks.ExitCode).IsEqualTo(0);
+            await Assert.That(ssLinks.Output).Contains("ss://");
+            await Assert.That(ssLinks.Output).Contains("new.example.com:8388");
             var settings = await Run(directory, ["--sqlite", "settings", "set", "--api-server-base-url", "https://example.com", "--api-server-secret-path", "private"]);
             await Assert.That(settings.ExitCode).IsEqualTo(0);
             var links = await Run(directory, ["--sqlite", "online-config", "get-links", "alice"]);
