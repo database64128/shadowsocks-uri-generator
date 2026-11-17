@@ -658,22 +658,22 @@ internal class Program
         userRemoveCredentialsCommand.Arguments.Add(groupsArgumentZeroOrMore);
         userRemoveCredentialsCommand.Options.Add(allGroupsOption);
         userRemoveCredentialsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userRemoveCredentialsCommand.SetAction((parseResult, cancellationToken) =>
+        userRemoveCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return UserCommand.RemoveCredentials(username, groups, allGroups, cancellationToken);
+            return await UserCommand.RemoveCredentials(username, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userListCredentialsCommand.Aliases.Add("lc");
         userListCredentialsCommand.Options.Add(usernamesOption);
         userListCredentialsCommand.Options.Add(groupsOption);
-        userListCredentialsCommand.SetAction((parseResult, cancellationToken) =>
+        userListCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesOption)!;
             var groups = parseResult.GetValue(groupsOption)!;
-            return UserCommand.ListCredentials(usernames, groups, cancellationToken);
+            return await UserCommand.ListCredentials(usernames, groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userGetSSLinksCommand.Aliases.Add("ss");
@@ -1493,6 +1493,7 @@ internal class Program
                 parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
+                parsed.CommandResult.Command != userRemoveCredentialsCommand && parsed.CommandResult.Command != userListCredentialsCommand &&
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&

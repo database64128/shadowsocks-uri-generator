@@ -118,6 +118,12 @@ public class SqliteCliSettingsTests
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["bob"].Uuid);
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Host).IsEqualTo("new.example.com");
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Tags).Contains("fast");
+            var credentials = await Run(directory, ["--sqlite", "user", "list-credentials", "--usernames", "alice"]);
+            await Assert.That(credentials.ExitCode).IsEqualTo(0);
+            await Assert.That(credentials.Output).Contains("password");
+            await Assert.That((await Run(directory, ["--sqlite", "user", "remove-credentials", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            using (var afterRemoval = await store.LoadAsync())
+                await Assert.That(afterRemoval.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
         }

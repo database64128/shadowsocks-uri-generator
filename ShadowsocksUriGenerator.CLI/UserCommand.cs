@@ -429,17 +429,29 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> RemoveCredentials(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> RemoveCredentials(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveUserCredentials(snapshot.Users, username, groups, allGroups)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            var commandResult = RemoveUserCredentials(users, username, groups, allGroups);
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
+        private static int RemoveUserCredentials(Users users, string username, string[] groups, bool allGroups)
+        {
+            var commandResult = 0;
             if (allGroups)
             {
                 var result = users.RemoveAllCredentialsFromUser(username);
@@ -472,25 +484,27 @@ namespace ShadowsocksUriGenerator.CLI
                 }
             }
 
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
-        public static async Task<int> ListCredentials(string[] usernames, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> ListCredentials(string[] usernames, string[] groups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintCredentials(snapshot.Users, usernames, groups);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            return PrintCredentials(users, usernames, groups);
+        }
 
+        private static int PrintCredentials(Users users, string[] usernames, string[] groups)
+        {
             List<(string username, string group, string method, string password)> filteredCreds = [];
 
             foreach (var user in users.UserDict)
