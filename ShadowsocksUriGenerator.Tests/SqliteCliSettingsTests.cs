@@ -65,6 +65,15 @@ public class SqliteCliSettingsTests
             await Assert.That(duplicate.Output).Contains("already exists");
             var group = await Run(directory, ["--sqlite", "group", "add", "alpha", "--owner", "alice"]);
             await Assert.That(group.ExitCode).IsEqualTo(0);
+            var invalidEdit = await Run(directory, ["--sqlite", "group", "edit", "alpha", "--owner", "missing"]);
+            await Assert.That(invalidEdit.ExitCode).IsNotEqualTo(0);
+            using (var afterInvalidEdit = await store.LoadAsync())
+                await Assert.That(afterInvalidEdit.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(afterInvalidEdit.Users.UserDict["alice"].Uuid);
+            var editedGroup = await Run(directory, ["--sqlite", "group", "edit", "alpha", "--owner", "bob"]);
+            await Assert.That(editedGroup.ExitCode).IsEqualTo(0);
+            using (var afterEdit = await store.LoadAsync())
+                await Assert.That(afterEdit.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(afterEdit.Users.UserDict["bob"].Uuid);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "edit", "alpha", "--owner", "alice"])).ExitCode).IsEqualTo(0);
             var node = await Run(directory, ["--sqlite", "node", "add", "alpha", "node1", "example.com", "8388", "--owner", "alice"]);
             await Assert.That(node.ExitCode).IsEqualTo(0);
             var edited = await Run(directory, ["--sqlite", "node", "edit", "alpha", "node1", "--host", "new.example.com", "--owner", "bob", "--add-tags", "fast"]);
