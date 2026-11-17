@@ -1082,7 +1082,7 @@ internal class Program
         groupEditCommand.Options.Add(unsetOwnerOption);
         groupEditCommand.Options.Add(unsetSSMv1BaseUriOption);
         groupEditCommand.Validators.Add(validateOwnerOptions);
-        groupEditCommand.SetAction((parseResult, cancellationToken) =>
+        groupEditCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var owner = parseResult.GetValue(ownerOption);
@@ -1090,7 +1090,7 @@ internal class Program
             var ssmv1ServerMethod = parseResult.GetValue(ssmv1ServerMethodOption);
             var unsetOwner = parseResult.GetValue(unsetOwnerOption);
             var unsetSSMv1BaseUri = parseResult.GetValue(unsetSSMv1BaseUriOption);
-            return GroupCommand.Edit(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, cancellationToken);
+            return await GroupCommand.Edit(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupRenameCommand.Arguments.Add(oldNameArgument);
@@ -1495,7 +1495,7 @@ internal class Program
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
-                parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
+                parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
                 parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand &&

@@ -88,8 +88,10 @@ namespace ShadowsocksUriGenerator.CLI
             string? ssmv1ServerMethod,
             bool unsetOwner,
             bool unsetSSMv1BaseUri,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(EditGroups(snapshot.Users, snapshot.Nodes, groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -104,8 +106,26 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var (commandResult, save) = EditGroups(users, nodes, groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri);
+            if (!save)
+                return commandResult;
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
-            // Retrieve owner user UUID.
+        private static (int Result, bool Changed) EditGroups(Users users, Nodes nodes, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod, bool unsetOwner, bool unsetSSMv1BaseUri)
+        {
             string? ownerUuid = null;
             if (!string.IsNullOrEmpty(owner))
             {
@@ -116,7 +136,7 @@ namespace ShadowsocksUriGenerator.CLI
                 else
                 {
                     Console.WriteLine($"Error: The specified owner {owner} is not a user.");
-                    return -1;
+                    return (-1, false);
                 }
             }
 
@@ -174,21 +194,7 @@ namespace ShadowsocksUriGenerator.CLI
                 }
             }
 
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return commandResult;
+            return (commandResult, true);
         }
 
         public static async Task<int> Rename(string oldName, string newName, CancellationToken cancellationToken = default, SnapshotStore? store = null)
