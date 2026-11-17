@@ -7,8 +7,13 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OnlineConfigCommand
     {
-        public static async Task<int> Generate(string[] usernames, CancellationToken cancellationToken = default)
+        public static async Task<int> Generate(string[] usernames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return await GenerateFiles(snapshot.Users, snapshot.Nodes, snapshot.Settings, usernames, cancellationToken);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -30,7 +35,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            return await GenerateFiles(users, nodes, settings, usernames, cancellationToken);
+        }
 
+        private static async Task<int> GenerateFiles(Users users, Nodes nodes, Settings settings, string[] usernames, CancellationToken cancellationToken)
+        {
             var errMsg = await SIP008StaticGen.GenerateAndSave(users, nodes, settings, cancellationToken, usernames);
             if (errMsg is not null)
             {
@@ -169,8 +178,14 @@ namespace ShadowsocksUriGenerator.CLI
             }
         }
 
-        public static async Task<int> Clean(string[] usernames, bool _, CancellationToken cancellationToken = default)
+        public static async Task<int> Clean(string[] usernames, bool _, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                SIP008StaticGen.Remove(snapshot.Users, snapshot.Settings, usernames);
+                return 0;
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
