@@ -538,10 +538,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetSSLinks(string username, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> GetSSLinks(string username, string[] groups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintSSLinks(snapshot.Users, snapshot.Nodes, username, groups);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -556,7 +559,12 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintSSLinks(users, nodes, username, groups);
+        }
 
+        private static int PrintSSLinks(Users users, Nodes nodes, string username, string[] groups)
+        {
+            var commandResult = 0;
             var uris = users.GetUserSSUris(username, nodes, groups);
             if (uris is not null)
             {

@@ -679,11 +679,11 @@ internal class Program
         userGetSSLinksCommand.Aliases.Add("ss");
         userGetSSLinksCommand.Arguments.Add(usernameArgument);
         userGetSSLinksCommand.Options.Add(groupsOption);
-        userGetSSLinksCommand.SetAction((parseResult, cancellationToken) =>
+        userGetSSLinksCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
-            return UserCommand.GetSSLinks(username, groups, cancellationToken);
+            return await UserCommand.GetSSLinks(username, groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userGetDataUsageCommand.Aliases.Add("data");
@@ -1492,7 +1492,8 @@ internal class Program
                 parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
                 parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
-                parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
+                parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
+                parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
