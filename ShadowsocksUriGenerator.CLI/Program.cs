@@ -1281,10 +1281,10 @@ internal class Program
         onlineConfigGenerateCommand.Aliases.Add("g");
         onlineConfigGenerateCommand.Aliases.Add("gen");
         onlineConfigGenerateCommand.Arguments.Add(usernamesArgumentZeroOrMore);
-        onlineConfigGenerateCommand.SetAction((parseResult, cancellationToken) =>
+        onlineConfigGenerateCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
-            return OnlineConfigCommand.Generate(usernames, cancellationToken);
+            return await OnlineConfigCommand.Generate(usernames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         onlineConfigGetLinksCommand.Aliases.Add("l");
@@ -1306,11 +1306,11 @@ internal class Program
         onlineConfigCleanCommand.Arguments.Add(usernamesArgumentZeroOrMore);
         onlineConfigCleanCommand.Options.Add(allUsersOption);
         onlineConfigCleanCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        onlineConfigCleanCommand.SetAction((parseResult, cancellationToken) =>
+        onlineConfigCleanCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
-            return OnlineConfigCommand.Clean(usernames, allUsers, cancellationToken);
+            return await OnlineConfigCommand.Clean(usernames, allUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         outlineServerAddCommand.Aliases.Add("a");
@@ -1493,7 +1493,7 @@ internal class Program
                 parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
-                parsed.CommandResult.Command != onlineConfigGetLinksCommand &&
+                parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
