@@ -1186,14 +1186,14 @@ internal class Program
         groupAddCredentialCommand.Arguments.Add(usernamesArgumentZeroOrMore);
         groupAddCredentialCommand.Options.Add(allUsersOption);
         groupAddCredentialCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        groupAddCredentialCommand.SetAction((parseResult, cancellationToken) =>
+        groupAddCredentialCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var method = parseResult.GetValue(methodArgument)!;
             var password = parseResult.GetValue(passwordArgument)!;
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
-            return GroupCommand.AddCredential(group, method, password, usernames, allUsers, cancellationToken);
+            return await GroupCommand.AddCredential(group, method, password, usernames, allUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupGenerateCredentialsCommand.Aliases.Add("gc");
@@ -1203,14 +1203,14 @@ internal class Program
         groupGenerateCredentialsCommand.Options.Add(allUsersOption);
         groupGenerateCredentialsCommand.Options.Add(forceOption);
         groupGenerateCredentialsCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        groupGenerateCredentialsCommand.SetAction((parseResult, cancellationToken) =>
+        groupGenerateCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var method = parseResult.GetValue(methodArgument)!;
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
             var force = parseResult.GetValue(forceOption);
-            return GroupCommand.GenerateCredentials(group, method, usernames, allUsers, force, cancellationToken);
+            return await GroupCommand.GenerateCredentials(group, method, usernames, allUsers, force, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupRemoveCredentialsCommand.Aliases.Add("rc");
@@ -1218,12 +1218,12 @@ internal class Program
         groupRemoveCredentialsCommand.Arguments.Add(usernamesArgumentZeroOrMore);
         groupRemoveCredentialsCommand.Options.Add(allUsersOption);
         groupRemoveCredentialsCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        groupRemoveCredentialsCommand.SetAction((parseResult, cancellationToken) =>
+        groupRemoveCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
-            return GroupCommand.RemoveCredentials(group, usernames, allUsers, cancellationToken);
+            return await GroupCommand.RemoveCredentials(group, usernames, allUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupGetDataUsageCommand.Aliases.Add("data");
@@ -1499,6 +1499,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
                 parsed.CommandResult.Command != groupAddUsersCommand && parsed.CommandResult.Command != groupRemoveUsersCommand &&
+                parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&

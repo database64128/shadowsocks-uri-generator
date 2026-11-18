@@ -152,6 +152,15 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["--sqlite", "user", "remove-credentials", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             using (var afterRemoval = await store.LoadAsync())
                 await Assert.That(afterRemoval.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add-credential", "alpha", "aes-256-gcm", "group-password", "alice"])).ExitCode).IsEqualTo(0);
+            using (var groupCredential = await store.LoadAsync())
+                await Assert.That(groupCredential.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("group-password");
+            await Assert.That((await Run(directory, ["--sqlite", "group", "generate-credentials", "alpha", "aes-256-gcm", "alice", "--force"])).ExitCode).IsEqualTo(0);
+            using (var generatedCredential = await store.LoadAsync())
+                await Assert.That(generatedCredential.Users.UserDict["alice"].Memberships["alpha"].Password).IsNotEqualTo("group-password");
+            await Assert.That((await Run(directory, ["--sqlite", "group", "remove-credentials", "alpha", "alice"])).ExitCode).IsEqualTo(0);
+            using (var removedCredential = await store.LoadAsync())
+                await Assert.That(removedCredential.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
         }
