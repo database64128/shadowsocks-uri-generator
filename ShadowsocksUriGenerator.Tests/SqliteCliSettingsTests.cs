@@ -94,6 +94,13 @@ public class SqliteCliSettingsTests
             await Assert.That(left.ExitCode).IsEqualTo(0);
             using (var afterLeave = await store.LoadAsync())
                 await Assert.That(afterLeave.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add-users", "missing", "bob"])).ExitCode).IsNotEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add-users", "alpha", "bob"])).ExitCode).IsEqualTo(0);
+            using (var groupAdded = await store.LoadAsync())
+                await Assert.That(groupAdded.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsTrue();
+            await Assert.That((await Run(directory, ["--sqlite", "group", "remove-users", "alpha", "--all-users"])).ExitCode).IsEqualTo(0);
+            using (var groupRemoved = await store.LoadAsync())
+                await Assert.That(groupRemoved.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
             var credential = await Run(directory, ["--sqlite", "user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"]);
             await Assert.That(credential.ExitCode).IsEqualTo(0);
             var groupInfo = await Run(directory, ["--sqlite", "group", "get", "alpha"]);

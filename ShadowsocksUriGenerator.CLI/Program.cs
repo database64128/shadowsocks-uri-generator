@@ -1135,12 +1135,12 @@ internal class Program
         groupAddUsersCommand.Arguments.Add(usernamesArgumentZeroOrMore);
         groupAddUsersCommand.Options.Add(allUsersOption);
         groupAddUsersCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        groupAddUsersCommand.SetAction((parseResult, cancellationToken) =>
+        groupAddUsersCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
-            return GroupCommand.AddUsers(group, usernames, allUsers, cancellationToken);
+            return await GroupCommand.AddUsers(group, usernames, allUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupRemoveUsersCommand.Aliases.Add("ru");
@@ -1148,12 +1148,12 @@ internal class Program
         groupRemoveUsersCommand.Arguments.Add(usernamesArgumentZeroOrMore);
         groupRemoveUsersCommand.Options.Add(allUsersOption);
         groupRemoveUsersCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        groupRemoveUsersCommand.SetAction((parseResult, cancellationToken) =>
+        groupRemoveUsersCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             var allUsers = parseResult.GetValue(allUsersOption);
-            return GroupCommand.RemoveUsers(group, usernames, allUsers, cancellationToken);
+            return await GroupCommand.RemoveUsers(group, usernames, allUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupListUsersCommand.Aliases.Add("lc");
@@ -1498,6 +1498,7 @@ internal class Program
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
+                parsed.CommandResult.Command != groupAddUsersCommand && parsed.CommandResult.Command != groupRemoveUsersCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
