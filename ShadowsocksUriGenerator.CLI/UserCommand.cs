@@ -594,8 +594,13 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintUserDataUsage(snapshot.Users, snapshot.Nodes, snapshot.Settings, username, sortBy);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -617,7 +622,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            return PrintUserDataUsage(users, nodes, settings, username, sortBy);
+        }
 
+        private static int PrintUserDataUsage(Users users, Nodes nodes, Settings settings, string username, SortBy? sortBy)
+        {
             var records = users.GetUserDataUsage(username, nodes);
             if (records is null)
             {
@@ -706,15 +715,24 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetDataLimit(string username, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataLimit(string username, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintUserDataLimit(snapshot.Users, username);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            return PrintUserDataLimit(users, username);
+        }
 
+        private static int PrintUserDataLimit(Users users, string username)
+        {
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 Console.WriteLine($"{"User",-24}{username,-32}");
@@ -772,17 +790,29 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Custom group targets must be used with per-group limits.");
         };
 
-        public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(SetUserDataLimit(snapshot.Users, usernames, global, perGroup, groups)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            var commandResult = SetUserDataLimit(users, usernames, global, perGroup, groups);
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
+        private static int SetUserDataLimit(Users users, string[] usernames, ulong? global, ulong? perGroup, string[] groups)
+        {
+            var commandResult = 0;
             if (global is ulong globalDataLimit)
             {
                 foreach (var username in usernames)
@@ -849,13 +879,6 @@ namespace ShadowsocksUriGenerator.CLI
                         }
                     }
                 }
-            }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
             }
 
             return commandResult;

@@ -29,14 +29,14 @@ public class SqliteCliSettingsTests
             using var updated = await store.LoadAsync();
             await Assert.That(updated.Settings.ServiceRunIntervalSecs).IsEqualTo(99);
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
-            var denied = await Run(directory, ["--sqlite", "user", "get-data-limit", "alice"]);
+            var denied = await Run(directory, ["--sqlite", "group", "get", "alpha"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite user get-data-limit alice\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite group get alpha\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -96,6 +96,18 @@ public class SqliteCliSettingsTests
                 await Assert.That(afterLeave.Users.UserDict["bob"].Memberships.ContainsKey("alpha")).IsFalse();
             var credential = await Run(directory, ["--sqlite", "user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"]);
             await Assert.That(credential.ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "user", "set-data-limit", "alice", "--global", "1024", "--per-group", "512", "--groups", "alpha"])).ExitCode).IsEqualTo(0);
+            using (var limits = await store.LoadAsync())
+            {
+                await Assert.That(limits.Users.UserDict["alice"].DataLimitInBytes).IsEqualTo(1024UL);
+                await Assert.That(limits.Users.UserDict["alice"].Memberships["alpha"].DataLimitInBytes).IsEqualTo(512UL);
+            }
+            var limitOutput = await Run(directory, ["--sqlite", "user", "get-data-limit", "alice"]);
+            await Assert.That(limitOutput.ExitCode).IsEqualTo(0);
+            await Assert.That(limitOutput.Output).Contains("alpha");
+            var usageOutput = await Run(directory, ["--sqlite", "user", "get-data-usage", "alice"]);
+            await Assert.That(usageOutput.ExitCode).IsEqualTo(0);
+            await Assert.That(usageOutput.Output).Contains("alpha");
             var ssLinks = await Run(directory, ["--sqlite", "user", "get-ss-links", "alice"]);
             await Assert.That(ssLinks.ExitCode).IsEqualTo(0);
             await Assert.That(ssLinks.Output).Contains("ss://");
