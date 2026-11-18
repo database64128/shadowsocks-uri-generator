@@ -393,8 +393,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> Get(string group, CancellationToken cancellationToken = default)
+        public static async Task<int> Get(string group, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintGroup(snapshot.Users, snapshot.Nodes, group);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -409,7 +414,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintGroup(users, nodes, group);
+        }
 
+        private static int PrintGroup(Users users, Nodes nodes, string group)
+        {
             if (!nodes.Groups.TryGetValue(group, out var targetGroup))
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
@@ -571,15 +580,24 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> ListUsers(string group, CancellationToken cancellationToken = default)
+        public static async Task<int> ListUsers(string group, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintGroupUsers(snapshot.Users, group);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            return PrintGroupUsers(users, group);
+        }
 
+        private static int PrintGroupUsers(Users users, string group)
+        {
             List<(string username, string method, string password)> members = [];
 
             foreach (var user in users.UserDict)
@@ -620,15 +638,24 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> ListUserPSKs(string group, CancellationToken cancellationToken = default)
+        public static async Task<int> ListUserPSKs(string group, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return await PrintGroupPsks(snapshot.Users, group);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
+            return await PrintGroupPsks(users, group);
+        }
 
+        private static async Task<int> PrintGroupPsks(Users users, string group)
+        {
             JsonWriterOptions options = new()
             {
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,

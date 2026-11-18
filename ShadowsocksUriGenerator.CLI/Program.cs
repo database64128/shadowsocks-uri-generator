@@ -1124,10 +1124,10 @@ internal class Program
         });
 
         groupGetCommand.Arguments.Add(groupArgument);
-        groupGetCommand.SetAction((parseResult, cancellationToken) =>
+        groupGetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
-            return GroupCommand.Get(group, cancellationToken);
+            return await GroupCommand.Get(group, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupAddUsersCommand.Aliases.Add("au");
@@ -1162,10 +1162,10 @@ internal class Program
         groupListUsersCommand.Aliases.Add("list-credentials");
         groupListUsersCommand.Aliases.Add("list-members");
         groupListUsersCommand.Arguments.Add(groupArgument);
-        groupListUsersCommand.SetAction((parseResult, cancellationToken) =>
+        groupListUsersCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
-            return GroupCommand.ListUsers(group, cancellationToken);
+            return await GroupCommand.ListUsers(group, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupListUserPSKsCommand.Aliases.Add("lpsk");
@@ -1173,10 +1173,10 @@ internal class Program
         groupListUserPSKsCommand.Aliases.Add("lupsk");
         groupListUserPSKsCommand.Aliases.Add("lupsks");
         groupListUserPSKsCommand.Arguments.Add(groupArgument);
-        groupListUserPSKsCommand.SetAction((parseResult, cancellationToken) =>
+        groupListUserPSKsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
-            return GroupCommand.ListUserPSKs(group, cancellationToken);
+            return await GroupCommand.ListUserPSKs(group, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupAddCredentialCommand.Aliases.Add("ac");
@@ -1497,6 +1497,7 @@ internal class Program
                 parsed.CommandResult.Command != userGetDataUsageCommand && parsed.CommandResult.Command != userGetDataLimitCommand && parsed.CommandResult.Command != userSetDataLimitCommand &&
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
+                parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
