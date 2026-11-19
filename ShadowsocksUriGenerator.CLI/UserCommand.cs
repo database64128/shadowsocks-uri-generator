@@ -884,14 +884,16 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static Task<int> OwnGroups(string username, string[] groups, bool allGroups, bool force, CancellationToken cancellationToken = default)
-            => ManageGroupOwnership(username, true, groups, allGroups, force, cancellationToken);
+        public static Task<int> OwnGroups(string username, string[] groups, bool allGroups, bool force, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => ManageGroupOwnership(username, true, groups, allGroups, force, cancellationToken, store);
 
-        public static Task<int> DisownGroups(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
-            => ManageGroupOwnership(username, false, groups, allGroups, false, cancellationToken);
+        public static Task<int> DisownGroups(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => ManageGroupOwnership(username, false, groups, allGroups, false, cancellationToken, store);
 
-        public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force = false, CancellationToken cancellationToken = default)
+        public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force = false, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(UpdateGroupOwnership(snapshot.Users, snapshot.Nodes, username, own, groups, allGroups, force)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -906,7 +908,20 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var (result, save) = UpdateGroupOwnership(users, nodes, username, own, groups, allGroups, force);
+            if (!save)
+                return result;
+            var error = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (error is not null)
+            {
+                Console.WriteLine(error);
+                return 1;
+            }
+            return result;
+        }
 
+        private static (int Result, bool Changed) UpdateGroupOwnership(Users users, Nodes nodes, string username, bool own, string[] groups, bool allGroups, bool force)
+        {
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 foreach (var groupEntry in nodes.Groups)
@@ -944,30 +959,26 @@ namespace ShadowsocksUriGenerator.CLI
                     }
                 }
 
-                var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-                if (saveNodesErrMsg is not null)
-                {
-                    Console.WriteLine(saveNodesErrMsg);
-                    return 1;
-                }
             }
             else
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                return (-2, false);
             }
 
-            return 0;
+            return (0, true);
         }
 
-        public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, CancellationToken cancellationToken = default)
-            => ManageNodeOwnership(username, true, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+        public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => ManageNodeOwnership(username, true, groups, allGroups, nodenames, allNodes, force, cancellationToken, store);
 
-        public static Task<int> DisownNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, CancellationToken cancellationToken = default)
-            => ManageNodeOwnership(username, false, groups, allGroups, nodenames, allNodes, false, cancellationToken);
+        public static Task<int> DisownNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            => ManageNodeOwnership(username, false, groups, allGroups, nodenames, allNodes, false, cancellationToken, store);
 
-        public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force = false, CancellationToken cancellationToken = default)
+        public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force = false, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(UpdateNodeOwnership(snapshot.Users, snapshot.Nodes, username, own, groups, allGroups, nodenames, allNodes, force)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -982,7 +993,20 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var (result, save) = UpdateNodeOwnership(users, nodes, username, own, groups, allGroups, nodenames, allNodes, force);
+            if (!save)
+                return result;
+            var error = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (error is not null)
+            {
+                Console.WriteLine(error);
+                return 1;
+            }
+            return result;
+        }
 
+        private static (int Result, bool Changed) UpdateNodeOwnership(Users users, Nodes nodes, string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force)
+        {
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 foreach (var groupEntry in nodes.Groups)
@@ -1029,20 +1053,14 @@ namespace ShadowsocksUriGenerator.CLI
                     }
                 }
 
-                var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-                if (saveNodesErrMsg is not null)
-                {
-                    Console.WriteLine(saveNodesErrMsg);
-                    return 1;
-                }
             }
             else
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                return (-2, false);
             }
 
-            return 0;
+            return (0, true);
         }
 
         public static async Task<int> ListOwnedGroups(string username, CancellationToken cancellationToken = default)

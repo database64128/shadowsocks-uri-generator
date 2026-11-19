@@ -194,7 +194,7 @@ The database contains passwords and bot credentials; protect it like the JSON
 files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
 `add/list/rename/remove`, `group edit/get/add-users/remove-users/list-users/list-user-psks` and credential commands,
 `node edit/activate/deactivate`, tag and ownership commands,
-`user join/leave/add-credential/remove-credentials/list-credentials/get-ss-links`, user and group data usage and limits,
+`user join/leave/add-credential/remove-credentials/list-credentials/get-ss-links/own-groups/disown-groups/own-nodes/disown-nodes`, user and group data usage and limits,
 and `online-config generate/get-links/clean` against SQLite when passed `--sqlite`, for example
 `ss-uri-gen --sqlite settings set --service-run-interval-secs 3600`. Other commands reject
 `--sqlite` rather than silently accessing JSON. User removal clears database

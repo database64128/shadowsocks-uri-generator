@@ -730,13 +730,13 @@ internal class Program
         userOwnGroupsCommand.Options.Add(allGroupsOption);
         userOwnGroupsCommand.Options.Add(forceOption);
         userOwnGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userOwnGroupsCommand.SetAction((parseResult, cancellationToken) =>
+        userOwnGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
             var force = parseResult.GetValue(forceOption);
-            return UserCommand.OwnGroups(username, groups, allGroups, force, cancellationToken);
+            return await UserCommand.OwnGroups(username, groups, allGroups, force, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userDisownGroupsCommand.Aliases.Add("dg");
@@ -744,12 +744,12 @@ internal class Program
         userDisownGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
         userDisownGroupsCommand.Options.Add(allGroupsOption);
         userDisownGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
-        userDisownGroupsCommand.SetAction((parseResult, cancellationToken) =>
+        userDisownGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return UserCommand.DisownGroups(username, groups, allGroups, cancellationToken);
+            return await UserCommand.DisownGroups(username, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userOwnNodesCommand.Aliases.Add("on");
@@ -761,7 +761,7 @@ internal class Program
         userOwnNodesCommand.Options.Add(forceOption);
         userOwnNodesCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         userOwnNodesCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        userOwnNodesCommand.SetAction((parseResult, cancellationToken) =>
+        userOwnNodesCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
@@ -769,7 +769,7 @@ internal class Program
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
             var force = parseResult.GetValue(forceOption);
-            return UserCommand.OwnNodes(username, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+            return await UserCommand.OwnNodes(username, groups, allGroups, nodenames, allNodes, force, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userDisownNodesCommand.Aliases.Add("dn");
@@ -780,14 +780,14 @@ internal class Program
         userDisownNodesCommand.Options.Add(allNodesNoAliasesOption);
         userDisownNodesCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
         userDisownNodesCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
-        userDisownNodesCommand.SetAction((parseResult, cancellationToken) =>
+        userDisownNodesCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsNoAliasesOption);
             var nodenames = parseResult.GetValue(nodenamesOption)!;
             var allNodes = parseResult.GetValue(allNodesNoAliasesOption);
-            return UserCommand.DisownNodes(username, groups, allGroups, nodenames, allNodes, cancellationToken);
+            return await UserCommand.DisownNodes(username, groups, allGroups, nodenames, allNodes, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userListOwnedGroupsCommand.Aliases.Add("log");
@@ -1495,6 +1495,7 @@ internal class Program
                 parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
                 parsed.CommandResult.Command != userRemoveCredentialsCommand && parsed.CommandResult.Command != userListCredentialsCommand &&
                 parsed.CommandResult.Command != userGetDataUsageCommand && parsed.CommandResult.Command != userGetDataLimitCommand && parsed.CommandResult.Command != userSetDataLimitCommand &&
+                parsed.CommandResult.Command != userOwnGroupsCommand && parsed.CommandResult.Command != userDisownGroupsCommand && parsed.CommandResult.Command != userOwnNodesCommand && parsed.CommandResult.Command != userDisownNodesCommand &&
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
