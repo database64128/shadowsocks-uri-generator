@@ -792,20 +792,20 @@ internal class Program
 
         userListOwnedGroupsCommand.Aliases.Add("log");
         userListOwnedGroupsCommand.Arguments.Add(usernameArgument);
-        userListOwnedGroupsCommand.SetAction((parseResult, cancellationToken) =>
+        userListOwnedGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
-            return UserCommand.ListOwnedGroups(username, cancellationToken);
+            return await UserCommand.ListOwnedGroups(username, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         userListOwnedNodesCmmand.Aliases.Add("lon");
         userListOwnedNodesCmmand.Arguments.Add(usernameArgument);
         userListOwnedNodesCmmand.Arguments.Add(groupsArgumentZeroOrMore);
-        userListOwnedNodesCmmand.SetAction((parseResult, cancellationToken) =>
+        userListOwnedNodesCmmand.SetAction(async (parseResult, cancellationToken) =>
         {
             var username = parseResult.GetValue(usernameArgument)!;
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
-            return UserCommand.ListOwnedNodes(username, groups, cancellationToken);
+            return await UserCommand.ListOwnedNodes(username, groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeAddCommand.Aliases.Add("a");
@@ -1496,6 +1496,7 @@ internal class Program
                 parsed.CommandResult.Command != userRemoveCredentialsCommand && parsed.CommandResult.Command != userListCredentialsCommand &&
                 parsed.CommandResult.Command != userGetDataUsageCommand && parsed.CommandResult.Command != userGetDataLimitCommand && parsed.CommandResult.Command != userSetDataLimitCommand &&
                 parsed.CommandResult.Command != userOwnGroupsCommand && parsed.CommandResult.Command != userDisownGroupsCommand && parsed.CommandResult.Command != userOwnNodesCommand && parsed.CommandResult.Command != userDisownNodesCommand &&
+                parsed.CommandResult.Command != userListOwnedGroupsCommand && parsed.CommandResult.Command != userListOwnedNodesCmmand &&
                 parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
                 parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
                 parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&

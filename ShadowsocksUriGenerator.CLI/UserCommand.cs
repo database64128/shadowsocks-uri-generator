@@ -1063,8 +1063,13 @@ namespace ShadowsocksUriGenerator.CLI
             return (0, true);
         }
 
-        public static async Task<int> ListOwnedGroups(string username, CancellationToken cancellationToken = default)
+        public static async Task<int> ListOwnedGroups(string username, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintOwnedGroups(snapshot.Users, snapshot.Nodes, username);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -1079,7 +1084,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintOwnedGroups(users, nodes, username);
+        }
 
+        private static int PrintOwnedGroups(Users users, Nodes nodes, string username)
+        {
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerUuid == user.Uuid);
@@ -1100,8 +1109,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> ListOwnedNodes(string username, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> ListOwnedNodes(string username, string[] groups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintOwnedNodes(snapshot.Users, snapshot.Nodes, username, groups);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -1116,7 +1130,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintOwnedNodes(users, nodes, username, groups);
+        }
 
+        private static int PrintOwnedNodes(Users users, Nodes nodes, string username, string[] groups)
+        {
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 var totalCount = 0;
