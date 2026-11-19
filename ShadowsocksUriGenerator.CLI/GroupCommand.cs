@@ -959,8 +959,13 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintGroupDataUsage(snapshot.Users, snapshot.Nodes, snapshot.Settings, group, sortBy);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -982,7 +987,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            return PrintGroupDataUsage(users, nodes, settings, group, sortBy);
+        }
 
+        private static int PrintGroupDataUsage(Users users, Nodes nodes, Settings settings, string group, SortBy? sortBy)
+        {
             var records = nodes.GetGroupDataUsage(group, users);
 
             if (records is null)
@@ -1072,8 +1081,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetDataLimit(string group, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataLimit(string group, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintGroupDataLimit(snapshot.Nodes, group);
+            }
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
             {
@@ -1081,7 +1095,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintGroupDataLimit(nodes, group);
+        }
 
+        private static int PrintGroupDataLimit(Nodes nodes, string group)
+        {
             if (nodes.Groups.TryGetValue(group, out var targetGroup))
             {
                 Console.WriteLine($"{"Group",-24}{group,-32}");
@@ -1144,10 +1162,10 @@ namespace ShadowsocksUriGenerator.CLI
             ulong? global,
             ulong? perUser,
             string[] usernames,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(SetGroupDataLimit(snapshot.Users, snapshot.Nodes, groups, global, perUser, usernames)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -1162,7 +1180,25 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var commandResult = SetGroupDataLimit(users, nodes, groups, global, perUser, usernames);
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
+        private static int SetGroupDataLimit(Users users, Nodes nodes, string[] groups, ulong? global, ulong? perUser, string[] usernames)
+        {
+            var commandResult = 0;
             if (global is ulong globalDataLimit)
             {
                 foreach (var group in groups)
@@ -1229,20 +1265,6 @@ namespace ShadowsocksUriGenerator.CLI
                         }
                     }
                 }
-            }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
             }
 
             return commandResult;
