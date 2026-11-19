@@ -1229,11 +1229,11 @@ internal class Program
         groupGetDataUsageCommand.Aliases.Add("data");
         groupGetDataUsageCommand.Arguments.Add(groupArgument);
         groupGetDataUsageCommand.Options.Add(sortByOption);
-        groupGetDataUsageCommand.SetAction((parseResult, cancellationToken) =>
+        groupGetDataUsageCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var sortBy = parseResult.GetValue(sortByOption);
-            return GroupCommand.GetDataUsage(group, sortBy, cancellationToken);
+            return await GroupCommand.GetDataUsage(group, sortBy, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupGetDataLimitCommand.Aliases.Add("gl");
@@ -1241,10 +1241,10 @@ internal class Program
         groupGetDataLimitCommand.Aliases.Add("limit");
         groupGetDataLimitCommand.Aliases.Add("get-limit");
         groupGetDataLimitCommand.Arguments.Add(groupArgument);
-        groupGetDataLimitCommand.SetAction((parseResult, cancellationToken) =>
+        groupGetDataLimitCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
-            return GroupCommand.GetDataLimit(group, cancellationToken);
+            return await GroupCommand.GetDataLimit(group, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupSetDataLimitCommand.Aliases.Add("sl");
@@ -1255,13 +1255,13 @@ internal class Program
         groupSetDataLimitCommand.Options.Add(perUserDataLimitOption);
         groupSetDataLimitCommand.Options.Add(usernamesOption);
         groupSetDataLimitCommand.Validators.Add(validateGroupSetDataLimit);
-        groupSetDataLimitCommand.SetAction((parseResult, cancellationToken) =>
+        groupSetDataLimitCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var global = parseResult.GetValue(globalDataLimitOption);
             var perUser = parseResult.GetValue(perUserDataLimitOption);
             var usernames = parseResult.GetValue(usernamesOption)!;
-            return GroupCommand.SetDataLimit(groups, global, perUser, usernames, cancellationToken);
+            return await GroupCommand.SetDataLimit(groups, global, perUser, usernames, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupPullCommand.Arguments.Add(groupsArgumentZeroOrMore);
@@ -1500,6 +1500,7 @@ internal class Program
                 parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
                 parsed.CommandResult.Command != groupAddUsersCommand && parsed.CommandResult.Command != groupRemoveUsersCommand &&
                 parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
+                parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&

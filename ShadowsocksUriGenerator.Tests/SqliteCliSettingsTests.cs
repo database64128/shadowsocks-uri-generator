@@ -124,6 +124,18 @@ public class SqliteCliSettingsTests
             var usageOutput = await Run(directory, ["--sqlite", "user", "get-data-usage", "alice"]);
             await Assert.That(usageOutput.ExitCode).IsEqualTo(0);
             await Assert.That(usageOutput.Output).Contains("alpha");
+            await Assert.That((await Run(directory, ["--sqlite", "group", "set-data-limit", "alpha", "--global", "2048", "--per-user", "768", "--usernames", "alice"])).ExitCode).IsEqualTo(0);
+            using (var groupLimits = await store.LoadAsync())
+            {
+                await Assert.That(groupLimits.Nodes.Groups["alpha"].DataLimitInBytes).IsEqualTo(2048UL);
+                await Assert.That(groupLimits.Users.UserDict["alice"].Memberships["alpha"].DataLimitInBytes).IsEqualTo(768UL);
+            }
+            var groupLimit = await Run(directory, ["--sqlite", "group", "get-data-limit", "alpha"]);
+            await Assert.That(groupLimit.ExitCode).IsEqualTo(0);
+            await Assert.That(groupLimit.Output).Contains("alpha");
+            var groupUsage = await Run(directory, ["--sqlite", "group", "get-data-usage", "alpha"]);
+            await Assert.That(groupUsage.ExitCode).IsEqualTo(0);
+            await Assert.That(groupUsage.Output).Contains("alice");
             var ssLinks = await Run(directory, ["--sqlite", "user", "get-ss-links", "alice"]);
             await Assert.That(ssLinks.ExitCode).IsEqualTo(0);
             await Assert.That(ssLinks.Output).Contains("ss://");
