@@ -94,10 +94,10 @@ public class MinimalApiIntegrationTests
         finally
         {
             if (!process.HasExited)
-            {
                 process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync();
-            }
+            await process.WaitForExitAsync();
+            await Task.WhenAll(stdout, stderr);
+            process.Dispose();
             Directory.Delete(directory, recursive: true);
         }
     }
