@@ -31,14 +31,14 @@ public class SqliteCliSettingsTests
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
             await Assert.That((await Run(directory, ["--sqlite", "group", "pull"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "group", "deploy"])).ExitCode).IsEqualTo(0);
-            var denied = await Run(directory, ["--sqlite", "outline-server", "set", "alpha"]);
+            var denied = await Run(directory, ["--sqlite", "outline-server", "rotate-password", "--all"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite outline-server set alpha\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite outline-server rotate-password --all\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -198,6 +198,11 @@ public class SqliteCliSettingsTests
             var outlineInfo = await Run(directory, ["--sqlite", "outline-server", "get", "alpha"]);
             await Assert.That(outlineInfo.ExitCode).IsNotEqualTo(0);
             await Assert.That(outlineInfo.Output).Contains("not linked");
+            var missingOutline = await Run(directory, ["--sqlite", "outline-server", "add", "missing", "invalid"]);
+            await Assert.That(missingOutline.ExitCode).IsNotEqualTo(0);
+            await Assert.That(missingOutline.Output).Contains("missing");
+            var unsetOutline = await Run(directory, ["--sqlite", "outline-server", "set", "alpha", "--name", "new-name"]);
+            await Assert.That(unsetOutline.ExitCode).IsNotEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "group", "add-credential", "alpha", "aes-256-gcm", "password", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "outline-server", "remove", "alpha", "--remove-creds"])).ExitCode).IsEqualTo(0);
             using (var afterOutlineRemoval = await store.LoadAsync())
