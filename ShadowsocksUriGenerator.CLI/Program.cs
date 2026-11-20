@@ -1316,11 +1316,11 @@ internal class Program
         outlineServerAddCommand.Aliases.Add("a");
         outlineServerAddCommand.Arguments.Add(groupArgument);
         outlineServerAddCommand.Arguments.Add(outlineApiKeyArgument);
-        outlineServerAddCommand.SetAction((parseResult, cancellationToken) =>
+        outlineServerAddCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var apiKey = parseResult.GetValue(outlineApiKeyArgument)!;
-            return OutlineServerCommand.Add(group, apiKey, cancellationToken);
+            return await OutlineServerCommand.Add(group, apiKey, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         outlineServerGetCommand.Arguments.Add(groupArgument);
@@ -1336,7 +1336,7 @@ internal class Program
         outlineServerSetCommand.Options.Add(outlineServerPortOption);
         outlineServerSetCommand.Options.Add(outlineServerMetricsOption);
         outlineServerSetCommand.Options.Add(outlineServerDefaultUserOption);
-        outlineServerSetCommand.SetAction((parseResult, cancellationToken) =>
+        outlineServerSetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
             var name = parseResult.GetValue(outlineServerNameOption);
@@ -1344,7 +1344,7 @@ internal class Program
             var port = parseResult.GetValue(outlineServerPortOption);
             var metrics = parseResult.GetValue(outlineServerMetricsOption);
             var defaultUsers = parseResult.GetValue(outlineServerDefaultUserOption);
-            return OutlineServerCommand.Set(group, name, hostname, port, metrics, defaultUsers, cancellationToken);
+            return await OutlineServerCommand.Set(group, name, hostname, port, metrics, defaultUsers, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         outlineServerRemoveCommand.Aliases.Add("rm");
@@ -1504,7 +1504,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
                 parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
                 parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
-                parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand &&
+                parsed.CommandResult.Command != outlineServerAddCommand && parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerSetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
