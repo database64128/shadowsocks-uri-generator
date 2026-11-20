@@ -29,14 +29,16 @@ public class SqliteCliSettingsTests
             using var updated = await store.LoadAsync();
             await Assert.That(updated.Settings.ServiceRunIntervalSecs).IsEqualTo(99);
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
-            var denied = await Run(directory, ["--sqlite", "group", "pull", "alpha"]);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "pull"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "group", "deploy"])).ExitCode).IsEqualTo(0);
+            var denied = await Run(directory, ["--sqlite", "outline-server", "get", "alpha"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite group pull alpha\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite outline-server get alpha\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -65,6 +67,19 @@ public class SqliteCliSettingsTests
             await Assert.That(duplicate.Output).Contains("already exists");
             var group = await Run(directory, ["--sqlite", "group", "add", "alpha", "--owner", "alice"]);
             await Assert.That(group.ExitCode).IsEqualTo(0);
+            await store.ExecuteWriteAsync((snapshot, _) =>
+            {
+                snapshot.Settings.ApiRequestConcurrency = 0;
+                return Task.FromResult(0);
+            });
+            var failedPull = await Run(directory, ["--sqlite", "group", "pull"]);
+            await Assert.That(failedPull.ExitCode).IsNotEqualTo(0);
+            await Assert.That(failedPull.Output).Contains("ArgumentOutOfRangeException");
+            await store.ExecuteWriteAsync((snapshot, _) =>
+            {
+                snapshot.Settings.ApiRequestConcurrency = 4;
+                return Task.FromResult(0);
+            });
             var invalidEdit = await Run(directory, ["--sqlite", "group", "edit", "alpha", "--owner", "missing"]);
             await Assert.That(invalidEdit.ExitCode).IsNotEqualTo(0);
             using (var afterInvalidEdit = await store.LoadAsync())
