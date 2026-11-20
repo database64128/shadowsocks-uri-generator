@@ -31,14 +31,14 @@ public class SqliteCliSettingsTests
             await Assert.That(updated.Settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
             await Assert.That((await Run(directory, ["--sqlite", "group", "pull"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["--sqlite", "group", "deploy"])).ExitCode).IsEqualTo(0);
-            var denied = await Run(directory, ["--sqlite", "outline-server", "get", "alpha"]);
+            var denied = await Run(directory, ["--sqlite", "outline-server", "set", "alpha"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite outline-server get alpha\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite outline-server set alpha\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -195,6 +195,13 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["--sqlite", "group", "remove-credentials", "alpha", "alice"])).ExitCode).IsEqualTo(0);
             using (var removedCredential = await store.LoadAsync())
                 await Assert.That(removedCredential.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
+            var outlineInfo = await Run(directory, ["--sqlite", "outline-server", "get", "alpha"]);
+            await Assert.That(outlineInfo.ExitCode).IsNotEqualTo(0);
+            await Assert.That(outlineInfo.Output).Contains("not linked");
+            await Assert.That((await Run(directory, ["--sqlite", "group", "add-credential", "alpha", "aes-256-gcm", "password", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["--sqlite", "outline-server", "remove", "alpha", "--remove-creds"])).ExitCode).IsEqualTo(0);
+            using (var afterOutlineRemoval = await store.LoadAsync())
+                await Assert.That(afterOutlineRemoval.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
         }

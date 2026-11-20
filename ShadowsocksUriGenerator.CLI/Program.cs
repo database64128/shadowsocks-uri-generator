@@ -1324,10 +1324,10 @@ internal class Program
         });
 
         outlineServerGetCommand.Arguments.Add(groupArgument);
-        outlineServerGetCommand.SetAction((parseResult, cancellationToken) =>
+        outlineServerGetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var group = parseResult.GetValue(groupArgument)!;
-            return OutlineServerCommand.Get(group, cancellationToken);
+            return await OutlineServerCommand.Get(group, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         outlineServerSetCommand.Arguments.Add(groupArgument);
@@ -1350,11 +1350,11 @@ internal class Program
         outlineServerRemoveCommand.Aliases.Add("rm");
         outlineServerRemoveCommand.Arguments.Add(groupsArgumentOneOrMore);
         outlineServerRemoveCommand.Options.Add(removeCredsOption);
-        outlineServerRemoveCommand.SetAction((parseResult, cancellationToken) =>
+        outlineServerRemoveCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var removeCreds = parseResult.GetValue(removeCredsOption);
-            return OutlineServerCommand.Remove(groups, removeCreds, cancellationToken);
+            return await OutlineServerCommand.Remove(groups, removeCreds, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         outlineServerRotatePasswordCommand.Aliases.Add("rotate");
@@ -1504,6 +1504,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
                 parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
                 parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
+                parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
