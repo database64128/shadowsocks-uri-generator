@@ -1265,17 +1265,17 @@ internal class Program
         });
 
         groupPullCommand.Arguments.Add(groupsArgumentZeroOrMore);
-        groupPullCommand.SetAction((parseResult, cancellationToken) =>
+        groupPullCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
-            return GroupCommand.PullAsync(groups, cancellationToken);
+            return await GroupCommand.PullAsync(groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         groupDeployCommand.Arguments.Add(groupsArgumentZeroOrMore);
-        groupDeployCommand.SetAction((parseResult, cancellationToken) =>
+        groupDeployCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
-            return GroupCommand.DeployAsync(groups, cancellationToken);
+            return await GroupCommand.DeployAsync(groups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         onlineConfigGenerateCommand.Aliases.Add("g");
@@ -1503,6 +1503,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddUsersCommand && parsed.CommandResult.Command != groupRemoveUsersCommand &&
                 parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
                 parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
+                parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&

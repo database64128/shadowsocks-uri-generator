@@ -1270,8 +1270,10 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> PullAsync(ReadOnlyMemory<string> groupNames, CancellationToken cancellationToken = default)
+        public static async Task<int> PullAsync(ReadOnlyMemory<string> groupNames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => SyncGroups(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupNames, true, token), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -1294,22 +1296,9 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
-            var commandResult = 0;
-            try
-            {
-                await nodes.PullGroupsAsync(groupNames, users, settings, cancellationToken);
-            }
-            catch (AggregateException ex)
-            {
-                Console.Error.WriteLine(ex);
-                commandResult = 1;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex);
-                return 1;
-            }
-
+            var (commandResult, save) = await SyncGroups(users, nodes, settings, groupNames, true, cancellationToken);
+            if (!save)
+                return commandResult;
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
             if (saveUsersErrMsg is not null)
             {
@@ -1327,8 +1316,10 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, CancellationToken cancellationToken = default)
+        public static async Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => SyncGroups(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupNames, false, token), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -1351,22 +1342,9 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
 
-            var commandResult = 0;
-            try
-            {
-                await nodes.DeployGroupsAsync(groupNames, users, settings, cancellationToken);
-            }
-            catch (AggregateException ex)
-            {
-                Console.Error.WriteLine(ex);
-                commandResult = 1;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex);
-                return 1;
-            }
-
+            var (commandResult, save) = await SyncGroups(users, nodes, settings, groupNames, false, cancellationToken);
+            if (!save)
+                return commandResult;
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
             if (saveUsersErrMsg is not null)
             {
@@ -1382,6 +1360,32 @@ namespace ShadowsocksUriGenerator.CLI
             }
 
             return commandResult;
+        }
+
+        private static async Task<(int Result, bool Changed)> SyncGroups(Users users, Nodes nodes, Settings settings, ReadOnlyMemory<string> groupNames, bool pull, CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (pull)
+                    await nodes.PullGroupsAsync(groupNames, users, settings, cancellationToken);
+                else
+                    await nodes.DeployGroupsAsync(groupNames, users, settings, cancellationToken);
+                return (0, true);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (AggregateException ex)
+            {
+                Console.Error.WriteLine(ex);
+                return (1, true);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                return (1, false);
+            }
         }
     }
 }
