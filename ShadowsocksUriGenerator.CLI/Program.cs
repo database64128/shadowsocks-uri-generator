@@ -1373,12 +1373,12 @@ internal class Program
         reportCommand.Options.Add(groupSortByOption);
         reportCommand.Options.Add(userSortByOption);
         reportCommand.Options.Add(csvOutdirOption);
-        reportCommand.SetAction((parseResult, cancellationToken) =>
+        reportCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groupSortBy = parseResult.GetValue(groupSortByOption);
             var userSortBy = parseResult.GetValue(userSortByOption);
             var csvOutdir = parseResult.GetValue(csvOutdirOption);
-            return ReportCommand.Generate(groupSortBy, userSortBy, csvOutdir, cancellationToken);
+            return await ReportCommand.Generate(groupSortBy, userSortBy, csvOutdir, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         settingsGetCommand.SetAction(async (parseResult, cancellationToken) =>
@@ -1488,7 +1488,7 @@ internal class Program
         {
             if (parsed.GetValue(sqliteOption) && parsed.Errors.Count == 0 && parsed.Action is not HelpAction &&
                 parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
-                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand &&
+                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand && parsed.CommandResult.Command != reportCommand &&
                 parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
                 parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
                 parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
