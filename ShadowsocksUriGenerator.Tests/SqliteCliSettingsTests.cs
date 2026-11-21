@@ -35,15 +35,17 @@ public class SqliteCliSettingsTests
             var failedRotation = await Run(directory, ["--sqlite", "outline-server", "rotate-password", "--groups", "missing"]);
             await Assert.That(failedRotation.ExitCode).IsNotEqualTo(0);
             await Assert.That(failedRotation.Output).Contains("Group missing not found");
-            var denied = await Run(directory, ["--sqlite", "service"]);
+            var denied = await Run(directory, ["service"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
-            await Assert.That(denied.Output).Contains("not yet available with --sqlite");
+            await Assert.That(denied.Output).Contains("moved to the server");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite service\nexit\n");
-            await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
+            var interactive = await Run(directory, ["interactive"], "user add repl-user\nservice\nexit\n");
+            await Assert.That(interactive.Output).Contains("moved to the server");
+            using var afterInteractive = await store.LoadAsync();
+            await Assert.That(afterInteractive.Users.UserDict.ContainsKey("repl-user")).IsTrue();
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
         finally
@@ -334,9 +336,9 @@ public class SqliteCliSettingsTests
     }
 
     [Test]
-    public async Task LegacyJsonCommandsStillWorkWithoutSqliteOption()
+    public async Task CommandsUseSqliteWithoutAnOption()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-json-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-default-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
@@ -355,8 +357,8 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["group", "remove", "beta"])).ExitCode).IsEqualTo(0);
             var users = await Run(directory, ["user", "list", "--names-only"]);
             await Assert.That(users.Output).Contains("alice");
-            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsTrue();
-            await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsTrue();
         }
         finally
         {
@@ -372,7 +374,7 @@ public class SqliteCliSettingsTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), "{}");
-            var result = await Run(directory, ["settings", "get", "--sqlite"]);
+            var result = await Run(directory, ["settings", "get"]);
             await Assert.That(result.ExitCode).IsNotEqualTo(0);
             await Assert.That(result.Output).Contains("migrate-json");
             await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();

@@ -191,19 +191,17 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. The main CLI supports `settings get/set`, `user`, `group`, and `node`
-`add/list/rename/remove`, `group edit/get/add-users/remove-users/list-users/list-user-psks/pull/deploy` and credential commands,
-`node edit/list-annotations/activate/deactivate`, tag and ownership commands,
-`user join/leave/add-credential/remove-credentials/list-credentials/get-ss-links` and ownership commands, user and group data usage and limits,
-Outline server commands, `report`, and `online-config generate/get-links/clean` against SQLite when passed `--sqlite`, for example
-`ss-uri-gen --sqlite settings set --service-run-interval-secs 3600`. Other commands reject
-`--sqlite` rather than silently accessing JSON. User removal clears database
-ownership and Telegram associations; user rename, group pull/deploy, and Outline
-operations may call remote servers, whose effects cannot be rolled back if the database transaction fails.
-The Telegram configuration CLI also accepts `--sqlite` for `config get/set`; updates preserve existing chat
-associations. Without that option both CLIs still use JSON, whose changes are not reflected in
-SQLite. Do not remove the JSON files or rely on SQLite as the complete live storage
-backend yet. EF Core does not support Native AOT or trimming for these executables.
+files. The main CLI now uses SQLite by default; `--sqlite` remains accepted for
+compatibility. The old CLI `service` command no longer runs scheduled work: stop
+any old CLI service before enabling `ScheduledTasks:Enabled` on the SQLite server.
+User removal clears database ownership and Telegram associations; user rename,
+group pull/deploy, and Outline operations may call remote servers, whose effects
+cannot be rolled back if the database transaction fails.
+
+The Telegram configuration CLI still needs `--sqlite` for `config get/set`;
+without it, it uses JSON, whose changes are not reflected in SQLite. Do not remove
+the JSON files or rely on SQLite as the complete live storage backend yet. EF Core
+does not support Native AOT or trimming for these executables.
 
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
