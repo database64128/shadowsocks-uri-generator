@@ -170,11 +170,11 @@ internal class Program
 
         var interactiveCommand = new Command("interactive", "Enter interactive mode (REPL). Exit with 'exit' or 'quit'.");
 
-        var serviceCommand = new Command("service", "Run as a service to execute scheduled tasks. Configure the service in settings.");
+        var serviceCommand = new Command("service", "The scheduled service has moved to the server.");
         var managementTokenCommand = new Command("generate-management-token", "Generate a separate owner-management token and its SHA-256 hash.");
         managementTokenCommand.SetAction(_ => ManagementTokenCommand.Generate());
 
-        var sqliteOption = new Option<bool>("--sqlite") { Description = "Use the experimental SQLite backend for supported commands.", Recursive = true };
+        var sqliteOption = new Option<bool>("--sqlite") { Description = "Use SQLite (the default backend).", Recursive = true };
         var rootCommand = new RootCommand("A light-weight command line automation tool for managing federated Shadowsocks servers. Automate deployments of Outline servers. Deliver configurations to users with Open Online Config (OOC).")
         {
             sqliteOption,
@@ -1381,10 +1381,8 @@ internal class Program
             return await ReportCommand.Generate(groupSortBy, userSortBy, csvOutdir, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
-        settingsGetCommand.SetAction(async (parseResult, cancellationToken) =>
+        settingsGetCommand.SetAction(async (_, cancellationToken) =>
         {
-            if (!parseResult.GetValue(sqliteOption))
-                return await SettingsCommand.Get(cancellationToken);
             var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
             using var snapshot = await store.LoadAsync(cancellationToken);
             return SettingsCommand.Print(snapshot.Settings);
@@ -1410,7 +1408,7 @@ internal class Program
         settingsSetCommand.Options.Add(settingsServiceRegenerateOnlineConfigOption);
         settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
-            var store = parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
+            var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
             var userDataUsageDefaultSortBy = parseResult.GetValue(settingsUserDataUsageDefaultSortByOption);
             var groupDataUsageDefaultSortBy = parseResult.GetValue(settingsGroupDataUsageDefaultSortByOption);
             var onlineConfigSortByName = parseResult.GetValue(settingsOnlineConfigSortByNameOption);
@@ -1473,50 +1471,19 @@ internal class Program
                 }
             });
 
-        serviceCommand.SetAction((_, cancellationToken) =>
+        serviceCommand.SetAction(_ =>
         {
-            return ServiceCommand.Run(cancellationToken);
+            Console.Error.WriteLine("The CLI service has moved to the server. Enable ScheduledTasks:Enabled on the SQLite server and stop the old CLI service before starting it.");
+            return 1;
         });
 
         Console.OutputEncoding = Encoding.UTF8;
         return InvokeChecked(rootCommand.Parse(args));
 
-        async Task<SnapshotStore?> SelectedStore(ParseResult parsed, CancellationToken cancellationToken) =>
-            parsed.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
+        static Task<SnapshotStore> SelectedStore(ParseResult _, CancellationToken cancellationToken) =>
+            ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
 
-        Task<int> InvokeChecked(ParseResult parsed, CancellationToken cancellationToken = default)
-        {
-            if (parsed.GetValue(sqliteOption) && parsed.Errors.Count == 0 && parsed.Action is not HelpAction &&
-                parsed.CommandResult.Command != rootCommand && parsed.CommandResult.Command != settingsGetCommand &&
-                parsed.CommandResult.Command != settingsSetCommand && parsed.CommandResult.Command != managementTokenCommand && parsed.CommandResult.Command != reportCommand &&
-                parsed.CommandResult.Command != userAddCommand && parsed.CommandResult.Command != userListCommand &&
-                parsed.CommandResult.Command != userRenameCommand && parsed.CommandResult.Command != userRemoveCommand &&
-                parsed.CommandResult.Command != userJoinGroupsCommand && parsed.CommandResult.Command != userLeaveGroupsCommand &&
-                parsed.CommandResult.Command != userAddCredentialCommand && parsed.CommandResult.Command != userGetSSLinksCommand &&
-                parsed.CommandResult.Command != userRemoveCredentialsCommand && parsed.CommandResult.Command != userListCredentialsCommand &&
-                parsed.CommandResult.Command != userGetDataUsageCommand && parsed.CommandResult.Command != userGetDataLimitCommand && parsed.CommandResult.Command != userSetDataLimitCommand &&
-                parsed.CommandResult.Command != userOwnGroupsCommand && parsed.CommandResult.Command != userDisownGroupsCommand && parsed.CommandResult.Command != userOwnNodesCommand && parsed.CommandResult.Command != userDisownNodesCommand &&
-                parsed.CommandResult.Command != userListOwnedGroupsCommand && parsed.CommandResult.Command != userListOwnedNodesCmmand &&
-                parsed.CommandResult.Command != onlineConfigGetLinksCommand && parsed.CommandResult.Command != onlineConfigGenerateCommand && parsed.CommandResult.Command != onlineConfigCleanCommand &&
-                parsed.CommandResult.Command != groupAddCommand && parsed.CommandResult.Command != groupListCommand &&
-                parsed.CommandResult.Command != groupGetCommand && parsed.CommandResult.Command != groupListUsersCommand && parsed.CommandResult.Command != groupListUserPSKsCommand &&
-                parsed.CommandResult.Command != groupAddUsersCommand && parsed.CommandResult.Command != groupRemoveUsersCommand &&
-                parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
-                parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
-                parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
-                parsed.CommandResult.Command != outlineServerAddCommand && parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerSetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand && parsed.CommandResult.Command != outlineServerRotatePasswordCommand &&
-                parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
-                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand && parsed.CommandResult.Command != nodeListAnnotationsCommand &&
-                parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
-                parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand &&
-                parsed.CommandResult.Command != nodeAddTagsCommand && parsed.CommandResult.Command != nodeEditTagsCommand &&
-                parsed.CommandResult.Command != nodeRemoveTagsCommand && parsed.CommandResult.Command != nodeClearTagsCommand &&
-                parsed.CommandResult.Command != nodeSetOwnerCommand && parsed.CommandResult.Command != nodeUnsetOwnerCommand)
-            {
-                Console.Error.WriteLine("This command is not yet available with --sqlite. Refusing to access legacy JSON data.");
-                return Task.FromResult(1);
-            }
-            return parsed.InvokeAsync(cancellationToken: cancellationToken);
-        }
+        static Task<int> InvokeChecked(ParseResult parsed, CancellationToken cancellationToken = default) =>
+            parsed.InvokeAsync(cancellationToken: cancellationToken);
     }
 }
