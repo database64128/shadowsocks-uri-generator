@@ -917,11 +917,11 @@ internal class Program
         nodeListAnnotationsCommand.Aliases.Add("lsa");
         nodeListAnnotationsCommand.Arguments.Add(groupsArgumentZeroOrMore);
         nodeListAnnotationsCommand.Options.Add(onePerLineOption);
-        nodeListAnnotationsCommand.SetAction((parseResult, cancellationToken) =>
+        nodeListAnnotationsCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentZeroOrMore)!;
             var onePerLine = parseResult.GetValue(onePerLineOption);
-            return NodeCommand.ListAnnotations(groups, onePerLine, cancellationToken);
+            return await NodeCommand.ListAnnotations(groups, onePerLine, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         nodeActivateCommand.Aliases.Add("enable");
@@ -1506,7 +1506,7 @@ internal class Program
                 parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
                 parsed.CommandResult.Command != outlineServerAddCommand && parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerSetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand && parsed.CommandResult.Command != outlineServerRotatePasswordCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
-                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
+                parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand && parsed.CommandResult.Command != nodeListAnnotationsCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&
                 parsed.CommandResult.Command != nodeActivateCommand && parsed.CommandResult.Command != nodeDeactivateCommand &&
                 parsed.CommandResult.Command != nodeAddTagsCommand && parsed.CommandResult.Command != nodeEditTagsCommand &&

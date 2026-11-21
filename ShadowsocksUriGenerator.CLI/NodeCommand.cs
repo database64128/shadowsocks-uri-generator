@@ -466,8 +466,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> ListAnnotations(string[] groups, bool onePerLine, CancellationToken cancellationToken = default)
+        public static async Task<int> ListAnnotations(string[] groups, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return PrintAnnotations(snapshot.Users, snapshot.Nodes, groups, onePerLine);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -482,7 +487,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            return PrintAnnotations(users, nodes, groups, onePerLine);
+        }
 
+        private static int PrintAnnotations(Users users, Nodes nodes, string[] groups, bool onePerLine)
+        {
             foreach (var groupEntry in nodes.Groups)
             {
                 if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
