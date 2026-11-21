@@ -104,6 +104,10 @@ public class SqliteCliSettingsTests
             await Assert.That(node.ExitCode).IsEqualTo(0);
             var edited = await Run(directory, ["--sqlite", "node", "edit", "alpha", "node1", "--host", "new.example.com", "--owner", "bob", "--add-tags", "fast"]);
             await Assert.That(edited.ExitCode).IsEqualTo(0);
+            var annotations = await Run(directory, ["--sqlite", "node", "list-annotations", "alpha"]);
+            await Assert.That(annotations.ExitCode).IsEqualTo(0);
+            await Assert.That(annotations.Output).Contains("bob");
+            await Assert.That(annotations.Output).Contains("fast");
             var groupList = await Run(directory, ["--sqlite", "group", "list", "--names-only"]);
             var nodeList = await Run(directory, ["--sqlite", "node", "list", "--names-only"]);
             await Assert.That(groupList.Output).Contains("alpha");
