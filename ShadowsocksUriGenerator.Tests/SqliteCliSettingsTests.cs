@@ -35,14 +35,14 @@ public class SqliteCliSettingsTests
             var failedRotation = await Run(directory, ["--sqlite", "outline-server", "rotate-password", "--groups", "missing"]);
             await Assert.That(failedRotation.ExitCode).IsNotEqualTo(0);
             await Assert.That(failedRotation.Output).Contains("Group missing not found");
-            var denied = await Run(directory, ["--sqlite", "report"]);
+            var denied = await Run(directory, ["--sqlite", "service"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
             await Assert.That(denied.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["--sqlite", "user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "--sqlite report\nexit\n");
+            var interactive = await Run(directory, ["interactive"], "--sqlite service\nexit\n");
             await Assert.That(interactive.Output).Contains("not yet available with --sqlite");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
@@ -162,6 +162,16 @@ public class SqliteCliSettingsTests
             var groupUsage = await Run(directory, ["--sqlite", "group", "get-data-usage", "alpha"]);
             await Assert.That(groupUsage.ExitCode).IsEqualTo(0);
             await Assert.That(groupUsage.Output).Contains("alice");
+            var reportDirectory = Path.Combine(directory, "report");
+            var report = await Run(directory, ["--sqlite", "report", "--csv-outdir", reportDirectory]);
+            await Assert.That(report.ExitCode).IsEqualTo(0);
+            await Assert.That(report.Output).Contains("alpha");
+            await Assert.That(report.Output).Contains("alice");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(reportDirectory, "data-usage-by-group.csv"))).Contains("alpha");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(reportDirectory, "data-usage-by-user.csv"))).Contains("alice");
+            var invalidReport = await Run(directory, ["--sqlite", "report", "--csv-outdir", Path.Combine(directory, "data.db")]);
+            await Assert.That(invalidReport.ExitCode).IsNotEqualTo(0);
+            await Assert.That(invalidReport.Output).Contains("Error when saving CSV");
             var ssLinks = await Run(directory, ["--sqlite", "user", "get-ss-links", "alice"]);
             await Assert.That(ssLinks.ExitCode).IsEqualTo(0);
             await Assert.That(ssLinks.Output).Contains("ss://");
