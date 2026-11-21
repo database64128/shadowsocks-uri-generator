@@ -1362,12 +1362,12 @@ internal class Program
         outlineServerRotatePasswordCommand.Options.Add(groupsOption);
         outlineServerRotatePasswordCommand.Options.Add(allGroupsOption);
         outlineServerRotatePasswordCommand.Validators.Add(validateOutlineServerRotatePassword);
-        outlineServerRotatePasswordCommand.SetAction((parseResult, cancellationToken) =>
+        outlineServerRotatePasswordCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var usernames = parseResult.GetValue(usernamesOption)!;
             var groups = parseResult.GetValue(groupsOption)!;
             var allGroups = parseResult.GetValue(allGroupsOption);
-            return OutlineServerCommand.RotatePassword(usernames, groups, allGroups, cancellationToken);
+            return await OutlineServerCommand.RotatePassword(usernames, groups, allGroups, cancellationToken, await SelectedStore(parseResult, cancellationToken));
         });
 
         reportCommand.Options.Add(groupSortByOption);
@@ -1504,7 +1504,7 @@ internal class Program
                 parsed.CommandResult.Command != groupAddCredentialCommand && parsed.CommandResult.Command != groupGenerateCredentialsCommand && parsed.CommandResult.Command != groupRemoveCredentialsCommand &&
                 parsed.CommandResult.Command != groupGetDataUsageCommand && parsed.CommandResult.Command != groupGetDataLimitCommand && parsed.CommandResult.Command != groupSetDataLimitCommand &&
                 parsed.CommandResult.Command != groupPullCommand && parsed.CommandResult.Command != groupDeployCommand &&
-                parsed.CommandResult.Command != outlineServerAddCommand && parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerSetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand &&
+                parsed.CommandResult.Command != outlineServerAddCommand && parsed.CommandResult.Command != outlineServerGetCommand && parsed.CommandResult.Command != outlineServerSetCommand && parsed.CommandResult.Command != outlineServerRemoveCommand && parsed.CommandResult.Command != outlineServerRotatePasswordCommand &&
                 parsed.CommandResult.Command != groupEditCommand && parsed.CommandResult.Command != groupRenameCommand && parsed.CommandResult.Command != groupRemoveCommand &&
                 parsed.CommandResult.Command != nodeAddCommand && parsed.CommandResult.Command != nodeListCommand &&
                 parsed.CommandResult.Command != nodeEditCommand && parsed.CommandResult.Command != nodeRenameCommand && parsed.CommandResult.Command != nodeRemoveCommand &&

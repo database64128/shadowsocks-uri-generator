@@ -247,10 +247,10 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Target specific users with '--usernames', groups with '--groups'. You can also combine both, or target all groups and users with '--all'.");
         };
 
-        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
         {
-            var commandResult = 0;
-
+            if (store is not null)
+                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => RotateOutlinePasswords(snapshot.Users, snapshot.Nodes, usernames, groups, allGroups, token), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -265,7 +265,27 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
+            var (commandResult, save) = await RotateOutlinePasswords(users, nodes, usernames, groups, allGroups, cancellationToken);
+            if (!save)
+                return commandResult;
+            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
+            if (saveUsersErrMsg is not null)
+            {
+                Console.WriteLine(saveUsersErrMsg);
+                return 1;
+            }
+            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
+            if (saveNodesErrMsg is not null)
+            {
+                Console.WriteLine(saveNodesErrMsg);
+                return 1;
+            }
+            return commandResult;
+        }
 
+        private static async Task<(int Result, bool Changed)> RotateOutlinePasswords(Users users, Nodes nodes, string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken)
+        {
+            var commandResult = 0;
             int capacity = allGroups ? nodes.Groups.Count : groups.Length;
             List<IAsyncEnumerable<Task>> tasks = new(capacity);
 
@@ -322,7 +342,7 @@ namespace ShadowsocksUriGenerator.CLI
             else
             {
                 Console.WriteLine("Please provide either a username or a group, or both.");
-                return -3;
+                return (-3, false);
             }
 
             await Task.WhenAll(tasks.Select(async tasks =>
@@ -335,35 +355,29 @@ namespace ShadowsocksUriGenerator.CLI
                         {
                             await task;
                         }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
                         catch (Exception ex)
                         {
                             Console.WriteLine(ex);
-                            commandResult--;
+                            Interlocked.Decrement(ref commandResult);
                         }
                     }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine(ex);
-                    commandResult--;
+                    Interlocked.Decrement(ref commandResult);
                 }
             }));
 
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return commandResult;
+            return (commandResult, true);
         }
     }
 }
