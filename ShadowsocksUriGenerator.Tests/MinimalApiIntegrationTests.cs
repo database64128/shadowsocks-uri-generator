@@ -1,5 +1,6 @@
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -18,11 +19,14 @@ public class MinimalApiIntegrationTests
         users.AddUser("alice");
         var user = users.UserDict["alice"];
         user.AddCredential("alpha", "aes-256-gcm", "test-password");
-        using var nodes = new Nodes();
-        nodes.AddGroup("alpha");
-        nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, null, null, null, null, [], []);
-        await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), JsonSerializer.Serialize(users, DataJsonSerializerContext.Default.Users));
-        await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), JsonSerializer.Serialize(nodes, DataJsonSerializerContext.Default.Nodes));
+        var store = await ApplicationDatabase.OpenAsync(directory);
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.UserDict.Add("alice", user);
+            snapshot.Nodes.AddGroup("alpha");
+            snapshot.Nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, null, null, null, null, [], []);
+            await store.SaveAsync(snapshot);
+        }
 
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

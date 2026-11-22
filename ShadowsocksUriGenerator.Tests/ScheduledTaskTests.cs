@@ -88,27 +88,37 @@ public class ScheduledTaskTests
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-worker-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
-        var users = new Users();
-        users.AddUser("alice");
-        var uuid = users.UserDict["alice"].Uuid;
-        var settings = new Settings { ServicePullFromServers = false, ServiceGenerateOnlineConfig = true, ServiceRunIntervalSecs = 3600, OnlineConfigOutputDirectory = "generated" };
-        await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), JsonSerializer.Serialize(users, DataJsonSerializerContext.Default.Users));
-        await File.WriteAllTextAsync(Path.Combine(directory, "Settings.json"), JsonSerializer.Serialize(settings, SettingsJsonSerializerContext.Default.Settings));
-        var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false };
+        var store = await ApplicationDatabase.OpenAsync(directory);
+        string uuid;
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.AddUser("alice");
+            uuid = snapshot.Users.UserDict["alice"].Uuid;
+            snapshot.Settings.ServicePullFromServers = false;
+            snapshot.Settings.ServiceGenerateOnlineConfig = true;
+            snapshot.Settings.ServiceRunIntervalSecs = 3600;
+            snapshot.Settings.OnlineConfigOutputDirectory = "generated";
+            await store.SaveAsync(snapshot);
+        }
+        var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
         info.ArgumentList.Add("--urls");
         info.ArgumentList.Add("http://127.0.0.1:0");
         info.ArgumentList.Add("--ScheduledTasks:Enabled=true");
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
         try
         {
             var output = Path.Combine(directory, "generated", $"{uuid}.json");
-            var completed = Path.Combine(directory, "Users.json.old");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (!File.Exists(completed))
+            while (true)
             {
                 if (process.HasExited)
                     throw new InvalidOperationException($"Server exited with code {process.ExitCode} before generating config.");
+                using var current = await store.LoadAsync(timeout.Token);
+                if (current.Revision >= 2)
+                    break;
                 await Task.Delay(100, timeout.Token);
             }
             using var json = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
@@ -119,10 +129,10 @@ public class ScheduledTaskTests
         finally
         {
             if (!process.HasExited)
-            {
                 process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync();
-            }
+            await process.WaitForExitAsync();
+            await Task.WhenAll(stdout, stderr);
+            process.Dispose();
             Directory.Delete(directory, recursive: true);
         }
     }

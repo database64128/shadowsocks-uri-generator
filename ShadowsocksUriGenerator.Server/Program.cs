@@ -13,20 +13,11 @@ using Telegram.Bot.Types;
 
 var builder = WebApplication.CreateBuilder(args);
 
-bool useSqlite = builder.Configuration.GetValue<bool>("Storage:UseSqlite");
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
 bool managementEnabled = builder.Configuration.GetValue<bool>("Management:Enabled");
-if (managementEnabled && !useSqlite)
-    throw new InvalidOperationException("Owner management requires SQLite delivery mode.");
 var managementCredentials = managementEnabled ? new ManagementCredentials(builder.Configuration.GetSection("Management")) : null;
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<DataService>();
-if (!useSqlite)
-{
-    builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
-    if (scheduledTasksEnabled)
-        builder.Services.AddHostedService<ScheduledTaskService>();
-}
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
 {
@@ -41,13 +32,10 @@ botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
 
-var sqliteStore = useSqlite ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory) : null;
-if (sqliteStore is not null)
-{
-    builder.Services.AddSingleton(sqliteStore);
-    if (scheduledTasksEnabled)
-        builder.Services.AddHostedService<SqliteScheduledTaskService>();
-}
+var sqliteStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
+builder.Services.AddSingleton(sqliteStore);
+if (scheduledTasksEnabled)
+    builder.Services.AddHostedService<SqliteScheduledTaskService>();
 
 if (enableBotWebhook)
 {
@@ -114,22 +102,19 @@ if (managementEnabled)
 }
 app.UseForwardedHeaders();
 
-if (sqliteStore is not null)
+app.Use(async (context, next) =>
 {
-    app.Use(async (context, next) =>
+    using var snapshot = await sqliteStore.LoadAsync(context.RequestAborted);
+    context.Features.Set(snapshot);
+    try
     {
-        using var snapshot = await sqliteStore.LoadAsync(context.RequestAborted);
-        context.Features.Set(snapshot);
-        try
-        {
-            await next(context);
-        }
-        finally
-        {
-            context.Features.Set<StorageSnapshot>(null);
-        }
-    });
-}
+        await next(context);
+    }
+    finally
+    {
+        context.Features.Set<StorageSnapshot>(null);
+    }
+});
 
 var ooc = ActivatorUtilities.CreateInstance<OOCv1Controller>(app.Services);
 var sip008 = ActivatorUtilities.CreateInstance<SIP008Controller>(app.Services);
@@ -140,7 +125,7 @@ app.MapGet("/sip008/{id}", sip008.GetByUserId).WithTags("SIP008").Produces<SIP00
 app.MapGet("/shadowsocks-go/clients/{id}", shadowsocksGo.GetByUserId).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
 app.MapGet("/sing-box/outbounds/{id}", singBox.GetByUserId).WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
 
-if (sqliteStore is not null && managementCredentials is not null)
+if (managementCredentials is not null)
 {
     var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials);
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")

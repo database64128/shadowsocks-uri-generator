@@ -167,7 +167,6 @@ public class SqliteDeliveryIntegrationTests
         info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
         info.ArgumentList.Add("--urls");
         info.ArgumentList.Add($"http://127.0.0.1:{port}");
-        info.ArgumentList.Add("--Storage:UseSqlite=true");
         foreach (var argument in arguments)
             info.ArgumentList.Add(argument);
         return Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
