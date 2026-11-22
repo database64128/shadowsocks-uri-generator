@@ -71,8 +71,10 @@ To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
 server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
 The task interval and operations are configured through the existing CLI settings.
 The worker is disabled by default to avoid running it twice during an upgrade:
-stop the old separate `ss-uri-gen service` before enabling it in the server.
-The server worker uses SQLite. A database transaction cannot undo remote calls or generated files; in particular,
+stop and disable the old `ss-uri-gen.service` before enabling it in the server.
+For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
+`ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
+A database transaction cannot undo remote calls or generated files; in particular,
 SSMv1 statistics cleared remotely can be lost if a request or database commit
 fails. Monitor worker errors and maintain independent backups.
 
@@ -258,8 +260,8 @@ group; only the node owner can update or delete a node. Group rename/delete is
 rejected if it would affect another owner's nodes; externally managed groups
 cannot be deleted. A successful mutation returns 204, invalid input 400,
 unauthenticated requests 401, unauthorized ownership 403, missing resources
-404, and conflicts 409. This API shares the experimental mode's limitations:
-keep JSON-based writers stopped and maintain independent backups.
+404, and conflicts 409. Keep older JSON-based writers stopped and maintain
+independent backups.
 
 ## Telegram Bot
 
@@ -271,9 +273,8 @@ See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandl
 
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
-In experimental SQLite mode, linked users can manage their resources in private
-chats. Commands accept a JSON object following the command, so names can contain
-spaces. For example:
+Linked users can manage their resources in private chats. Commands accept a JSON
+object following the command, so names can contain spaces. For example:
 
 ```text
 /create_group {"group":"My group"}
@@ -287,8 +288,7 @@ spaces. For example:
 `/update_node` uses the same fields as `/create_node` and replaces the node's
 details; optional fields are the same as the HTTP API. The ownership and
 conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
-The commands are also available in the long-polling bot when SQLite mode is enabled;
-they are not available in its legacy JSON mode.
+The commands are also available in the long-polling bot.
 
 For the separate long-polling bot, choose one of the following methods:
 
