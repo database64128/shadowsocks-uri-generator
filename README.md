@@ -71,9 +71,8 @@ To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
 server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
 The task interval and operations are configured through the existing CLI settings.
 The worker is disabled by default to avoid running it twice during an upgrade:
-stop the separate `ss-uri-gen service` before enabling it in the server. In the
-experimental SQLite delivery mode described below, the worker uses SQLite as well.
-A database transaction cannot undo remote calls or generated files; in particular,
+stop the old separate `ss-uri-gen service` before enabling it in the server.
+The server worker uses SQLite. A database transaction cannot undo remote calls or generated files; in particular,
 SSMv1 statistics cleared remotely can be lost if a request or database commit
 fails. Monitor worker errors and maintain independent backups.
 
@@ -174,9 +173,9 @@ $ # Rescue tool: reconstruct JSON files from generated online config.
 $ ss-uri-gen-rescue --online-config-dir /path/to/online/config --output-dir /path/to/output
 ```
 
-### SQLite migration (in progress)
+### SQLite migration
 
-The rescue tool can import legacy `Users.json`, `Nodes.json`, `Settings.json`, and
+Stop all old services and writers before migrating. The rescue tool can import legacy `Users.json`, `Nodes.json`, `Settings.json`, and
 `TelegramBotConfig.json` into a new SQLite database without modifying the source
 files. It refuses to overwrite an existing destination:
 
@@ -199,22 +198,20 @@ group pull/deploy, and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
 
 The Telegram configuration CLI also uses SQLite by default and retains `--sqlite`
-as a compatibility option; updates preserve chat associations. Do not remove the
-JSON files or rely on SQLite as the complete live storage backend yet. EF Core
-does not support Native AOT or trimming for these executables.
+as a compatibility option; updates preserve chat associations. EF Core does not
+support Native AOT or trimming for these executables.
 
-For isolated server testing only, migrate to `data.db` in the server's working
-directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
-`Storage__UseSqlite=true`). Delivery requests, the webhook bot and the optional
-scheduled worker then use the database. The separate long-polling bot uses SQLite
-by default; run only one bot instance at a time. Older JSON-backed processes must
-remain stopped to avoid divergent data. If legacy JSON exists without
-`data.db`, SQLite mode refuses to start rather than silently creating an empty
-database. It is not a complete migration path.
+Place the migrated `data.db` in the working directory shared by the server and
+CLIs. The server, webhook bot, scheduled worker, and optional separate long-polling
+bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
+processes stopped to prevent divergent data. If legacy JSON exists without
+`data.db`, applications refuse to start rather than silently creating an empty
+database. Keep the original JSON and independent backups for rollback; changes
+made after migration are not written back to JSON.
 
-### Owner management API (experimental)
+### Owner management API
 
-In isolated SQLite mode, administrators can enable `/manage/v1` for users with
+Administrators can enable `/manage/v1` for users with
 separately provisioned bearer tokens. Generate a random token and its SHA-256
 hash with `ss-uri-gen generate-management-token`. Give the token to its user
 through a secure channel; place **only the hash**, mapped to that user's ID, in
