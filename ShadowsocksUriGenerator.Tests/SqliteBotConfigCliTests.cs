@@ -19,11 +19,11 @@ public class SqliteBotConfigCliTests
                 await store.SaveAsync(snapshot);
             }
             var results = await Task.WhenAll(
-                Run(directory, ["--sqlite", "config", "set", "--service-name", "Example"]),
+                Run(directory, ["config", "set", "--service-name", "Example"]),
                 Run(directory, ["config", "set", "--sqlite", "--allow-chat-association", "false"]));
             foreach (var result in results)
                 await Assert.That(result.ExitCode).IsEqualTo(0);
-            var get = await Run(directory, ["--sqlite", "config", "get"]);
+            var get = await Run(directory, ["config", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("Example");
             using var saved = await store.LoadAsync();
@@ -32,6 +32,25 @@ public class SqliteBotConfigCliTests
             await Assert.That(saved.Bot.AllowChatAssociation).IsFalse();
             await Assert.That(saved.Bot.ChatAssociations[42]).IsEqualTo("user-id");
             await Assert.That(File.Exists(Path.Combine(directory, "TelegramBotConfig.json"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task DefaultConfigRefusesUnmigratedJson()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-bot-cli-legacy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), "{}");
+            var result = await Run(directory, ["config", "get"]);
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(result.Output).Contains("migrate-json");
+            await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
         }
         finally
         {

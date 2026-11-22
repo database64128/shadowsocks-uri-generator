@@ -3,7 +3,7 @@ using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.Text;
 
-var sqliteOption = new Option<bool>("--sqlite") { Description = "Use the experimental SQLite backend.", Recursive = true };
+var sqliteOption = new Option<bool>("--sqlite") { Description = "Use SQLite (the default backend).", Recursive = true };
 var botTokenOption = new Option<string?>("--bot-token")
 {
     Description = "Telegram bot token.",
@@ -46,11 +46,11 @@ var configSetCommand = new Command("set", "Change bot config.")
             allowChatAssociationOption,
         };
 
-configGetCommand.SetAction(async (parseResult, cancellationToken) =>
-    await ConfigCommand.Get(cancellationToken, parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null));
+configGetCommand.SetAction(async (_, cancellationToken) =>
+    await ConfigCommand.Get(cancellationToken, await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken)));
 configSetCommand.SetAction(async (parseResult, cancellationToken) =>
 {
-    var store = parseResult.GetValue(sqliteOption) ? await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken) : null;
+    var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
     var botToken = parseResult.GetValue(botTokenOption);
     var serviceName = parseResult.GetValue(serviceNameOption);
     var usersCanSeeAllUsers = parseResult.GetValue(usersCanSeeAllUsersOption);

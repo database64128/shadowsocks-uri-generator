@@ -198,9 +198,9 @@ User removal clears database ownership and Telegram associations; user rename,
 group pull/deploy, and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
 
-The Telegram configuration CLI still needs `--sqlite` for `config get/set`;
-without it, it uses JSON, whose changes are not reflected in SQLite. Do not remove
-the JSON files or rely on SQLite as the complete live storage backend yet. EF Core
+The Telegram configuration CLI also uses SQLite by default and retains `--sqlite`
+as a compatibility option; updates preserve chat associations. Do not remove the
+JSON files or rely on SQLite as the complete live storage backend yet. EF Core
 does not support Native AOT or trimming for these executables.
 
 For isolated server testing only, migrate to `data.db` in the server's working
