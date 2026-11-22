@@ -206,9 +206,9 @@ does not support Native AOT or trimming for these executables.
 For isolated server testing only, migrate to `data.db` in the server's working
 directory, stop all JSON-based writers and set `Storage:UseSqlite=true` (or
 `Storage__UseSqlite=true`). Delivery requests, the webhook bot and the optional
-scheduled worker then use the database. The separate long-polling bot also accepts
-`Storage__UseSqlite=true`; run only one bot instance at a time. The JSON-backed
-CLIs must remain stopped to avoid divergent data. If legacy JSON exists without
+scheduled worker then use the database. The separate long-polling bot uses SQLite
+by default; run only one bot instance at a time. Older JSON-backed processes must
+remain stopped to avoid divergent data. If legacy JSON exists without
 `data.db`, SQLite mode refuses to start rather than silently creating an empty
 database. It is not a complete migration path.
 
