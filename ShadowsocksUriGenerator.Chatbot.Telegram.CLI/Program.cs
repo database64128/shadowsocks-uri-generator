@@ -47,7 +47,7 @@ var configSetCommand = new Command("set", "Change bot config.")
         };
 
 configGetCommand.SetAction(async (_, cancellationToken) =>
-    await ConfigCommand.Get(cancellationToken, await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken)));
+    await ConfigCommand.Get(await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken), cancellationToken));
 configSetCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
@@ -58,7 +58,7 @@ configSetCommand.SetAction(async (parseResult, cancellationToken) =>
     var usersCanSeeGroupDataUsage = parseResult.GetValue(usersCanSeeGroupDataUsageOption);
     var usersCanSeeGroupDataLimit = parseResult.GetValue(usersCanSeeGroupDataLimitOption);
     var allowChatAssociation = parseResult.GetValue(allowChatAssociationOption);
-    return await ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, cancellationToken, store);
+    return await ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, store, cancellationToken);
 });
 
 var configCommand = new Command("config", "Print or change bot config.")
