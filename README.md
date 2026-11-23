@@ -74,6 +74,8 @@ The worker is disabled by default to avoid running it twice during an upgrade:
 stop and disable the old `ss-uri-gen.service` before enabling it in the server.
 For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
 `ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
+Enable the worker on only one server instance; multiple workers can repeat the
+same remote operations even when they share a database.
 A database transaction cannot undo remote calls or generated files; in particular,
 SSMv1 statistics cleared remotely can be lost if a request or database commit
 fails. Monitor worker errors and maintain independent backups.
@@ -226,7 +228,6 @@ Example `appsettings.json` (replace the placeholder hash and user ID):
 
 ```json
 {
-  "Storage": { "UseSqlite": true },
   "Management": {
     "Enabled": true,
     "Tokens": { "SHA256_HASH_HEX": "USER_ID" },
