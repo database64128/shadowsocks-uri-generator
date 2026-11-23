@@ -5,20 +5,10 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.CLI;
 
 public static class ConfigCommand
 {
-    public static async Task<int> Get(CancellationToken cancellationToken = default, SnapshotStore? store = null)
+    public static async Task<int> Get(SnapshotStore store, CancellationToken cancellationToken = default)
     {
-        if (store is not null)
-        {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return Print(BotConfig.FromDatabase(snapshot.Bot));
-        }
-        var (botConfig, loadBotConfigErrMsg) = await BotConfig.LoadBotConfigAsync(cancellationToken);
-        if (loadBotConfigErrMsg is not null)
-        {
-            Console.WriteLine(loadBotConfigErrMsg);
-            return 1;
-        }
-        return Print(botConfig);
+        using var snapshot = await store.LoadAsync(cancellationToken);
+        return Print(BotConfig.FromDatabase(snapshot.Bot));
     }
 
     private static int Print(BotConfig botConfig)
@@ -41,33 +31,16 @@ public static class ConfigCommand
         return 0;
     }
 
-    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, SnapshotStore store, CancellationToken cancellationToken = default)
     {
-        if (store is not null)
-            return await store.ExecuteWriteAsync((snapshot, _) =>
-            {
-                var data = snapshot.Bot ??= new BotData();
-                var config = BotConfig.FromDatabase(data);
-                Apply(config);
-                config.UpdateDatabase(data);
-                return Task.FromResult(0);
-            }, cancellationToken);
-
-        var (botConfig, loadBotConfigErrMsg) = await BotConfig.LoadBotConfigAsync(cancellationToken);
-        if (loadBotConfigErrMsg is not null)
+        return await store.ExecuteWriteAsync((snapshot, _) =>
         {
-            Console.WriteLine(loadBotConfigErrMsg);
-            return 1;
-        }
-
-        Apply(botConfig);
-        var saveBotConfigErrMsg = await BotConfig.SaveBotConfigAsync(botConfig, cancellationToken);
-        if (saveBotConfigErrMsg is not null)
-        {
-            Console.WriteLine(saveBotConfigErrMsg);
-            return 1;
-        }
-        return 0;
+            var data = snapshot.Bot ??= new BotData();
+            var config = BotConfig.FromDatabase(data);
+            Apply(config);
+            config.UpdateDatabase(data);
+            return Task.FromResult(0);
+        }, cancellationToken);
 
         void Apply(BotConfig botConfig)
         {
