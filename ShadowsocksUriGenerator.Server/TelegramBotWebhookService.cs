@@ -1,6 +1,5 @@
 ﻿using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot;
 using Telegram.Bot.Exceptions;
@@ -9,11 +8,10 @@ using Telegram.Bot.Types.Enums;
 namespace ShadowsocksUriGenerator.Server;
 
 public sealed partial class TelegramBotWebhookService(
-    DataService dataService,
     ILogger<TelegramBotWebhookService> logger,
     IOptions<TelegramBotWebhookOptions> options,
     IHttpClientFactory httpClientFactory,
-    SnapshotStore? store = null) : BotService(dataService, logger, httpClientFactory.CreateClient(), store)
+    SnapshotStore store) : BotService(logger, httpClientFactory.CreateClient(), store)
 {
     private readonly TelegramBotWebhookOptions _options = options.Value;
 

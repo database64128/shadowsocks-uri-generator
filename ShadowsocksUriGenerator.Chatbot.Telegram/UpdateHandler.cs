@@ -11,7 +11,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
-public sealed partial class UpdateHandler(string botUsername, BotConfig botConfig, DataService dataService, ILogger logger, ITelegramBotClient botClient, SnapshotStore? store = null)
+public sealed partial class UpdateHandler(string botUsername, ILogger logger, ITelegramBotClient botClient, SnapshotStore store)
 {
     /// <summary>
     /// Gets public bot commands that are available to all types of chats.
@@ -78,16 +78,14 @@ public sealed partial class UpdateHandler(string botUsername, BotConfig botConfi
 
         try
         {
-            using var snapshot = store is null ? null : await store.LoadAsync(cancellationToken);
-            var config = snapshot is null ? botConfig : BotConfig.FromDatabase(snapshot.Bot);
-            var data = snapshot is null ? dataService : new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
+            using var snapshot = await store.LoadAsync(cancellationToken);
+            var config = BotConfig.FromDatabase(snapshot.Bot);
+            var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {
-                "link" or "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" when store is not null =>
+                "link" or "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
                 "start" => await AuthCommands.StartAsync(botClient, message, config, cancellationToken),
-                "link" => await AuthCommands.LinkAsync(botClient, message, argument, config, data, logger, cancellationToken),
-                "unlink" => await AuthCommands.UnlinkAsync(botClient, message, config, logger, cancellationToken),
                 "list_users" => await ListCommands.ListUsersAsync(botClient, message, config, data, cancellationToken),
                 "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, config, data, cancellationToken),
                 "list_groups" => await ListCommands.ListGroupsAsync(botClient, message, config, data, cancellationToken),
