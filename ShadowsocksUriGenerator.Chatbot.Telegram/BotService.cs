@@ -1,6 +1,5 @@
 ﻿using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using System.Threading.Channels;
 using Telegram.Bot;
@@ -11,15 +10,13 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public abstract partial class BotService : IHostedService
 {
-    private readonly DataService _dataService;
     private readonly ILogger<BotService> _logger;
     private readonly HttpClient _httpClient;
-    private readonly SnapshotStore? _store;
+    private readonly SnapshotStore _store;
     private readonly ChannelReader<Update> _updateReader;
 
-    public BotService(DataService dataService, ILogger<BotService> logger, HttpClient httpClient, SnapshotStore? store = null)
+    public BotService(ILogger<BotService> logger, HttpClient httpClient, SnapshotStore store)
     {
-        _dataService = dataService;
         _logger = logger;
         _httpClient = httpClient;
         _store = store;
@@ -44,13 +41,8 @@ public abstract partial class BotService : IHostedService
 
         try
         {
-            if (_store is null)
-                config = await BotConfig.LoadAsync(cancellationToken);
-            else
-            {
-                using var snapshot = await _store.LoadAsync(cancellationToken);
-                config = BotConfig.FromDatabase(snapshot.Bot);
-            }
+            using var snapshot = await _store.LoadAsync(cancellationToken);
+            config = BotConfig.FromDatabase(snapshot.Bot);
         }
         catch (Exception ex)
         {
@@ -88,7 +80,7 @@ public abstract partial class BotService : IHostedService
         if (string.IsNullOrEmpty(me.Username))
             throw new Exception("Bot username is null or empty.");
 
-        UpdateHandler updateHandler = new(me.Username, config, _dataService, _logger, bot, _store);
+        UpdateHandler updateHandler = new(me.Username, _logger, bot, _store);
 
         while (true)
         {
@@ -109,7 +101,7 @@ public abstract partial class BotService : IHostedService
         {
             try
             {
-                BotCommand[] privateChatCommands = [.. UpdateHandler.BotCommandsPrivate, .. UpdateHandler.BotCommandsPublic, .. (_store is null ? [] : UpdateHandler.BotCommandsSqlitePrivate)];
+                BotCommand[] privateChatCommands = [.. UpdateHandler.BotCommandsPrivate, .. UpdateHandler.BotCommandsPublic, .. UpdateHandler.BotCommandsSqlitePrivate];
                 await bot.SetMyCommands(privateChatCommands, BotCommandScope.AllPrivateChats(), cancellationToken: cancellationToken);
                 LogRegisteredCommandsPrivateChats(privateChatCommands.Length);
                 break;

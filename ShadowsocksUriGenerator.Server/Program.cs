@@ -17,7 +17,6 @@ bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTask
 bool managementEnabled = builder.Configuration.GetValue<bool>("Management:Enabled");
 var managementCredentials = managementEnabled ? new ManagementCredentials(builder.Configuration.GetSection("Management")) : null;
 builder.Services.AddHttpClient();
-builder.Services.AddSingleton<DataService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
 {

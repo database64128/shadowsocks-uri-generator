@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot;
 using Telegram.Bot.Exceptions;
@@ -7,7 +6,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
 
-public sealed partial class LongPollingBotService(DataService dataService, ILogger<LongPollingBotService> logger, IHttpClientFactory httpClientFactory, SnapshotStore? store = null) : BotService(dataService, logger, httpClientFactory.CreateClient(), store)
+public sealed partial class LongPollingBotService(ILogger<LongPollingBotService> logger, IHttpClientFactory httpClientFactory, SnapshotStore store) : BotService(logger, httpClientFactory.CreateClient(), store)
 {
     private Task? _pollUpdatesTask;
 

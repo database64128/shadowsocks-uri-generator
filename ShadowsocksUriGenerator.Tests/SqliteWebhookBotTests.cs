@@ -7,7 +7,6 @@ using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
@@ -33,7 +32,6 @@ public class SqliteWebhookBotTests
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<DataService>();
         services.AddSingleton(store);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
         services.AddSingleton(Options.Create(new TelegramBotWebhookOptions { Url = "https://example.com/webhook", SecretToken = new string('a', 32) }));
@@ -76,7 +74,6 @@ public class SqliteWebhookBotTests
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<DataService>();
         services.AddSingleton(store);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
         services.AddSingleton<LongPollingBotService>();

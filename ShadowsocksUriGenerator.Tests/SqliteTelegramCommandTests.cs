@@ -7,7 +7,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot;
 using Telegram.Bot.Types;
@@ -33,8 +32,7 @@ public class SqliteTelegramCommandTests
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        using var data = new DataService(NullLogger<DataService>.Instance);
-        var handler = new UpdateHandler("examplebot", new BotConfig(), data, NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(long sender, ChatType chatType, string text) => updates.Writer.TryWrite(new Update
         {
