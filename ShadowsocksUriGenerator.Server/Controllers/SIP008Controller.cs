@@ -1,11 +1,10 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server.Utils;
-using ShadowsocksUriGenerator.Services;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-public class SIP008Controller(ILogger<SIP008Controller> logger, DataService dataService) : OnlineConfigControllerBase(logger, dataService)
+public class SIP008Controller(ILogger<SIP008Controller> logger) : OnlineConfigControllerBase(logger)
 {
 
     /// <summary>

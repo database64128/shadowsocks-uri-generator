@@ -1,10 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
-using ShadowsocksUriGenerator.Services;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-public class OOCv1Controller(ILogger<OOCv1Controller> logger, DataService dataService) : OnlineConfigControllerBase(logger, dataService)
+public class OOCv1Controller(ILogger<OOCv1Controller> logger) : OnlineConfigControllerBase(logger)
 {
 
     /// <summary>

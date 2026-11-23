@@ -1,16 +1,18 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server.Utils;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-public abstract partial class OnlineConfigControllerBase(ILogger logger, DataService dataService)
+public abstract partial class OnlineConfigControllerBase(ILogger logger)
 {
-    protected Users GetUsersData(HttpContext context) => context.Features.Get<StorageSnapshot>()?.Users ?? dataService.UsersData;
-    protected Nodes GetNodesData(HttpContext context) => context.Features.Get<StorageSnapshot>()?.Nodes ?? dataService.NodesData;
+    private static StorageSnapshot GetSnapshot(HttpContext context) =>
+        context.Features.Get<StorageSnapshot>() ?? throw new InvalidOperationException("The request database snapshot is missing.");
+
+    protected Users GetUsersData(HttpContext context) => GetSnapshot(context).Users;
+    protected Nodes GetNodesData(HttpContext context) => GetSnapshot(context).Nodes;
 
     protected bool TryGetUserEntry(
         HttpContext httpContext,

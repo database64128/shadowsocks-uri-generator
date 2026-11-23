@@ -1,11 +1,10 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server.Utils;
-using ShadowsocksUriGenerator.Services;
 
 namespace ShadowsocksUriGenerator.Server.Controllers;
 
-public class SingBoxOutboundConfigController(ILogger<SingBoxOutboundConfigController> logger, DataService dataService) : OnlineConfigControllerBase(logger, dataService)
+public class SingBoxOutboundConfigController(ILogger<SingBoxOutboundConfigController> logger) : OnlineConfigControllerBase(logger)
 {
 
     /// <summary>
