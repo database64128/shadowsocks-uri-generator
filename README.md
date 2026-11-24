@@ -291,25 +291,20 @@ details; optional fields are the same as the HTTP API. The ownership and
 conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
 The commands are also available in the long-polling bot.
 
-For the separate long-polling bot, choose one of the following methods:
+Use the configuration CLI from the shared database working directory to configure
+bot options for either webhook or long-polling mode. For example:
 
 ```console
-$ # Method 1: Set the bot token in the config.
-$ ss-uri-gen-chatbot-telegram config set --bot-token "1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
-$ # Start the bot.
-$ ss-uri-gen-chatbot-telegram
+$ ss-uri-gen-chatbot-telegram config set --bot-token "YOUR_BOT_TOKEN"
+$ ss-uri-gen-chatbot-telegram config get
 ```
 
-```console
-$ # Method 2: Set the bot token as an environment variable.
-$ export TELEGRAM_BOT_TOKEN="1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
-$ # Start the bot.
-$ ss-uri-gen-chatbot-telegram
-```
+The bot token can instead be supplied via the `TELEGRAM_BOT_TOKEN` environment
+variable, which takes precedence over the stored token. To run the separate
+long-polling bot (without a webhook bot running at the same time):
 
 ```console
-$ # Method 3: Start the bot and pass the bot token as an argument.
-$ ss-uri-gen-chatbot-telegram --bot-token "1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
+$ ss-uri-gen-chatbot-telegram-long-polling
 ```
 
 ## License
