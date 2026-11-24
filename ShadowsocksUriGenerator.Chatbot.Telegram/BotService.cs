@@ -49,12 +49,11 @@ public abstract partial class BotService : IHostedService
             throw new Exception("Failed to load config", ex);
         }
 
-        // Priority: commandline option > environment variable > config file
         var botToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
         if (string.IsNullOrEmpty(botToken))
             botToken = config.BotToken;
         if (string.IsNullOrEmpty(botToken))
-            throw new Exception("Please provide a bot token with environment variable `TELEGRAM_BOT_TOKEN`, or in the config file.");
+            throw new Exception("Please provide a bot token with environment variable `TELEGRAM_BOT_TOKEN`, or in the database.");
 
         TelegramBotClientOptions options = new(botToken)
         {
