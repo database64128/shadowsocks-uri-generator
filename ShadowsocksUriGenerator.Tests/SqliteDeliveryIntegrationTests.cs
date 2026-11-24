@@ -28,11 +28,12 @@ public class SqliteDeliveryIntegrationTests
             }
             var port = GetPort();
             using var process = StartServer(directory, port);
+            var stderr = process.StandardError.ReadToEndAsync();
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
-                await WaitForServer(process, client, timeout.Token);
+                await WaitForServer(process, client, stderr, timeout.Token);
                 using var first = JsonDocument.Parse(await client.GetStringAsync("/sip008/alice-id", timeout.Token));
                 await Assert.That(first.RootElement.GetProperty("servers")[0].GetProperty("server").GetString()).IsEqualTo("before.example.com");
                 foreach (var route in new[] { "/ooc/v1/alice-id", "/shadowsocks-go/clients/alice-id", "/sing-box/outbounds/alice-id" })
@@ -55,10 +56,10 @@ public class SqliteDeliveryIntegrationTests
             finally
             {
                 if (!process.HasExited)
-                {
                     process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync();
-                }
+                await process.WaitForExitAsync();
+                await stderr;
+                process.Dispose();
             }
         }
         finally
@@ -116,16 +117,17 @@ public class SqliteDeliveryIntegrationTests
             }
             var port = GetPort();
             using var process = StartServer(directory, port, "--ScheduledTasks:Enabled=true");
+            var stderr = process.StandardError.ReadToEndAsync();
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
-                await WaitForServer(process, client, timeout.Token);
+                await WaitForServer(process, client, stderr, timeout.Token);
                 var output = Path.Combine(directory, "generated", "alice-id.json");
                 while (true)
                 {
                     if (process.HasExited)
-                        throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await process.StandardError.ReadToEndAsync(timeout.Token)}");
+                        throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr.WaitAsync(timeout.Token)}");
                     using var current = await store.LoadAsync(timeout.Token);
                     if (current.Revision >= 2)
                         break;
@@ -140,10 +142,10 @@ public class SqliteDeliveryIntegrationTests
             finally
             {
                 if (!process.HasExited)
-                {
                     process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync();
-                }
+                await process.WaitForExitAsync();
+                await stderr;
+                process.Dispose();
             }
         }
         finally
@@ -172,12 +174,12 @@ public class SqliteDeliveryIntegrationTests
         return Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
     }
 
-    private static async Task WaitForServer(Process process, HttpClient client, CancellationToken cancellationToken)
+    private static async Task WaitForServer(Process process, HttpClient client, Task<string> stderr, CancellationToken cancellationToken)
     {
         while (true)
         {
             if (process.HasExited)
-                throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await process.StandardError.ReadToEndAsync(cancellationToken)}");
+                throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr.WaitAsync(cancellationToken)}");
             try
             {
                 using var response = await client.GetAsync("/swagger/v1/swagger.json", cancellationToken);
