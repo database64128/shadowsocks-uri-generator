@@ -23,7 +23,7 @@ jobs:
       - name: Setup dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10'
+          dotnet-version: '11'
 
       - name: Restore dependencies
         run: dotnet restore
@@ -43,7 +43,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
 
@@ -51,7 +51,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
 
@@ -59,7 +59,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
 
@@ -67,7 +67,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-x64 --self-contained
 
@@ -75,7 +75,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
 
@@ -83,140 +83,43 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
 
       # Package
-      - name: Package for Linux
-        if: matrix.os == 'ubuntu-latest'
+      - name: Package release assets
         env:
           ZSTD_CLEVEL: 19
           ZSTD_NBTHREADS: 2
         run: |
-          # ShadowsocksUriGenerator.CLI
-          cd ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-${{ github.ref_name }}-linux.tar.zst .
-          cd ../linux-arm64/publish
-          tar -acf ../../ss-uri-gen-${{ github.ref_name }}-linux-arm64.tar.zst .
-          cd ../../linux-x64/publish
-          tar -acf ../../ss-uri-gen-${{ github.ref_name }}-linux-x64.tar.zst .
-          # ShadowsocksUriGenerator.Server
-          cd ../../../../../../ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-server-${{ github.ref_name }}-linux.tar.zst .
-          cd ../linux-arm64/publish
-          tar -acf ../../ss-uri-gen-server-${{ github.ref_name }}-linux-arm64.tar.zst .
-          cd ../../linux-x64/publish
-          tar -acf ../../ss-uri-gen-server-${{ github.ref_name }}-linux-x64.tar.zst .
-          # ShadowsocksUriGenerator.Rescue.CLI
-          cd ../../../../../../ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-rescue-${{ github.ref_name }}-linux.tar.zst .
-          cd ../linux-arm64/publish
-          tar -acf ../../ss-uri-gen-rescue-${{ github.ref_name }}-linux-arm64.tar.zst .
-          cd ../../linux-x64/publish
-          tar -acf ../../ss-uri-gen-rescue-${{ github.ref_name }}-linux-x64.tar.zst .
-          # ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling
-          cd ../../../../../../ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-linux.tar.zst .
-          cd ../linux-arm64/publish
-          tar -acf ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-linux-arm64.tar.zst .
-          cd ../../linux-x64/publish
-          tar -acf ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-linux-x64.tar.zst .
-      - name: Package for macOS
-        if: matrix.os == 'macos-latest'
-        env:
-          ZSTD_CLEVEL: 19
-          ZSTD_NBTHREADS: 2
-        run: |
-          # ShadowsocksUriGenerator.CLI
-          cd ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-${{ github.ref_name }}-osx.tar.zst .
-          cd ../osx-arm64/publish
-          tar -acf ../../ss-uri-gen-${{ github.ref_name }}-osx-arm64.tar.zst .
-          cd ../../osx-x64/publish
-          tar -acf ../../ss-uri-gen-${{ github.ref_name }}-osx-x64.tar.zst .
-          # ShadowsocksUriGenerator.Server
-          cd ../../../../../../ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-server-${{ github.ref_name }}-osx.tar.zst .
-          cd ../osx-arm64/publish
-          tar -acf ../../ss-uri-gen-server-${{ github.ref_name }}-osx-arm64.tar.zst .
-          cd ../../osx-x64/publish
-          tar -acf ../../ss-uri-gen-server-${{ github.ref_name }}-osx-x64.tar.zst .
-          # ShadowsocksUriGenerator.Rescue.CLI
-          cd ../../../../../../ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-rescue-${{ github.ref_name }}-osx.tar.zst .
-          cd ../osx-arm64/publish
-          tar -acf ../../ss-uri-gen-rescue-${{ github.ref_name }}-osx-arm64.tar.zst .
-          cd ../../osx-x64/publish
-          tar -acf ../../ss-uri-gen-rescue-${{ github.ref_name }}-osx-x64.tar.zst .
-          # ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling
-          cd ../../../../../../ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish
-          tar -acf ../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-osx.tar.zst .
-          cd ../osx-arm64/publish
-          tar -acf ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-osx-arm64.tar.zst .
-          cd ../../osx-x64/publish
-          tar -acf ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-osx-x64.tar.zst .
-      - name: Package for Windows
-        if: matrix.os == 'windows-latest'
-        run: |
-          # ShadowsocksUriGenerator.CLI
-          cd ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish
-          7z a -tzip -mx=9 -mfb=128 ../ss-uri-gen-${{ github.ref_name }}-windows.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../ss-uri-gen-${{ github.ref_name }}-windows.7z .
-          cd ../win-arm64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-${{ github.ref_name }}-windows-arm64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-${{ github.ref_name }}-windows-arm64.7z .
-          cd ../../win-x64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-${{ github.ref_name }}-windows-x64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-${{ github.ref_name }}-windows-x64.7z .
-          # ShadowsocksUriGenerator.Server
-          cd ../../../../../../ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish
-          7z a -tzip -mx=9 -mfb=128 ../ss-uri-gen-server-${{ github.ref_name }}-windows.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../ss-uri-gen-server-${{ github.ref_name }}-windows.7z .
-          cd ../win-arm64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-server-${{ github.ref_name }}-windows-arm64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-server-${{ github.ref_name }}-windows-arm64.7z .
-          cd ../../win-x64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-server-${{ github.ref_name }}-windows-x64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-server-${{ github.ref_name }}-windows-x64.7z .
-          # ShadowsocksUriGenerator.Rescue.CLI
-          cd ../../../../../../ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish
-          7z a -tzip -mx=9 -mfb=128 ../ss-uri-gen-rescue-${{ github.ref_name }}-windows.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../ss-uri-gen-rescue-${{ github.ref_name }}-windows.7z .
-          cd ../win-arm64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-rescue-${{ github.ref_name }}-windows-arm64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-rescue-${{ github.ref_name }}-windows-arm64.7z .
-          cd ../../win-x64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-rescue-${{ github.ref_name }}-windows-x64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-rescue-${{ github.ref_name }}-windows-x64.7z .
-          # ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling
-          cd ../../../../../../ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish
-          7z a -tzip -mx=9 -mfb=128 ../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows.7z .
-          cd ../win-arm64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows-arm64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows-arm64.7z .
-          cd ../../win-x64/publish
-          7z a -tzip -mx=9 -mfb=128 ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows-x64.zip .
-          7z a -t7z -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on ../../ss-uri-gen-chatbot-telegram-long-polling-${{ github.ref_name }}-windows-x64.7z .
+          case "$RUNNER_OS" in
+            Linux) platform=linux; rid=linux; tar_command=tar ;;
+            macOS) platform=osx; rid=osx; tar_command=tar ;;
+            Windows) platform=windows; rid=win; tar_command="$SYSTEMROOT/System32/tar.exe" ;;
+            *) echo "Unsupported runner OS: $RUNNER_OS" >&2; exit 1 ;;
+          esac
+          for entry in CLI:ss-uri-gen Server:ss-uri-gen-server Rescue.CLI:ss-uri-gen-rescue Chatbot.Telegram.LongPolling:ss-uri-gen-chatbot-telegram-long-polling; do
+            project="${entry%%:*}"
+            name="${entry#*:}"
+            root="artifacts/publish/ShadowsocksUriGenerator.$project"
+            for arch in '' arm64 x64; do
+              dir=release
+              suffix="$platform"
+              if [ -n "$arch" ]; then
+                dir="release_$rid-$arch"
+                suffix="$platform-$arch"
+              fi
+              "$tar_command" -acf "$root/$name-$GITHUB_REF_NAME-$suffix.tar.zst" -C "$root/$dir" .
+            done
+          done
 
       # Release
-      - name: Upload release assets for Linux and macOS
+      - name: Upload release assets
         uses: svenstaro/upload-release-action@v2
-        if: matrix.os == 'ubuntu-latest' || matrix.os == 'macos-latest'
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ShadowsocksUriGenerator.*/bin/Release/net10.0/*.tar.zst
-          tag: ${{ github.ref }}
-          file_glob: true
-          draft: true
-
-      - name: Upload release assets for Windows
-        uses: svenstaro/upload-release-action@v2
-        if: matrix.os == 'windows-latest'
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ShadowsocksUriGenerator.*/bin/Release/net10.0/ss-uri-gen-*-windows*.*
+          file: artifacts/publish/ShadowsocksUriGenerator.*/*.tar.zst
           tag: ${{ github.ref }}
           file_glob: true
           draft: true
@@ -226,4 +129,4 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet pack ShadowsocksUriGenerator -c Release
-          dotnet nuget push ShadowsocksUriGenerator/bin/Release/*.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_API_KEY }} --skip-duplicate
+          dotnet nuget push artifacts/package/release/*.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_API_KEY }} --skip-duplicate

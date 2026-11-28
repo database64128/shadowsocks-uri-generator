@@ -32,7 +32,7 @@ jobs:
       - name: Setup dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10'
+          dotnet-version: '11'
 
       - name: Restore dependencies
         run: dotnet restore
@@ -58,7 +58,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
 
@@ -66,7 +66,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
 
@@ -74,7 +74,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
 
@@ -82,7 +82,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-x64 --self-contained
 
@@ -90,7 +90,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
 
@@ -98,7 +98,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
 
@@ -108,63 +108,63 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-linux-arm64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/linux-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_linux-arm64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Linux x64
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-linux-x64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/linux-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_linux-x64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Linux framework-dependent
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-linux
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Windows ARM64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-windows-arm64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/win-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_win-arm64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Windows x64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-windows-x64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/win-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_win-x64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Windows framework-dependent
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-windows
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for macOS ARM64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-macos-arm64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/osx-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_osx-arm64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for macOS x64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-macos-x64
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/osx-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release_osx-x64/
 
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for macOS framework-dependent
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-${{ github.sha }}-macos
-          path: ShadowsocksUriGenerator.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.CLI/release/
 
       # Upload ShadowsocksUriGenerator.Server
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Linux ARM64
@@ -172,63 +172,63 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-linux-arm64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/linux-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_linux-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Linux x64
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-linux-x64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/linux-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_linux-x64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Linux framework-dependent
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-linux
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Windows ARM64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-windows-arm64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/win-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_win-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Windows x64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-windows-x64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/win-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_win-x64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for Windows framework-dependent
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-windows
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for macOS ARM64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-macos-arm64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/osx-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_osx-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for macOS x64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-macos-x64
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/osx-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release_osx-x64/
 
       - name: Upload ShadowsocksUriGenerator.Server artifacts for macOS framework-dependent
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-server-${{ github.sha }}-macos
-          path: ShadowsocksUriGenerator.Server/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Server/release/
 
       # Upload ShadowsocksUriGenerator.Rescue.CLI
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Linux ARM64
@@ -236,63 +236,63 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-linux-arm64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/linux-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_linux-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Linux x64
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-linux-x64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/linux-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_linux-x64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Linux framework-dependent
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-linux
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Windows ARM64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-windows-arm64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/win-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_win-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Windows x64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-windows-x64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/win-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_win-x64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for Windows framework-dependent
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-windows
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for macOS ARM64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-macos-arm64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/osx-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_osx-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for macOS x64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-macos-x64
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/osx-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release_osx-x64/
 
       - name: Upload ShadowsocksUriGenerator.Rescue.CLI artifacts for macOS framework-dependent
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-macos
-          path: ShadowsocksUriGenerator.Rescue.CLI/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release/
 
       # Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Linux ARM64
@@ -300,60 +300,60 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-linux-arm64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/linux-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_linux-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Linux x64
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-linux-x64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/linux-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_linux-x64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Linux framework-dependent
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-linux
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Windows ARM64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-windows-arm64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/win-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_win-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Windows x64
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-windows-x64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/win-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_win-x64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Windows framework-dependent
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-windows
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for macOS ARM64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-macos-arm64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/osx-arm64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_osx-arm64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for macOS x64
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-macos-x64
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/osx-x64/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release_osx-x64/
 
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for macOS framework-dependent
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v7
         with:
           name: ss-uri-gen-chatbot-telegram-long-polling-${{ github.sha }}-macos
-          path: ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/bin/Release/net10.0/publish/
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/release/

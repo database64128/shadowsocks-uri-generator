@@ -27,7 +27,7 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 
 ## Build
 
-Prerequisites: .NET 10 SDK
+Prerequisites: .NET 11 SDK
 
 ```console
 $ # Build with Release configuration
