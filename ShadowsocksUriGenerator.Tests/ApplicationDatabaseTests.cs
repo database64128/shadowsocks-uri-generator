@@ -71,4 +71,29 @@ public class ApplicationDatabaseTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Test]
+    public async Task FailedImportNeverPublishesInitializedDatabase()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "{}");
+            var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await Assert.That(() => NewDatabase.CreateAsync(database, async (store, token) =>
+            {
+                using var snapshot = await store.LoadAsync(token);
+                snapshot.Users.Version = -1;
+                await store.SaveAsync(snapshot, token);
+            })).Throws<InvalidDataException>();
+            await Assert.That(File.Exists(database)).IsFalse();
+            await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(1);
+            await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

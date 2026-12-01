@@ -1,0 +1,33 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace ShadowsocksUriGenerator.Storage;
+
+/// <summary>Creates a complete database before publishing it at its final path.</summary>
+public static class NewDatabase
+{
+    public static async Task CreateAsync(string databasePath, Func<SnapshotStore, CancellationToken, Task> populate, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(populate);
+        var destination = Path.GetFullPath(databasePath);
+        var directory = Path.GetDirectoryName(destination)!;
+        var temporary = Path.Combine(directory, $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.tmp");
+        var fileOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+            fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (new FileStream(temporary, fileOptions)) { }
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder { DataSource = temporary, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, Pooling = false }.ToString();
+            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
+            await store.InitializeAsync(cancellationToken);
+            await populate(store, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temporary, destination);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+}
