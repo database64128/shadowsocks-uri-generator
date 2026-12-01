@@ -12,24 +12,24 @@ public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNo
 
 public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
-    public IResult ListGroups(HttpContext context)
+    public async Task<IResult> ListGroups(HttpContext context)
     {
         var userId = credentials.Authenticate(context);
         if (userId is null)
             return Results.Unauthorized();
-        var snapshot = GetSnapshot(context);
+        using var snapshot = await store.LoadAsync(context.RequestAborted);
         if (!IsKnownUser(snapshot, userId))
             return Results.Unauthorized();
         var groups = snapshot.Nodes.Groups.Where(entry => SameUser(entry.Value.OwnerUuid, userId)).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray();
         return Results.Ok(groups);
     }
 
-    public IResult ListNodes(HttpContext context)
+    public async Task<IResult> ListNodes(HttpContext context)
     {
         var userId = credentials.Authenticate(context);
         if (userId is null)
             return Results.Unauthorized();
-        var snapshot = GetSnapshot(context);
+        using var snapshot = await store.LoadAsync(context.RequestAborted);
         if (!IsKnownUser(snapshot, userId))
             return Results.Unauthorized();
         var nodes = snapshot.Nodes.Groups.SelectMany(group => group.Value.NodeDict
@@ -109,9 +109,6 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
             context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);
     }
-
-    private static StorageSnapshot GetSnapshot(HttpContext context) => context.Features.Get<StorageSnapshot>()
-        ?? throw new InvalidOperationException("The request has no SQLite snapshot.");
 
     private static bool IsKnownUser(StorageSnapshot snapshot, string userId) =>
         snapshot.Users.UserDict.Values.Count(user => SameUser(user.Uuid, userId)) == 1;
