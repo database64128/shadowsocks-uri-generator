@@ -213,8 +213,9 @@ as a compatibility option; updates preserve chat associations. EF Core does not
 support Native AOT or trimming for these executables.
 
 Place the migrated `data.db` in the working directory shared by the server and
-CLIs. The server, webhook bot, scheduled worker, and optional separate long-polling
-bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
+CLIs. Check the working directory before starting any executable: an empty
+unrelated directory creates a separate empty database. The server, webhook bot,
+scheduled worker, and optional separate long-polling bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
 processes stopped to prevent divergent data. If legacy JSON exists without
 `data.db`, applications refuse to start rather than silently creating an empty
 database. Keep the original JSON and independent backups for rollback; changes
@@ -252,7 +253,8 @@ headers** and set its own `X-Forwarded-Proto` based on the client connection;
 restrict direct access to the server and trusted proxy ports. Forwarded HTTPS
 headers from unlisted peers do not authorize management requests. The server's
 existing general forwarded-header behavior trusts all proxies, so restricting
-network access remains essential for the rest of the application too.
+network access remains essential for the rest of the application too. Configure
+the actual proxy address; IPv4 loopback and IPv6 loopback are distinct.
 
 Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
 and ReDoc):

@@ -61,6 +61,7 @@ public class OwnedApiIntegrationTests
                         await Assert.That(operation.GetProperty("summary").GetString()).IsNotNullOrEmpty();
                         await Assert.That(operation.GetProperty("description").GetString()).Contains("bearer token");
                         await Assert.That(operation.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+                        await Assert.That(operation.GetProperty("responses").TryGetProperty("503", out _)).IsTrue();
                         await Assert.That(operation.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
                         var scheme = swagger.RootElement.GetProperty("components").GetProperty("securitySchemes").GetProperty("ManagementBearer");
                         await Assert.That(scheme.GetProperty("scheme").GetString()).IsEqualTo("bearer");
