@@ -2,13 +2,15 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace ShadowsocksUriGenerator.Server;
 
 public sealed record RenameResourceRequest(string Name);
 public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNodeDetails Details);
 
-public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials)
+public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
     public IResult ListGroups(HttpContext context)
     {
@@ -63,10 +65,14 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
     {
         var userId = credentials.Authenticate(context);
         if (userId is null)
+        {
+            LogMutation(context, null, "unauthorized");
             return Results.Unauthorized();
+        }
         try
         {
             var result = await operation(new OwnedResourceStore(store), userId);
+            LogMutation(context, userId, result.ToString());
             return result switch
             {
                 OwnedResourceResult.Success => Results.NoContent(),
@@ -80,12 +86,28 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         }
         catch (DbUpdateConcurrencyException)
         {
+            LogMutation(context, userId, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
         {
+            LogMutation(context, userId, "database busy");
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
+        catch (Exception ex)
+        {
+            LogMutation(context, userId, "error");
+            logger.LogError(ex, "Owner management mutation failed.");
+            throw;
+        }
+    }
+
+    private void LogMutation(HttpContext context, string? userId, string result)
+    {
+        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.ToUpperInvariant())));
+        var remote = context.Features.Get<OriginalTransport>()?.RemoteAddress;
+        logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
+            context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);
     }
 
     private static StorageSnapshot GetSnapshot(HttpContext context) => context.Features.Get<StorageSnapshot>()

@@ -37,10 +37,9 @@ public class OwnedApiIntegrationTests
             info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
             info.ArgumentList.Add("--urls");
             info.ArgumentList.Add($"http://127.0.0.1:{port}");
-            info.ArgumentList.Add("--Storage:UseSqlite=true");
             info.ArgumentList.Add("--Management:Enabled=true");
             info.ArgumentList.Add("--Management:TrustedProxies:0=127.0.0.1");
-            info.ArgumentList.Add($"--Management:Tokens:{aliceHash}=alice-id");
+            info.ArgumentList.Add($"--Management:Tokens:{aliceHash}=ALICE-ID");
             info.ArgumentList.Add($"--Management:Tokens:{bobHash}=bob-id");
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
             var stdout = process.StandardOutput.ReadToEndAsync();
@@ -138,6 +137,10 @@ public class OwnedApiIntegrationTests
             await Assert.That(logs.Contains(aliceToken, StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains(bobToken, StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains("identity-psk", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(logs.Contains("alice-id", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(logs).Contains("Owner mutation POST group alpha");
+            await Assert.That(logs).Contains("Forbidden");
+            await Assert.That(logs).Contains("HTTP POST /manage/v1/groups/{group}");
         }
         finally
         {
