@@ -260,10 +260,13 @@ and ReDoc):
 Rename requests have JSON body `{ "name": "new-name" }`. Node create/update
 requests supply `host`, `port`, optional `plugin`, `pluginVersion`,
 `pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and `identityPsks`;
-provide arrays for the last two fields. A group owner can create nodes in their
-group; only the node owner can update or delete a node. Group rename/delete is
-rejected if it would affect another owner's nodes; externally managed groups
-cannot be deleted. A successful mutation returns 204, invalid input 400,
+provide arrays for the last two fields. Host, plugin and version are limited to
+512 characters; options and arguments to 65,536 characters; tags and identity
+PSKs to 64 entries of at most 512 characters each. A group owner can create nodes
+in their group; only the node owner can update or delete a node. Creating or
+updating nodes in externally managed groups is rejected; existing owned nodes can
+still be deleted. Group rename/delete is rejected if it would affect another
+owner's nodes, or if the group is externally managed. A successful mutation returns 204, invalid input 400,
 unauthenticated requests 401, unauthorized ownership 403, missing resources
 404, and conflicts 409. Keep older JSON-based writers stopped and maintain
 independent backups.

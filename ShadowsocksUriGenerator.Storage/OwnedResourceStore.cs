@@ -4,7 +4,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 /// <summary>
 /// Persists ownership changes atomically. The caller must authenticate the supplied user ID.
-/// Concurrent modifications are reported by <see cref="SnapshotStore.SaveAsync(StorageSnapshot, CancellationToken)"/>.
+/// Mutations are serialized with other database writers.
 /// </summary>
 public sealed class OwnedResourceStore(SnapshotStore store)
 {
@@ -29,12 +29,10 @@ public sealed class OwnedResourceStore(SnapshotStore store)
     public Task<OwnedResourceResult> DeleteNodeAsync(string userId, string groupName, string nodeName, CancellationToken cancellationToken = default) =>
         ApplyAsync(manager => manager.DeleteNode(userId, groupName, nodeName), cancellationToken);
 
-    private async Task<OwnedResourceResult> ApplyAsync(Func<OwnedResourceManager, OwnedResourceResult> action, CancellationToken cancellationToken)
-    {
-        using var snapshot = await store.LoadAsync(cancellationToken);
-        var result = action(new OwnedResourceManager(snapshot.Users, snapshot.Nodes));
-        if (result == OwnedResourceResult.Success)
-            await store.SaveAsync(snapshot, cancellationToken);
-        return result;
-    }
+    private Task<OwnedResourceResult> ApplyAsync(Func<OwnedResourceManager, OwnedResourceResult> action, CancellationToken cancellationToken) =>
+        store.ExecuteWriteIfChangedAsync((snapshot, _) =>
+        {
+            var result = action(new OwnedResourceManager(snapshot.Users, snapshot.Nodes));
+            return Task.FromResult((result, result == OwnedResourceResult.Success));
+        }, cancellationToken);
 }

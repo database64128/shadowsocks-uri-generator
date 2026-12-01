@@ -82,6 +82,47 @@ public class OwnedResourceManagerTests
     }
 
     [Test]
+    public async Task ManagedGroupsRejectOwnerNodeWrites()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        manager.CreateGroup("alice-id", "group");
+        manager.CreateNode("alice-id", "group", "existing", ValidDetails);
+        var group = nodes.Groups["group"];
+        group.OutlineApiKey = new(new Uri("https://example.com/api"), "certificate");
+        await Assert.That(manager.CreateNode("alice-id", "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "existing", ValidDetails with { Host = "other.example.com" })).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.RenameGroup("alice-id", "group", "other")).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(group.NodeDict["existing"].Host).IsEqualTo("example.com");
+        group.OutlineApiKey = null;
+        group.SSMv1Server = new() { BaseUri = new Uri("https://example.com/") };
+        await Assert.That(manager.CreateNode("alice-id", "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "existing", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.DeleteNode("alice-id", "group", "existing")).IsEqualTo(OwnedResourceResult.Success);
+    }
+
+    [Test]
+    public async Task CanonicalOwnerAndBoundedNodeDetailsAreEnforced()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.CreateGroup("ALICE-ID", "group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.CreateNode("ALICE-ID", "group", "node", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups["group"].OwnerUuid).IsEqualTo("alice-id");
+        await Assert.That(nodes.Groups["group"].NodeDict["node"].OwnerUuid).IsEqualTo("alice-id");
+        await Assert.That(manager.CreateGroup("alice-id", "bad\u202ename")).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { Plugin = new string('a', 513) })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { PluginOptions = new string('a', 65537) })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { Tags = Enumerable.Repeat("tag", 65).ToArray() })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.UpdateNode("alice-id", "group", "node", ValidDetails with { IdentityPsks = [new string('a', 513)] })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(nodes.Groups["group"].NodeDict["node"].Host).IsEqualTo("example.com");
+    }
+
+    [Test]
     public async Task LegacyNamesCanStillBeManaged()
     {
         var users = new Users();

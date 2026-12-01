@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace ShadowsocksUriGenerator.Data;
 
 public enum OwnedResourceResult
@@ -31,11 +33,11 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
     {
         if (!IsValidName(groupName))
             return OwnedResourceResult.InvalidInput;
-        if (!IsKnownUser(userId))
+        if (!TryGetCanonicalUserId(userId, out var canonicalUserId))
             return OwnedResourceResult.UserNotFound;
         if (GroupNameExists(groupName))
             return OwnedResourceResult.Conflict;
-        return nodes.AddGroup(groupName, userId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
+        return nodes.AddGroup(groupName, canonicalUserId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
     public OwnedResourceResult RenameGroup(string userId, string groupName, string newName)
@@ -47,7 +49,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return result;
         if (GroupNameExists(newName))
             return OwnedResourceResult.Conflict;
-        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)))
+        if (IsExternallyManaged(group!) || group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)))
             return OwnedResourceResult.Conflict;
         nodes.RenameGroup(groupName, newName);
         users.UpdateCredentialGroupsForAllUsers(groupName, newName);
@@ -61,7 +63,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)) || group.OutlineApiKey is not null || group.SSMv1Server is not null)
+        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)) || IsExternallyManaged(group))
             return OwnedResourceResult.Conflict;
         users.RemoveAllUsersFromGroups([groupName]);
         nodes.RemoveGroup(groupName);
@@ -76,9 +78,10 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (group!.NodeDict.ContainsKey(nodeName))
+        if (IsExternallyManaged(group!) || group!.NodeDict.ContainsKey(nodeName))
             return OwnedResourceResult.Conflict;
-        group.NodeDict.Add(nodeName, CreateNodeValue(userId, details));
+        TryGetCanonicalUserId(userId, out var canonicalUserId);
+        group.NodeDict.Add(nodeName, CreateNodeValue(canonicalUserId!, details));
         return OwnedResourceResult.Success;
     }
 
@@ -89,6 +92,8 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedNode(userId, groupName, nodeName, out var node);
         if (result != OwnedResourceResult.Success)
             return result;
+        if (IsExternallyManaged(nodes.Groups[groupName]))
+            return OwnedResourceResult.Conflict;
         ApplyDetails(node!, details);
         return OwnedResourceResult.Success;
     }
@@ -134,7 +139,23 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return SameUser(node.OwnerUuid, userId) ? OwnedResourceResult.Success : OwnedResourceResult.Forbidden;
     }
 
-    private bool IsKnownUser(string userId) => !string.IsNullOrEmpty(userId) && users.UserDict.Values.Count(user => SameUser(user.Uuid, userId)) == 1;
+    private bool IsKnownUser(string userId) => TryGetCanonicalUserId(userId, out _);
+    private bool TryGetCanonicalUserId(string userId, out string? canonicalUserId)
+    {
+        canonicalUserId = null;
+        if (string.IsNullOrEmpty(userId))
+            return false;
+        foreach (var user in users.UserDict.Values)
+        {
+            if (!SameUser(user.Uuid, userId))
+                continue;
+            if (canonicalUserId is not null)
+                return false;
+            canonicalUserId = user.Uuid;
+        }
+        return canonicalUserId is not null;
+    }
+    private static bool IsExternallyManaged(Group group) => group.OutlineApiKey is not null || group.SSMv1Server is not null;
     private bool GroupNameExists(string name) => nodes.Groups.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) ||
         users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
     private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
@@ -142,7 +163,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
     private static bool IsValidName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.EndsWith(' ') || name.EndsWith('.') ||
-            name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".IndexOf(c) >= 0))
+            name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format || "<>:\"/\\|?*".IndexOf(c) >= 0))
             return false;
         var stem = name.Split('.')[0];
         if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
@@ -152,7 +173,15 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             (stem[3] is >= '1' and <= '9' or '\u00b9' or '\u00b2' or '\u00b3'));
     }
 
-    private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null && !string.IsNullOrWhiteSpace(details.Host) && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown && details.Port is > 0 and <= 65535 && details.Tags is not null && details.IdentityPsks is not null && details.Tags.All(x => x is not null) && details.IdentityPsks.All(x => x is not null);
+    private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
+        !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512 && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&
+        details.Port is > 0 and <= 65535 &&
+        (details.Plugin?.Length ?? 0) <= 512 && (details.PluginVersion?.Length ?? 0) <= 512 &&
+        (details.PluginOptions?.Length ?? 0) <= 65536 && (details.PluginArguments?.Length ?? 0) <= 65536 &&
+        IsValidValues(details.Tags) && IsValidValues(details.IdentityPsks);
+
+    private static bool IsValidValues(IReadOnlyList<string>? values) =>
+        values is not null && values.Count <= 64 && values.All(value => value is not null && value.Length <= 512);
 
     private static Node CreateNodeValue(string userId, OwnedNodeDetails details)
     {

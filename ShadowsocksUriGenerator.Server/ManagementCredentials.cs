@@ -28,7 +28,7 @@ public sealed class ManagementCredentials
                 throw new InvalidOperationException("Management token entries require a SHA-256 hash and a user ID.");
             if (_entries.Any(entry => CryptographicOperations.FixedTimeEquals(entry.Hash, hash)))
                 throw new InvalidOperationException("Duplicate management token hash.");
-            _entries.Add((hash, child.Value));
+            _entries.Add((hash, child.Value.Trim()));
         }
         if (_entries.Count == 0)
             throw new InvalidOperationException("Management requires at least one configured token hash.");
