@@ -35,18 +35,15 @@ public static class ApplicationDatabase
         if (legacy.Length != 0)
             throw new InvalidOperationException($"Legacy data files found in {root}: {string.Join(", ", legacy)}. Run the rescue migrate-json command before starting the application.");
 
-        var fileOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-        if (!OperatingSystem.IsWindows())
-            fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using (new FileStream(databasePath, fileOptions)) { }
         try
         {
-            await store.InitializeAsync(cancellationToken);
-            return store;
+            await NewDatabase.CreateAsync(databasePath, static (_, _) => Task.CompletedTask, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (IOException) when (File.Exists(databasePath))
         {
-            throw new InvalidOperationException($"Database initialization failed. The incomplete database remains at {databasePath}; inspect or remove it before retrying.", ex);
+            // Another process may have completed initialization first. Validate its database below.
         }
+        using var createdSnapshot = await store.LoadAsync(cancellationToken);
+        return store;
     }
 }

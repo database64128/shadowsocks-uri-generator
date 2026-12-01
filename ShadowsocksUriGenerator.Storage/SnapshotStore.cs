@@ -152,6 +152,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 
     public Task<long> SaveAsync(StorageSnapshot snapshot, CancellationToken cancellationToken = default) => SaveAsync(snapshot, snapshot.Bot, cancellationToken);
 
+    /// <summary>Saves a snapshot; a null bot value leaves existing bot configuration and associations unchanged.</summary>
     public async Task<long> SaveAsync(StorageSnapshot snapshot, BotData? botData, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
