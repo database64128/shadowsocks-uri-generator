@@ -135,11 +135,11 @@ if (managementCredentials is not null)
     var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
         .WithDescription("Requires HTTPS and an administrator-provisioned management bearer token. Delivery user IDs are not management credentials.");
-    management.MapGet("/groups", owned.ListGroups).AddEndpointFilter<SnapshotEndpointFilter>().WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401);
+    management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401);
     management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409);
     management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
     management.MapDelete("/groups/{group}", owned.DeleteGroup).WithSummary("Delete an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
-    management.MapGet("/nodes", owned.ListNodes).AddEndpointFilter<SnapshotEndpointFilter>().WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401);
+    management.MapGet("/nodes", (Delegate)owned.ListNodes).WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401);
     management.MapPost("/groups/{group}/nodes/{node}", owned.CreateNode).WithSummary("Create a node in an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
     management.MapPut("/groups/{group}/nodes/{node}", owned.UpdateNode).WithSummary("Update an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
     management.MapPatch("/groups/{group}/nodes/{node}", owned.RenameNode).WithSummary("Rename an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
