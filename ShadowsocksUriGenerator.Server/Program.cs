@@ -10,7 +10,6 @@ using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
-using Telegram.Bot.Types;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -149,23 +148,8 @@ if (managementCredentials is not null)
 
 if (webhookAuthentication is not null)
 {
-    app.MapPost(botWebhookOptions.RoutePattern, async (HttpContext context, TelegramBotWebhookService botService, CancellationToken cancellationToken) =>
-    {
-        if (!webhookAuthentication.IsAuthenticated(context.Request))
-        {
-            app.Logger.LogWarning("Rejected unauthenticated Telegram webhook request from {RemoteAddress}.", context.Connection.RemoteIpAddress);
-            return Results.Unauthorized();
-        }
-        var update = await context.Request.ReadFromJsonAsync<Update>(cancellationToken);
-        if (update is null)
-            return Results.BadRequest();
-        if (!botService.UpdateWriter.TryWrite(update))
-        {
-            app.Logger.LogWarning("Telegram webhook queue is full or unavailable; requesting delivery retry.");
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
-        return Results.Ok();
-    });
+    app.MapPost(botWebhookOptions.RoutePattern, (HttpContext context, TelegramBotWebhookService botService, CancellationToken cancellationToken) =>
+        new TelegramWebhookEndpoint(webhookAuthentication, botService.UpdateWriter, app.Logger).HandleAsync(context, cancellationToken));
 }
 
 app.Run();
