@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace ShadowsocksUriGenerator.Data;
 
 public enum OwnedResourceResult
@@ -160,18 +158,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
     private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsValidName(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.EndsWith(' ') || name.EndsWith('.') ||
-            name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format || "<>:\"/\\|?*".IndexOf(c) >= 0))
-            return false;
-        var stem = name.Split('.')[0];
-        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
-            return false;
-        return !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-            (stem[3] is >= '1' and <= '9' or '\u00b9' or '\u00b2' or '\u00b3'));
-    }
+    private static bool IsValidName(string? name) => ResourceNames.IsSafeFileComponent(name);
 
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
         !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512 && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&

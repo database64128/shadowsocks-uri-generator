@@ -128,7 +128,7 @@ public class OwnedResourceManagerTests
         var users = new Users();
         users.UserDict.Add("alice", new User { Uuid = "alice-id" });
         using var nodes = new Nodes();
-        nodes.AddGroup("old.", "alice-id");
+        nodes.Groups.Add("old.", new Group { OwnerUuid = "alice-id" });
         nodes.Groups["old."].NodeDict.Add("CON", new Node { OwnerUuid = "alice-id" });
         var manager = new OwnedResourceManager(users, nodes);
         await Assert.That(manager.UpdateNode("alice-id", "old.", "CON", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);

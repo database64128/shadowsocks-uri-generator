@@ -289,5 +289,34 @@ namespace ShadowsocksUriGenerator.Tests
             if (Directory.Exists(directory))
                 Directory.Delete(directory, true);
         }
+
+        [Test]
+        public async Task StaticFilesRejectUnsafeLegacyPaths()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-paths-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var settings = new Settings { OnlineConfigOutputDirectory = directory };
+                var configs = new Dictionary<string, SIP008Config> { ["safe/../../escape"] = new() };
+                var error = await SIP008StaticGen.SaveOutputAsync(configs, settings);
+                await Assert.That(error).Contains("unsafe or conflicting");
+                await Assert.That(Directory.GetFileSystemEntries(directory).Length).IsEqualTo(0);
+                await Assert.That(() => SIP008StaticGen.Remove(directory, "../escape")).Throws<InvalidDataException>();
+                configs = new() { ["safe/Alpha"] = new(), ["safe/alpha"] = new() };
+                error = await SIP008StaticGen.SaveOutputAsync(configs, settings);
+                await Assert.That(error).Contains("unsafe or conflicting");
+                await Assert.That(Directory.GetFileSystemEntries(directory).Length).IsEqualTo(0);
+                using var nodes = new Nodes();
+                await Assert.That(nodes.AddGroup("../escape")).IsEqualTo(2);
+                await Assert.That(nodes.AddGroup("good")).IsEqualTo(0);
+                await Assert.That(nodes.RenameGroup("good", "bad\u202ename")).IsEqualTo(-3);
+                await Assert.That(nodes.Groups.ContainsKey("good")).IsTrue();
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
     }
 }
