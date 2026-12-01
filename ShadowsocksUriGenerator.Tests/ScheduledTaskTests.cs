@@ -1,6 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Controllers;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
@@ -81,6 +83,45 @@ public class ScheduledTaskTests
         using var nodes = new Nodes();
         var settings = new Settings { ServiceRunIntervalSecs = 0, ServiceGenerateOnlineConfig = true };
         await Assert.That(await ServiceCommand.RunIterationAsync(new Users(), nodes, settings)).IsFalse();
+    }
+
+    [Test]
+    public async Task InvalidWorkerSettingsAreLoggedWithoutStoppingTheService()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.ExecuteWriteAsync((snapshot, _) =>
+        {
+            snapshot.Settings.ServiceRunIntervalSecs = 0;
+            return Task.FromResult(true);
+        });
+        var logger = new WorkerLogger();
+        using var worker = new SqliteScheduledTaskService(store, logger);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            var exception = await logger.Failure.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await Assert.That(exception).IsTypeOf<InvalidOperationException>();
+            await Assert.That(worker.ExecuteTask!.IsCompleted).IsFalse();
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class WorkerLogger : ILogger<SqliteScheduledTaskService>
+    {
+        public TaskCompletionSource<Exception?> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error)
+                Failure.TrySetResult(exception);
+        }
     }
 
     [Test]

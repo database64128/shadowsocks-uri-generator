@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -80,6 +81,10 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         catch (DbUpdateConcurrencyException)
         {
             return Results.Conflict("The database changed concurrently; retry the operation.");
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
     }
 
