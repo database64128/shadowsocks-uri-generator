@@ -226,7 +226,9 @@ through a secure channel; place **only the hash**, mapped to that user's ID, in
 protected server configuration. User IDs and delivery links are not management
 credentials. Multiple tokens may map to the same user. Remove a hash and restart
 the server to revoke its token. Protect token output, configuration, backups,
-proxy logs and telemetry; never include bearer tokens in URLs or logs.
+proxy logs and telemetry; never include bearer tokens in URLs or logs. Server
+audit logs record mutation results, resource names, the socket peer and a hash
+of the user ID; protect those logs as potentially sensitive operational data.
 
 Example `appsettings.json` (replace the placeholder hash and user ID):
 
@@ -296,7 +298,9 @@ object following the command, so names can contain spaces. For example:
 `/update_node` uses the same fields as `/create_node` and replaces the node's
 details; optional fields are the same as the HTTP API. The ownership and
 conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
-The commands are also available in the long-polling bot.
+The commands are also available in the long-polling bot. When the webhook queue
+is full the server returns 503 so Telegram can retry; webhook delivery is not
+exactly-once, so check the outcome before repeating a command.
 
 Use the configuration CLI from the shared database working directory to configure
 bot options for either webhook or long-polling mode. For example:
