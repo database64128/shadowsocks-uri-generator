@@ -171,6 +171,12 @@ namespace ShadowsocksUriGenerator.OnlineConfig
         /// <returns>An error message. Null if no errors occurred.</returns>
         public static async Task<string?> SaveOutputAsync(Dictionary<string, SIP008Config> onlineConfigDict, Settings settings, CancellationToken cancellationToken = default)
         {
+            if (onlineConfigDict.Keys.Any(key =>
+                {
+                    var parts = key.Split('/');
+                    return parts.Length is < 1 or > 2 || parts.Any(part => !ResourceNames.IsSafeFileComponent(part));
+                }) || onlineConfigDict.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != onlineConfigDict.Count)
+                return "Error: Static output contains an unsafe or conflicting user ID or group name. Rename the affected resources before generating files.";
             var errMsgSB = new StringBuilder();
             foreach (var x in onlineConfigDict)
             {
@@ -217,6 +223,8 @@ namespace ShadowsocksUriGenerator.OnlineConfig
         /// <param name="userUuids">The list of users whose online config file will be removed.</param>
         public static void Remove(string directory, params string[] userUuids)
         {
+            if (userUuids.Any(uuid => !ResourceNames.IsSafeFileComponent(uuid)))
+                throw new InvalidDataException("Cannot remove static output for an unsafe user ID.");
             if (!Directory.Exists(directory))
                 return;
 

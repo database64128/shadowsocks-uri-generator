@@ -72,6 +72,9 @@ namespace ShadowsocksUriGenerator.CLI
                     case 1:
                         Console.WriteLine($"{group} already exists.");
                         break;
+                    case 2:
+                        Console.WriteLine($"Error: Group name {group} is unsafe for static output.");
+                        break;
                     default:
                         Console.WriteLine($"Unknown error.");
                         break;
@@ -244,6 +247,9 @@ namespace ShadowsocksUriGenerator.CLI
                     break;
                 case -2:
                     Console.WriteLine($"A group with the new name already exists: {newName}");
+                    break;
+                case -3:
+                    Console.WriteLine($"Error: Group name {newName} is unsafe for static output.");
                     break;
                 default:
                     Console.WriteLine($"Unknown error.");
