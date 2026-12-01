@@ -3,31 +3,42 @@ using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class SqliteScheduledTaskService(SnapshotStore store) : BackgroundService
+public sealed class SqliteScheduledTaskService(SnapshotStore store, ILogger<SqliteScheduledTaskService> logger) : BackgroundService
 {
+    private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            int interval = await store.ExecuteWriteAsync(async (snapshot, _) =>
+            var delay = FailureRetryDelay;
+            try
             {
-                try
+                int interval = await store.ExecuteWriteAsync(async (snapshot, _) =>
                 {
-                    if (!await ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, stoppingToken))
-                        throw new InvalidOperationException("Scheduled worker settings are invalid.");
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    // Commit completed partial results before honoring shutdown.
-                }
-                return snapshot.Settings.ServiceRunIntervalSecs;
-            }, CancellationToken.None);
+                    try
+                    {
+                        if (!await ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, stoppingToken))
+                            throw new InvalidOperationException("Scheduled worker settings are invalid.");
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        // Commit completed partial results before honoring shutdown.
+                    }
+                    return snapshot.Settings.ServiceRunIntervalSecs;
+                }, CancellationToken.None);
+                delay = TimeSpan.FromSeconds(interval);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Scheduled worker iteration failed; retrying in {RetryDelay}.", FailureRetryDelay);
+            }
 
             if (stoppingToken.IsCancellationRequested)
                 return;
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(interval), stoppingToken);
+                await Task.Delay(delay, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

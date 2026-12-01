@@ -75,7 +75,11 @@ stop and disable the old `ss-uri-gen.service` before enabling it in the server.
 For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
 `ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
 Enable the worker on only one server instance; multiple workers can repeat the
-same remote operations even when they share a database.
+same remote operations even when they share a database. The worker holds a SQLite
+write transaction during remote operations, so slow servers can delay other
+writers or cause them to time out; management requests return 503 on lock
+contention. Failed worker iterations are logged and retried after 30 seconds
+without stopping the HTTP server.
 A database transaction cannot undo remote calls or generated files; in particular,
 SSMv1 statistics cleared remotely can be lost if a request or database commit
 fails. Monitor worker errors and maintain independent backups.
