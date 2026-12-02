@@ -174,10 +174,8 @@ internal class Program
         var managementTokenCommand = new Command("generate-management-token", "Generate a separate owner-management token and its SHA-256 hash.");
         managementTokenCommand.SetAction(_ => ManagementTokenCommand.Generate());
 
-        var sqliteOption = new Option<bool>("--sqlite") { Description = "Use SQLite (the default backend).", Recursive = true };
         var rootCommand = new RootCommand("A light-weight command line automation tool for managing federated Shadowsocks servers. Automate deployments of Outline servers. Deliver configurations to users with Open Online Config (OOC).")
         {
-            sqliteOption,
             userCommand,
             nodeCommand,
             groupCommand,

@@ -20,7 +20,7 @@ public class SqliteBotConfigCliTests
             }
             var results = await Task.WhenAll(
                 Run(directory, ["config", "set", "--service-name", "Example"]),
-                Run(directory, ["config", "set", "--sqlite", "--allow-chat-association", "false"]));
+                Run(directory, ["config", "set", "--allow-chat-association", "false"]));
             foreach (var result in results)
                 await Assert.That(result.ExitCode).IsEqualTo(0);
             var get = await Run(directory, ["config", "get"]);
