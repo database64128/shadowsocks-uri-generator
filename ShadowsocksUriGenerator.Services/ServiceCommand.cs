@@ -108,8 +108,15 @@ public static class ServiceCommand
         }
         if (settings.ServiceRegenerateOnlineConfig)
         {
-            SIP008StaticGen.Remove(users, settings);
-            Console.WriteLine("Cleaned online config.");
+            try
+            {
+                SIP008StaticGen.Remove(users, settings);
+                Console.WriteLine("Cleaned online config.");
+            }
+            catch (InvalidDataException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+            }
             var errMsg = await SIP008StaticGen.GenerateAndSave(users, nodes, settings, cancellationToken);
             if (errMsg is not null)
                 Console.Error.Write(errMsg);
