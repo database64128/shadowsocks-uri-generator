@@ -18,6 +18,7 @@ public sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication
         if (!writer.TryWrite(update))
         {
             logger.LogWarning("Telegram webhook queue is full or unavailable; requesting delivery retry.");
+            context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         return Results.Ok();

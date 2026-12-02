@@ -94,6 +94,7 @@ public class OwnedResourceManagerTests
         group.OutlineApiKey = new(new Uri("https://example.com/api"), "certificate");
         await Assert.That(manager.CreateNode("alice-id", "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(manager.UpdateNode("alice-id", "group", "existing", ValidDetails with { Host = "other.example.com" })).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.RenameNode("alice-id", "group", "existing", "other")).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(manager.RenameGroup("alice-id", "group", "other")).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(group.NodeDict["existing"].Host).IsEqualTo("example.com");
         group.OutlineApiKey = null;

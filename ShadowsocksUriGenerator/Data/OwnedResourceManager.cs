@@ -103,6 +103,8 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedNode(userId, groupName, nodeName, out _);
         if (result != OwnedResourceResult.Success)
             return result;
+        if (IsExternallyManaged(nodes.Groups[groupName]))
+            return OwnedResourceResult.Conflict;
         return nodes.RenameNodeInGroup(groupName, nodeName, newName) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
