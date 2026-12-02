@@ -54,6 +54,10 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         new() { Command = "update_node", Description = "Update an owned node using JSON" },
         new() { Command = "rename_node", Description = "Rename an owned node using JSON" },
         new() { Command = "delete_node", Description = "Delete an owned node using JSON" },
+        new() { Command = "token_add", Description = "Add a management token hash" },
+        new() { Command = "token_generate", Description = "Generate a management token" },
+        new() { Command = "token_list", Description = "List management token names" },
+        new() { Command = "token_revoke", Description = "Revoke a management token" },
     ];
 
     public async Task RunAsync(ChannelReader<Update> reader, CancellationToken cancellationToken = default)
@@ -75,16 +79,21 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
     private async Task HandleCommandAsync(ITelegramBotClient botClient, Message message, CancellationToken cancellationToken = default)
     {
         var (command, argument) = ChatHelper.ParseMessageIntoCommandAndArgument(message.Text, botUsername);
+        bool tokenCommand = message.Text?.StartsWith("/token_", StringComparison.OrdinalIgnoreCase) == true;
+        string? loggedText = tokenCommand ? "/token_ [redacted]" : message.Text;
 
         try
         {
             using var snapshot = await store.LoadAsync(cancellationToken);
             var config = BotConfig.FromDatabase(snapshot.Bot);
+            config.ChatAssociations = new Dictionary<long, string>(snapshot.ApprovedTelegramAssociations);
             var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {
                 "link" or "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
+                "token_add" or "token_generate" or "token_list" or "token_revoke" =>
+                    await ManagementTokenCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),
                 "start" => await AuthCommands.StartAsync(botClient, message, config, cancellationToken),
                 "list_users" => await ListCommands.ListUsersAsync(botClient, message, config, data, cancellationToken),
                 "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, config, data, cancellationToken),
@@ -104,7 +113,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
                 _ => "unknown command",
             };
 
-            LogHandledCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, result);
+            LogHandledCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -112,17 +121,26 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         }
         catch (Exception ex)
         {
-            LogFailedToHandleCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, ex);
+            if (tokenCommand)
+                LogSensitiveCommandFailure(ex.GetType().FullName ?? ex.GetType().Name);
+            else
+                LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, ex);
             try
             {
                 await botClient.SendMessage(message.Chat.Id, "The command outcome is uncertain. Check your resources before retrying or contact the administrator.", replyParameters: message, cancellationToken: cancellationToken);
             }
             catch (Exception replyException) when (replyException is not OperationCanceledException)
             {
-                LogFailedToHandleCommand(message.Text, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, replyException);
+                if (tokenCommand)
+                    LogSensitiveCommandFailure(replyException.GetType().FullName ?? replyException.GetType().Name);
+                else
+                    LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, replyException);
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sensitive command failed with {ExceptionType}; details omitted to protect credentials.")]
+    private partial void LogSensitiveCommandFailure(string exceptionType);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Handled command {Text} from {From} in {ChatType} chat {ChatTitle} ({ChatId}): {Result}")]
     private partial void LogHandledCommand(string? text, User? from, ChatType chatType, string? chatTitle, long chatId, string result);

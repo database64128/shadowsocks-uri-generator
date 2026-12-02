@@ -29,6 +29,9 @@ public class OwnedApiIntegrationTests
             }
             var (aliceToken, aliceHash) = MakeToken();
             var (bobToken, bobHash) = MakeToken();
+            var tokens = new ManagementTokenStore(store);
+            await Assert.That(await tokens.CreateAsync("alice", "primary", aliceHash)).IsEqualTo(ManagementTokenStatus.Success);
+            await Assert.That(await tokens.CreateAsync("bob", "primary", bobHash)).IsEqualTo(ManagementTokenStatus.Success);
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -37,10 +40,7 @@ public class OwnedApiIntegrationTests
             info.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
             info.ArgumentList.Add("--urls");
             info.ArgumentList.Add($"http://127.0.0.1:{port}");
-            info.ArgumentList.Add("--Management:Enabled=true");
             info.ArgumentList.Add("--Management:TrustedProxies:0=127.0.0.1");
-            info.ArgumentList.Add($"--Management:Tokens:{aliceHash}=ALICE-ID");
-            info.ArgumentList.Add($"--Management:Tokens:{bobHash}=bob-id");
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
@@ -82,6 +82,10 @@ public class OwnedApiIntegrationTests
                     await Assert.That(deliveryId.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
                 using (var created = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha", aliceToken, true, null, timeout.Token))
                     await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                await Assert.That(await tokens.RevokeAsync("alice", "primary")).IsEqualTo(ManagementTokenStatus.Success);
+                using (var revoked = await Send(client, HttpMethod.Post, "/manage/v1/groups/revoked", aliceToken, true, null, timeout.Token))
+                    await Assert.That(revoked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                await Assert.That(await tokens.CreateAsync("alice", "primary", aliceHash)).IsEqualTo(ManagementTokenStatus.Success);
                 using (var duplicate = await Send(client, HttpMethod.Post, "/manage/v1/groups/ALPHA", bobToken, true, null, timeout.Token))
                     await Assert.That(duplicate.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
                 var details = new OwnedNodeDetails("example.com", 8388, null, null, null, null, false, ["tag"], ["identity-psk"]);
@@ -152,7 +156,7 @@ public class OwnedApiIntegrationTests
     private static (string token, string hash) MakeToken()
     {
         var secret = RandomNumberGenerator.GetBytes(32);
-        return (Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_'), Convert.ToHexString(SHA256.HashData(secret)));
+        return (Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_'), Convert.ToHexStringLower(SHA256.HashData(secret)));
     }
 
     private static async Task<HttpResponseMessage> Send(HttpClient client, HttpMethod method, string path, string? token, bool https, object? body, CancellationToken cancellationToken)

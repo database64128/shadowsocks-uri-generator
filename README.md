@@ -61,7 +61,10 @@ $ ss-uri-gen-server
 $ systemctl --user enable --now ss-uri-gen-server.service
 ```
 
-Some `appsettings.json` samples are included in the project directory. `appsettings.systemd.json` is configured to use the systemd logging format.
+The shipped `appsettings.json` starts with scheduled tasks disabled, no trusted
+management proxies, and the Telegram webhook disabled (empty URL). Set these
+options for your deployment as described below. `appsettings.systemd.json`
+selects the systemd logging format.
 
 API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
 (ReDoc); the OpenAPI document is at `/swagger/v1/swagger.json`. When using a
@@ -230,24 +233,51 @@ made after migration are not written back to JSON.
 
 ### Owner management API
 
-Administrators can enable `/manage/v1` for users with
-separately provisioned bearer tokens. Generate a random token and its SHA-256
-hash with `ss-uri-gen generate-management-token`. Give the token to its user
-through a secure channel; place **only the hash**, mapped to that user's ID, in
-protected server configuration. User IDs and delivery links are not management
-credentials. Multiple tokens may map to the same user. Remove a hash and restart
-the server to revoke its token. Protect token output, configuration, backups,
-proxy logs and telemetry; never include bearer tokens in URLs or logs. Server
-audit logs record mutation results, resource names, the socket peer and a hash
-of the user ID; protect those logs as potentially sensitive operational data.
+The `/manage/v1` API uses separate bearer tokens stored as SHA-256 hashes in
+SQLite; user IDs and delivery links are not management credentials. Users can
+manage their own tokens through the bot after their Telegram association is
+verified, and administrators can manage tokens with the CLI. Multiple named
+tokens can be issued per user. Revocation takes effect without restarting the
+server. The API is always registered; with no tokens, all management requests
+are unauthorized. To restrict access further, apply network-level controls.
 
-Example `appsettings.json` (replace the placeholder hash and user ID):
+Previous deployments using `Management:Tokens` must import each hash for its
+user into SQLite and remove that configuration. The old configuration maps hashes
+to user IDs; identify the corresponding user **name** before importing each one
+with `ss-uri-gen management add <username> <token-name> <sha256>`. Remove
+`Management:Enabled` as well; it no longer disables the API or bot commands. The
+server rejects these obsolete settings rather than silently ignoring them. Back
+up the database before upgrading; older executables cannot read the upgraded schema.
+
+For CLI administration, run these from the shared database working directory:
+
+```console
+$ ss-uri-gen management add MyUser laptop <sha256-hex>
+$ ss-uri-gen management generate MyUser phone
+$ ss-uri-gen management list MyUser
+$ ss-uri-gen management revoke MyUser phone
+$ ss-uri-gen management approve-telegram <telegram-user-id> MyUser
+$ ss-uri-gen management revoke-telegram <telegram-user-id> MyUser
+```
+
+A token is the unpadded base64url encoding of 32 cryptographically random bytes;
+the submitted hash is the hexadecimal SHA-256 of those **bytes**, not the text
+encoding. `ss-uri-gen generate-management-token` can generate a token and its
+hash locally without saving it. The CLI `management generate` saves the hash
+and prints the token once; protect terminal output and transfer the token securely.
+The `add` command accepts uppercase or lowercase hexadecimal. Backups and exported
+hashes must remain protected.
+
+Protect tokens, database backups, proxy logs and telemetry; never put bearer
+tokens in URLs or logs. Server audit logs record mutation results, resource
+names, the socket peer and a hash of the user ID; protect those logs as
+potentially sensitive operational data.
+
+Example `appsettings.json` for a reverse proxy:
 
 ```json
 {
   "Management": {
-    "Enabled": true,
-    "Tokens": { "SHA256_HASH_HEX": "USER_ID" },
     "TrustedProxies": [ "127.0.0.1" ]
   }
 }
@@ -287,15 +317,29 @@ independent backups.
 
 ## Telegram Bot
 
-The Telegram bot can act as a client portal for your service. The user ID is used as the secret key for authentication.
+The Telegram bot can act as a client portal for your service. A user ID is not a
+secret and does not prove identity. Users can request an association with
+`/link <user_id>` in private chat, but the administrator must independently
+verify the Telegram account and approve the association before it grants access.
+Existing associations also need approval on upgrade; unlinking invalidates that
+approval. Verify the Telegram ID with the user through a trusted channel, not
+merely through the `/link` request. After verification, an administrator runs
+`ss-uri-gen management approve-telegram <telegram-user-id> <username>`.
 
-Send your users their user ID, so they can use `/link <user_id>` to link their Telegram account to their registered user.
+In private chat, verified users can add a locally generated hash with
+`/token_add <name> <sha256>`, list their names with `/token_list`, and revoke a
+token with `/token_revoke <name>`. Bot token names cannot contain spaces. For
+convenience, `/token_generate <name> confirm` generates and stores a token and
+sends the plaintext once. This is less secure: the server and Telegram see it,
+and Telegram bot chats are not end-to-end encrypted. The command displays this
+warning without generating a token if `confirm` is omitted. If delivery fails,
+revoke the name before trying again. Never submit the plaintext to `/token_add`.
 
 See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandler.cs) for what the bot can do. Some commands can be disabled in the config.
 
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
-Linked users can manage their resources in private chats. Commands accept a JSON
+Users with verified associations can manage their resources in private chats. Commands accept a JSON
 object following the command, so names can contain spaces. For example:
 
 ```text

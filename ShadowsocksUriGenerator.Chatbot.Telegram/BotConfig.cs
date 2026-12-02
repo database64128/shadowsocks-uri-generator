@@ -79,9 +79,8 @@ public sealed class BotConfig
     public bool UsersCanSeeGroupDataLimit { get; set; }
 
     /// <summary>
-    /// Gets or sets whether to allow users to associate with
-    /// their Telegram account. Authentication is done using
-    /// user's UUID.
+    /// Gets or sets whether users may request or remove a Telegram association.
+    /// A UUID does not authenticate the association; administrator approval is required.
     /// Defaults to true.
     /// </summary>
     public bool AllowChatAssociation { get; set; } = true;

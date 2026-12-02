@@ -12,66 +12,70 @@ public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNo
 
 public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
-    public async Task<IResult> ListGroups(HttpContext context)
-    {
-        var userId = credentials.Authenticate(context);
-        if (userId is null)
-            return Results.Unauthorized();
-        using var snapshot = await store.LoadAsync(context.RequestAborted);
-        if (!IsKnownUser(snapshot, userId))
-            return Results.Unauthorized();
-        var groups = snapshot.Nodes.Groups.Where(entry => SameUser(entry.Value.OwnerUuid, userId)).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray();
-        return Results.Ok(groups);
-    }
+    public Task<IResult> ListGroups(HttpContext context) => Read(context, (snapshot, userId) =>
+        Results.Ok(snapshot.Nodes.Groups.Where(entry => SameUser(entry.Value.OwnerUuid, userId)).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray()));
 
-    public async Task<IResult> ListNodes(HttpContext context)
-    {
-        var userId = credentials.Authenticate(context);
-        if (userId is null)
-            return Results.Unauthorized();
-        using var snapshot = await store.LoadAsync(context.RequestAborted);
-        if (!IsKnownUser(snapshot, userId))
-            return Results.Unauthorized();
-        var nodes = snapshot.Nodes.Groups.SelectMany(group => group.Value.NodeDict
+    public Task<IResult> ListNodes(HttpContext context) => Read(context, (snapshot, userId) =>
+        Results.Ok(snapshot.Nodes.Groups.SelectMany(group => group.Value.NodeDict
             .Where(node => SameUser(node.Value.OwnerUuid, userId))
             .Select(node => new OwnedNodeView(group.Key, node.Key, node.Value.Uuid,
                 new OwnedNodeDetails(node.Value.Host, node.Value.Port, node.Value.Plugin, node.Value.PluginVersion, node.Value.PluginOpts, node.Value.PluginArguments,
-                    node.Value.Deactivated, node.Value.Tags.ToArray(), node.Value.IdentityPSKs.ToArray())))).ToArray();
-        return Results.Ok(nodes);
+                    node.Value.Deactivated, node.Value.Tags.ToArray(), node.Value.IdentityPSKs.ToArray())))).ToArray()));
+
+    private async Task<IResult> Read(HttpContext context, Func<StorageSnapshot, string, IResult> operation)
+    {
+        var hash = credentials.GetTokenHash(context);
+        if (hash is null)
+            return Results.Unauthorized();
+        var result = await new ManagementTokenStore(store).ReadAuthorizedAsync(hash, (snapshot, userName) =>
+            operation(snapshot, snapshot.Users.UserDict[userName].Uuid), context.RequestAborted);
+        return result.Status == ManagementTokenStatus.Success ? result.Value! : Results.Unauthorized();
     }
 
     public Task<IResult> CreateGroup(HttpContext context, string group, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.CreateGroupAsync(userId, group, cancellationToken));
+        Mutate(context, (owned, userId) => owned.CreateGroup(userId, group), cancellationToken);
 
     public Task<IResult> RenameGroup(HttpContext context, string group, RenameResourceRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.RenameGroupAsync(userId, group, request.Name, cancellationToken));
+        Mutate(context, (owned, userId) => owned.RenameGroup(userId, group, request.Name), cancellationToken);
 
     public Task<IResult> DeleteGroup(HttpContext context, string group, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.DeleteGroupAsync(userId, group, cancellationToken));
+        Mutate(context, (owned, userId) => owned.DeleteGroup(userId, group), cancellationToken);
 
     public Task<IResult> CreateNode(HttpContext context, string group, string node, OwnedNodeDetails details, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.CreateNodeAsync(userId, group, node, details, cancellationToken));
+        Mutate(context, (owned, userId) => owned.CreateNode(userId, group, node, details), cancellationToken);
 
     public Task<IResult> UpdateNode(HttpContext context, string group, string node, OwnedNodeDetails details, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.UpdateNodeAsync(userId, group, node, details, cancellationToken));
+        Mutate(context, (owned, userId) => owned.UpdateNode(userId, group, node, details), cancellationToken);
 
     public Task<IResult> RenameNode(HttpContext context, string group, string node, RenameResourceRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.RenameNodeAsync(userId, group, node, request.Name, cancellationToken));
+        Mutate(context, (owned, userId) => owned.RenameNode(userId, group, node, request.Name), cancellationToken);
 
     public Task<IResult> DeleteNode(HttpContext context, string group, string node, CancellationToken cancellationToken) =>
-        Mutate(context, (owned, userId) => owned.DeleteNodeAsync(userId, group, node, cancellationToken));
+        Mutate(context, (owned, userId) => owned.DeleteNode(userId, group, node), cancellationToken);
 
-    private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceStore, string, Task<OwnedResourceResult>> operation)
+    private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, string, OwnedResourceResult> operation, CancellationToken cancellationToken)
     {
-        var userId = credentials.Authenticate(context);
-        if (userId is null)
+        var hash = credentials.GetTokenHash(context);
+        string? userId = null;
+        if (hash is null)
         {
             LogMutation(context, null, "unauthorized");
             return Results.Unauthorized();
         }
         try
         {
-            var result = await operation(new OwnedResourceStore(store), userId);
+            var authenticated = await new ManagementTokenStore(store).ExecuteAuthorizedAsync(hash, (snapshot, userName, _) =>
+            {
+                userId = snapshot.Users.UserDict[userName].Uuid;
+                var result = operation(new OwnedResourceManager(snapshot.Users, snapshot.Nodes), userId);
+                return Task.FromResult((result, result == OwnedResourceResult.Success));
+            }, cancellationToken);
+            if (authenticated.Status != ManagementTokenStatus.Success)
+            {
+                LogMutation(context, null, "unauthorized");
+                return Results.Unauthorized();
+            }
+            var result = authenticated.Value;
             LogMutation(context, userId, result.ToString());
             return result switch
             {
@@ -110,9 +114,6 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
             context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);
     }
-
-    private static bool IsKnownUser(StorageSnapshot snapshot, string userId) =>
-        snapshot.Users.UserDict.Values.Count(user => SameUser(user.Uuid, userId)) == 1;
 
     private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

@@ -19,6 +19,8 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     public DbSet<SettingsRecord> Settings => Set<SettingsRecord>();
     public DbSet<BotSettingsRecord> BotSettings => Set<BotSettingsRecord>();
     public DbSet<BotAssociationRecord> BotAssociations => Set<BotAssociationRecord>();
+    public DbSet<ManagementTokenRecord> ManagementTokens => Set<ManagementTokenRecord>();
+    public DbSet<TelegramApprovalRecord> TelegramApprovals => Set<TelegramApprovalRecord>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -53,6 +55,10 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<BotSettingsRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<BotAssociationRecord>().HasKey(x => x.TelegramUserId);
         modelBuilder.Entity<BotAssociationRecord>().HasIndex(x => x.UserUuid);
+        modelBuilder.Entity<ManagementTokenRecord>().HasKey(x => new { x.UserUuid, x.Name });
+        modelBuilder.Entity<ManagementTokenRecord>().HasIndex(x => x.Hash).IsUnique();
+        modelBuilder.Entity<ManagementTokenRecord>().ToTable(t => t.HasCheckConstraint("CK_ManagementTokens_Hash", "length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'"));
+        modelBuilder.Entity<TelegramApprovalRecord>().HasKey(x => x.TelegramUserId);
     }
 }
 

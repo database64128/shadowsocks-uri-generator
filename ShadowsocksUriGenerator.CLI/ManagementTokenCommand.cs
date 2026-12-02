@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.CLI;
 
@@ -6,11 +6,9 @@ internal static class ManagementTokenCommand
 {
     public static void Generate()
     {
-        byte[] secret = RandomNumberGenerator.GetBytes(32);
-        string token = Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        string hash = Convert.ToHexString(SHA256.HashData(secret));
+        var (token, hash) = ManagementToken.Generate();
         Console.WriteLine($"Management token: {token}");
         Console.WriteLine($"SHA-256: {hash}");
-        Console.WriteLine("Store the hash in server configuration and deliver the token to the user securely. The token cannot be recovered from the hash.");
+        Console.WriteLine("Add the hash to the user's database tokens and deliver the token securely. The token cannot be recovered from the hash.");
     }
 }
