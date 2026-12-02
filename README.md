@@ -201,7 +201,11 @@ or case-colliding paths; rename affected groups or repair invalid user IDs befor
 generating files. New group names must be safe file components.
 
 The database contains passwords and bot credentials; protect it like the JSON
-files. The main CLI now uses SQLite by default; `--sqlite` remains accepted for
+files. SQLite uses WAL mode; store the database on a local filesystem, and use
+SQLite's online backup API or stop all writers and close connections before copying
+it. A live `data.db` copy alone may omit committed changes in `data.db-wal`.
+WAL permits readers alongside a writer, but SQLite still serializes writers.
+The main CLI now uses SQLite by default; `--sqlite` remains accepted for
 compatibility. The old CLI `service` command no longer runs scheduled work: stop
 any old CLI service before enabling `ScheduledTasks:Enabled` on the SQLite server.
 User removal clears database ownership and Telegram associations; user rename,

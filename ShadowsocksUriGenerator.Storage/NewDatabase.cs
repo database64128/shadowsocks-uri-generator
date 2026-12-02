@@ -22,6 +22,7 @@ public static class NewDatabase
             var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
             await store.InitializeAsync(cancellationToken);
             await populate(store, cancellationToken);
+            await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: true, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, destination);
         }
