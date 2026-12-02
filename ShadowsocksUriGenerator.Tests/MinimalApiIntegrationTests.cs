@@ -1,5 +1,5 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
@@ -19,12 +19,15 @@ public class MinimalApiIntegrationTests
         users.AddUser("alice");
         var user = users.UserDict["alice"];
         user.AddCredential("alpha", "aes-256-gcm", "test-password");
+        user.AddCredential("beta", "aes-256-gcm", "test-password");
         var store = await ApplicationDatabase.OpenAsync(directory);
         using (var snapshot = await store.LoadAsync())
         {
             snapshot.Users.UserDict.Add("alice", user);
             snapshot.Nodes.AddGroup("alpha");
-            snapshot.Nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, null, null, null, null, [], []);
+            snapshot.Nodes.AddGroup("beta");
+            snapshot.Nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, "1.0", null, null, null, [], []);
+            snapshot.Nodes.AddNodeToGroup("beta", "aaa", "example.org", 8389, null, null, null, null, null, [], []);
             await store.SaveAsync(snapshot);
         }
 
@@ -32,11 +35,13 @@ public class MinimalApiIntegrationTests
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
-        var startInfo = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false };
-        startInfo.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
+        var startInfo = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        startInfo.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
         startInfo.ArgumentList.Add("--urls");
         startInfo.ArgumentList.Add($"http://127.0.0.1:{port}");
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start API server.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
@@ -67,7 +72,33 @@ public class MinimalApiIntegrationTests
                     await Assert.That(operation.GetProperty("summary").GetString()).IsNotNullOrEmpty();
                     await Assert.That(operation.GetProperty("description").GetString()).IsNotNullOrEmpty();
                     await Assert.That(operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()).IsNotNullOrEmpty();
+                    var sortParameter = operation.GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "sortByName");
+                    await Assert.That(sortParameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
                 }
+                foreach (var (route, parameters) in new[]
+                {
+                    ("/shadowsocks-go/clients/{id}", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
+                    ("/sing-box/outbounds/{id}", new[] { "noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment" })
+                })
+                {
+                    var documented = swagger.RootElement.GetProperty("paths").GetProperty(route).GetProperty("get").GetProperty("parameters");
+                    foreach (var name in parameters)
+                    {
+                        var parameter = documented.EnumerateArray().Single(p => p.GetProperty("name").GetString() == name);
+                        await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
+                    }
+                }
+                var schemas = swagger.RootElement.GetProperty("components").GetProperty("schemas");
+                var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");
+                await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
+                await Assert.That(sipProperties.TryGetProperty("bytesUsed", out _)).IsFalse();
+                var serverProperties = schemas.GetProperty("SIP008Server").GetProperty("properties");
+                await Assert.That(serverProperties.TryGetProperty("server_port", out _)).IsTrue();
+                await Assert.That(serverProperties.TryGetProperty("plugin_version", out _)).IsTrue();
+                var singProperties = schemas.GetProperty("SingBoxOutboundConfig").GetProperty("properties");
+                await Assert.That(singProperties.TryGetProperty("udp_over_tcp", out _)).IsTrue();
+                var oocProperties = schemas.GetProperty("OOCv1ShadowsocksConfig").GetProperty("properties");
+                await Assert.That(oocProperties.TryGetProperty("bytesUsed", out _)).IsTrue();
             }
 
             using var redoc = await client.GetAsync("/api-docs/", timeout.Token);
@@ -81,18 +112,77 @@ public class MinimalApiIntegrationTests
             using var ooc = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{user.Uuid}", timeout.Token));
             await Assert.That(ooc.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
             await Assert.That(ooc.RootElement.GetProperty("shadowsocks")[0].GetProperty("password").GetString()).IsEqualTo("test-password");
+            await Assert.That(ooc.RootElement.GetProperty("shadowsocks")[0].GetProperty("pluginVersion").GetString()).IsEqualTo("1.0");
             using var sip = JsonDocument.Parse(await client.GetStringAsync($"/sip008/{user.Uuid}", timeout.Token));
             await Assert.That(sip.RootElement.GetProperty("servers")[0].GetProperty("server_port").GetInt32()).IsEqualTo(8388);
+            await Assert.That(sip.RootElement.GetProperty("servers")[0].GetProperty("plugin_version").GetString()).IsEqualTo("1.0");
+            await Assert.That(sip.RootElement.GetProperty("servers")[0].TryGetProperty("pluginVersion", out _)).IsFalse();
             using var go = JsonDocument.Parse(await client.GetStringAsync($"/shadowsocks-go/clients/{user.Uuid}", timeout.Token));
-            await Assert.That(go.RootElement.GetProperty("clients").GetArrayLength()).IsEqualTo(2);
+            await Assert.That(go.RootElement.GetProperty("clients").GetArrayLength()).IsEqualTo(3);
             await Assert.That(go.RootElement.GetProperty("clients")[0].GetProperty("mtu").GetInt32()).IsEqualTo(1492);
             using var singBox = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{user.Uuid}?noSelector=true&uot=true", timeout.Token));
-            await Assert.That(singBox.RootElement.GetProperty("outbounds").GetArrayLength()).IsEqualTo(1);
+            await Assert.That(singBox.RootElement.GetProperty("outbounds").GetArrayLength()).IsEqualTo(2);
             await Assert.That(singBox.RootElement.GetProperty("outbounds")[0].GetProperty("udp_over_tcp").GetBoolean()).IsTrue();
+
+            using var configuredGo = JsonDocument.Parse(await client.GetStringAsync($"/shadowsocks-go/clients/{user.Uuid}?noDirect=true&disableTCP=true&disableTFO=true&disableUDP=true&dialerFwmark=7&dialerTrafficClass=8&mtu=1400", timeout.Token));
+            var goClients = configuredGo.RootElement.GetProperty("clients");
+            await Assert.That(goClients.GetArrayLength()).IsEqualTo(2);
+            await Assert.That(goClients[0].TryGetProperty("enableTCP", out _)).IsFalse();
+            await Assert.That(goClients[0].TryGetProperty("dialerTFO", out _)).IsFalse();
+            await Assert.That(goClients[0].TryGetProperty("enableUDP", out _)).IsFalse();
+            await Assert.That(goClients[0].GetProperty("dialerFwmark").GetInt32()).IsEqualTo(7);
+            await Assert.That(goClients[0].GetProperty("dialerTrafficClass").GetInt32()).IsEqualTo(8);
+            await Assert.That(goClients[0].GetProperty("mtu").GetInt32()).IsEqualTo(1400);
+            using var explicitDefaultsGo = JsonDocument.Parse(await client.GetStringAsync($"/shadowsocks-go/clients/{user.Uuid}?noDirect=false&disableTCP=false&disableTFO=false&disableUDP=false&dialerFwmark=0&dialerTrafficClass=0&mtu=1492", timeout.Token));
+            await Assert.That(explicitDefaultsGo.RootElement.ToString()).IsEqualTo(go.RootElement.ToString());
+            using var emptyGo = await client.GetAsync($"/shadowsocks-go/clients/{user.Uuid}?noDirect=", timeout.Token);
+            await Assert.That(emptyGo.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+
+            using var defaultSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{user.Uuid}", timeout.Token));
+            using var explicitDefaultsSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{user.Uuid}?noSelector=false&uot=false&multiplex=false&multiplexMaxConnections=0&multiplexMinStreams=0&multiplexMaxStreams=0&routingMark=0&reuseAddr=false&tcpFastOpen=false&udpFragment=false", timeout.Token));
+            await Assert.That(explicitDefaultsSing.RootElement.ToString()).IsEqualTo(defaultSing.RootElement.ToString());
+            using var emptySing = await client.GetAsync($"/sing-box/outbounds/{user.Uuid}?noSelector=", timeout.Token);
+            await Assert.That(emptySing.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            using var configuredSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{user.Uuid}?noSelector=true&uot=true&multiplex=true&multiplexMaxConnections=2&multiplexMinStreams=3&multiplexMaxStreams=4&routingMark=5&reuseAddr=true&tcpFastOpen=true&udpFragment=true", timeout.Token));
+            var outbound = configuredSing.RootElement.GetProperty("outbounds")[0];
+            await Assert.That(configuredSing.RootElement.GetProperty("outbounds").GetArrayLength()).IsEqualTo(2);
+            await Assert.That(outbound.GetProperty("udp_over_tcp").GetBoolean()).IsTrue();
+            await Assert.That(outbound.GetProperty("multiplex").GetProperty("max_connections").GetInt32()).IsEqualTo(2);
+            await Assert.That(outbound.GetProperty("multiplex").GetProperty("min_streams").GetInt32()).IsEqualTo(3);
+            await Assert.That(outbound.GetProperty("multiplex").GetProperty("max_streams").GetInt32()).IsEqualTo(4);
+            await Assert.That(outbound.GetProperty("routing_mark").GetInt32()).IsEqualTo(5);
+            await Assert.That(outbound.GetProperty("reuse_addr").GetBoolean()).IsTrue();
+            await Assert.That(outbound.GetProperty("tcp_fast_open").GetBoolean()).IsTrue();
+            await Assert.That(outbound.GetProperty("udp_fragment").GetBoolean()).IsTrue();
+            foreach (var (route, parameters) in new[]
+            {
+                ("shadowsocks-go/clients", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
+                ("sing-box/outbounds", new[] { "noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment" })
+            })
+            {
+                foreach (var parameter in parameters)
+                {
+                    using var invalid = await client.GetAsync($"/{route}/{user.Uuid}?{parameter}=invalid", timeout.Token);
+                    await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                }
+            }
+            foreach (var (route, array, name) in new[]
+            {
+                ("ooc/v1", "shadowsocks", "name"), ("sip008", "servers", "remarks"),
+                ("shadowsocks-go/clients", "clients", "name"), ("sing-box/outbounds", "outbounds", "tag")
+            })
+            {
+                using var sorted = JsonDocument.Parse(await client.GetStringAsync($"/{route}/{user.Uuid}?sortByName=true", timeout.Token));
+                await Assert.That(sorted.RootElement.GetProperty(array)[0].GetProperty(name).GetString()).IsEqualTo("aaa");
+                using var unsorted = JsonDocument.Parse(await client.GetStringAsync($"/{route}/{user.Uuid}?sortByName=false", timeout.Token));
+                await Assert.That(unsorted.RootElement.GetProperty(array)[0].GetProperty(name).GetString()).IsEqualTo("node");
+                using var invalid = await client.GetAsync($"/{route}/{user.Uuid}?sortByName=invalid", timeout.Token);
+                await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            }
             using var missing = await client.GetAsync("/sip008/missing", timeout.Token);
             await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
             await Assert.That(await missing.Content.ReadAsStringAsync(timeout.Token)).IsEqualTo("User ID missing doesn't exist.");
-            using var badGroup = await client.GetAsync($"/ooc/v1/{user.Uuid}?group=missing", timeout.Token);
+            using var badGroup = await client.GetAsync($"/ooc/v1/{user.Uuid}?group=secret-query-value", timeout.Token);
             await Assert.That(badGroup.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         }
         finally
@@ -104,5 +194,9 @@ public class MinimalApiIntegrationTests
             process.Dispose();
             Directory.Delete(directory, recursive: true);
         }
+
+        var logs = await stdout + await stderr;
+        await Assert.That(logs.Contains($"alice ({user.Uuid}) retrieved online config", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsTrue();
     }
 }

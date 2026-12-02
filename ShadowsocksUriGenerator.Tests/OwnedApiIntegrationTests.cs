@@ -1,5 +1,5 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
@@ -34,7 +34,7 @@ public class OwnedApiIntegrationTests
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-            info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
+            info.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
             info.ArgumentList.Add("--urls");
             info.ArgumentList.Add($"http://127.0.0.1:{port}");
             info.ArgumentList.Add("--Management:Enabled=true");

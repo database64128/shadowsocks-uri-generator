@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
@@ -180,7 +180,7 @@ public class ScheduledTaskTests
             await store.SaveAsync(snapshot);
         }
         var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
+        info.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
         info.ArgumentList.Add("--urls");
         info.ArgumentList.Add("http://127.0.0.1:0");
         info.ArgumentList.Add("--ScheduledTasks:Enabled=true");

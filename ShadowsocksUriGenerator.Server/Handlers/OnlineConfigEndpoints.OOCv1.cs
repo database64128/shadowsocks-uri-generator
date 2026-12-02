@@ -1,9 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 
-namespace ShadowsocksUriGenerator.Server.Controllers;
+namespace ShadowsocksUriGenerator.Server.Handlers;
 
-public class OOCv1Controller(ILogger<OOCv1Controller> logger) : OnlineConfigControllerBase(logger)
+public sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>
@@ -49,14 +49,14 @@ public class OOCv1Controller(ILogger<OOCv1Controller> logger) : OnlineConfigCont
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    public IResult GetByUserId(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool? sortByName)
+    public IResult GetOOCv1(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool sortByName = false)
     {
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName == true)
+        if (sortByName)
             servers = servers.OrderBy(x => x.Name);
 
         return Results.Ok(new OOCv1ShadowsocksConfig()

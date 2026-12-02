@@ -1,10 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
-using ShadowsocksUriGenerator.Server.Utils;
 
-namespace ShadowsocksUriGenerator.Server.Controllers;
+namespace ShadowsocksUriGenerator.Server.Handlers;
 
-public class SingBoxOutboundConfigController(ILogger<SingBoxOutboundConfigController> logger) : OnlineConfigControllerBase(logger)
+public sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>
@@ -64,47 +63,47 @@ public class SingBoxOutboundConfigController(ILogger<SingBoxOutboundConfigContro
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    public IResult GetByUserId(
+    public IResult GetSingBox(
         HttpContext httpContext,
         string id,
         [FromQuery] string[] tag,
         [FromQuery] string[] group,
         [FromQuery] string[] groupOwner,
         [FromQuery] string[] nodeOwner,
-        [FromQuery] bool? sortByName,
-        [FromQuery] bool? noSelector,
         [FromQuery] string? selectorTag,
         [FromQuery] string? selectorDefault,
         [FromQuery] string? network,
-        [FromQuery] bool? uot,
-        [FromQuery] bool? multiplex,
         [FromQuery] string? multiplexProtocol,
-        [FromQuery] int? multiplexMaxConnections,
-        [FromQuery] int? multiplexMinStreams,
-        [FromQuery] int? multiplexMaxStreams,
         [FromQuery] string? detour,
         [FromQuery] string? bindInterface,
         [FromQuery] string? inet4BindAddress,
         [FromQuery] string? inet6BindAddress,
-        [FromQuery] int? routingMark,
-        [FromQuery] bool? reuseAddr,
         [FromQuery] string? connectTimeout,
-        [FromQuery] bool? tcpFastOpen,
-        [FromQuery] bool? udpFragment,
         [FromQuery] string? domainStrategy,
-        [FromQuery] string? fallbackDelay)
+        [FromQuery] string? fallbackDelay,
+        [FromQuery] bool noSelector = false,
+        [FromQuery] bool uot = false,
+        [FromQuery] bool multiplex = false,
+        [FromQuery] int multiplexMaxConnections = 0,
+        [FromQuery] int multiplexMinStreams = 0,
+        [FromQuery] int multiplexMaxStreams = 0,
+        [FromQuery] int routingMark = 0,
+        [FromQuery] bool reuseAddr = false,
+        [FromQuery] bool tcpFastOpen = false,
+        [FromQuery] bool udpFragment = false,
+        [FromQuery] bool sortByName = false)
     {
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName == true)
+        if (sortByName)
             servers = servers.OrderBy(x => x.Name);
 
-        var outbounds = servers.Select(x => new SingBoxOutboundConfig(x, network, uot ?? false, multiplex ?? false, multiplexProtocol, multiplexMaxConnections ?? 0, multiplexMinStreams ?? 0, multiplexMaxStreams ?? 0, detour, bindInterface, inet4BindAddress, inet6BindAddress, routingMark ?? 0, reuseAddr ?? false, connectTimeout, tcpFastOpen ?? false, udpFragment ?? false, domainStrategy, fallbackDelay));
+        var outbounds = servers.Select(x => new SingBoxOutboundConfig(x, network, uot, multiplex, multiplexProtocol, multiplexMaxConnections, multiplexMinStreams, multiplexMaxStreams, detour, bindInterface, inet4BindAddress, inet6BindAddress, routingMark, reuseAddr, connectTimeout, tcpFastOpen, udpFragment, domainStrategy, fallbackDelay));
 
-        if (noSelector != true && servers.Any())
+        if (!noSelector && servers.Any())
         {
             outbounds = outbounds.Append(new()
             {
@@ -120,6 +119,6 @@ public class SingBoxOutboundConfigController(ILogger<SingBoxOutboundConfigContro
             Outbounds = outbounds,
         };
 
-        return Results.Json(resp, JsonHelper.APISnakeCaseJsonSerializerOptions);
+        return Results.Json(resp, snakeCaseJson.SingBoxConfig);
     }
 }
