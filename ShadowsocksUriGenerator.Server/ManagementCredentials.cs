@@ -11,8 +11,6 @@ public sealed class ManagementCredentials
 
     public ManagementCredentials(IConfigurationSection section)
     {
-        if (section["Enabled"] is not null || section.GetSection("Tokens").GetChildren().Any())
-            throw new InvalidOperationException("Management:Enabled and Management:Tokens are no longer supported. Import token hashes into SQLite and remove these configuration entries; see the owner management documentation.");
         foreach (var proxy in section.GetSection("TrustedProxies").GetChildren())
         {
             if (!IPAddress.TryParse(proxy.Value, out var address))
