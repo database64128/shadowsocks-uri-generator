@@ -241,13 +241,7 @@ tokens can be issued per user. Revocation takes effect without restarting the
 server. The API is always registered; with no tokens, all management requests
 are unauthorized. To restrict access further, apply network-level controls.
 
-Previous deployments using `Management:Tokens` must import each hash for its
-user into SQLite and remove that configuration. The old configuration maps hashes
-to user IDs; identify the corresponding user **name** before importing each one
-with `ss-uri-gen management add <username> <token-name> <sha256>`. Remove
-`Management:Enabled` as well; it no longer disables the API or bot commands. The
-server rejects these obsolete settings rather than silently ignoring them. Back
-up the database before upgrading; older executables cannot read the upgraded schema.
+Back up the database before upgrading; older executables cannot read the upgraded schema.
 
 For CLI administration, run these from the shared database working directory:
 

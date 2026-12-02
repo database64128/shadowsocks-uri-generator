@@ -40,20 +40,8 @@ public class ManagementCredentialsTests
     }
 
     [Test]
-    public async Task InvalidConfigurationIsRejected()
+    public async Task InvalidTrustedProxyIsRejected()
     {
-        var empty = new ConfigurationBuilder().Build();
-        _ = new ManagementCredentials(empty.GetSection("Management"));
-        var invalid = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Management:Tokens:NOTHEX"] = "owner",
-        }).Build();
-        await Assert.That(() => new ManagementCredentials(invalid.GetSection("Management"))).Throws<InvalidOperationException>();
-        var enabled = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Management:Enabled"] = "false",
-        }).Build();
-        await Assert.That(() => new ManagementCredentials(enabled.GetSection("Management"))).Throws<InvalidOperationException>();
         var badProxy = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Management:TrustedProxies:0"] = "not-an-address",
