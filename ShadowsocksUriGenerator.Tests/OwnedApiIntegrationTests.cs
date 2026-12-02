@@ -1,5 +1,5 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Server.Handlers;
+using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
