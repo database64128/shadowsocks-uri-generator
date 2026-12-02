@@ -4,6 +4,7 @@ using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -40,7 +41,8 @@ public class MinimalApiIntegrationTests
         startInfo.ArgumentList.Add("--urls");
         startInfo.ArgumentList.Add($"http://127.0.0.1:{port}");
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start API server.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
+        var queryLogged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stdout = CaptureOutputAsync(process.StandardOutput, queryLogged);
         var stderr = process.StandardError.ReadToEndAsync();
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -181,9 +183,10 @@ public class MinimalApiIntegrationTests
             }
             using var missing = await client.GetAsync("/sip008/missing", timeout.Token);
             await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
-            await Assert.That(await missing.Content.ReadAsStringAsync(timeout.Token)).IsEqualTo("User ID missing doesn't exist.");
+            await Assert.That(await missing.Content.ReadAsStringAsync(timeout.Token)).IsEqualTo("The delivery credential was not found.");
             using var badGroup = await client.GetAsync($"/ooc/v1/{user.Uuid}?group=secret-query-value", timeout.Token);
             await Assert.That(badGroup.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            await queryLogged.Task.WaitAsync(timeout.Token);
         }
         finally
         {
@@ -196,7 +199,20 @@ public class MinimalApiIntegrationTests
         }
 
         var logs = await stdout + await stderr;
-        await Assert.That(logs.Contains($"alice ({user.Uuid}) retrieved online config", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains($"alice (user ID {user.Id}) retrieved online config", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains(user.DeliverySecret, StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsTrue();
+    }
+
+    private static async Task<string> CaptureOutputAsync(StreamReader reader, TaskCompletionSource queryLogged)
+    {
+        var output = new StringBuilder();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            output.AppendLine(line);
+            if (line.Contains("secret-query-value", StringComparison.Ordinal))
+                queryLogged.TrySetResult();
+        }
+        return output.ToString();
     }
 }

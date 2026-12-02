@@ -17,7 +17,7 @@ public class ManagementCliTests
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
             using (var snapshot = await store.LoadAsync())
             {
-                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Uuid } };
+                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
                 await store.SaveAsync(snapshot);
             }
 

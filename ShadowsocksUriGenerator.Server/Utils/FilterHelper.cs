@@ -15,16 +15,16 @@ namespace ShadowsocksUriGenerator.Server.Utils
         /// True if all usernames are successfully resolved.
         /// Otherwise false.
         /// </returns>
-        public static bool TryGetUserIds(Users users, string[] usernames, out string[] ids)
+        public static bool TryGetUserIds(Users users, string[] usernames, out int[] ids)
         {
             var result = true;
-            var idList = new List<string>();
+            var idList = new List<int>();
 
             foreach (var username in usernames)
             {
                 if (users.UserDict.TryGetValue(username, out var user))
                 {
-                    idList.Add(user.Uuid);
+                    idList.Add(user.Id);
                 }
                 else
                 {

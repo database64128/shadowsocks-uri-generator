@@ -38,8 +38,10 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
     /// </summary>
     public static BotCommand[] BotCommandsPrivate =>
     [
-        new() { Command = "link", Description = "Link your Telegram account to a user", },
+        new() { Command = "register", Description = "Register with a one-time registration token", },
+        new() { Command = "link", Description = "Link using a one-time bot link token", },
         new() { Command = "unlink", Description = "Unlink your Telegram account from the user", },
+        new() { Command = "rotate_delivery", Description = "Refresh your online config delivery secret", },
         new() { Command = "get_ss_links", Description = "Get your ss:// links to all servers or servers from the specified group", },
         new() { Command = "get_online_config_links", Description = "Get online config API URLs and tokens", },
         new() { Command = "get_credentials", Description = "Get your credentials to all servers or servers from the specified group", },
@@ -79,8 +81,11 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
     private async Task HandleCommandAsync(ITelegramBotClient botClient, Message message, CancellationToken cancellationToken = default)
     {
         var (command, argument) = ChatHelper.ParseMessageIntoCommandAndArgument(message.Text, botUsername);
-        bool tokenCommand = message.Text?.StartsWith("/token_", StringComparison.OrdinalIgnoreCase) == true;
-        string? loggedText = tokenCommand ? "/token_ [redacted]" : message.Text;
+        bool tokenCommand = message.Text?.StartsWith("/token_", StringComparison.OrdinalIgnoreCase) == true
+            || message.Text?.StartsWith("/register", StringComparison.OrdinalIgnoreCase) == true
+            || message.Text?.StartsWith("/link", StringComparison.OrdinalIgnoreCase) == true
+            || message.Text?.StartsWith("/rotate_delivery", StringComparison.OrdinalIgnoreCase) == true;
+        string? loggedText = tokenCommand ? "[sensitive command redacted]" : message.Text;
 
         try
         {
@@ -90,7 +95,9 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
             var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {
-                "link" or "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" =>
+                "register" or "link" or "rotate_delivery" =>
+                    await RegistrationCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),
+                "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
                 "token_add" or "token_generate" or "token_list" or "token_revoke" =>
                     await ManagementTokenCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),

@@ -26,7 +26,10 @@ internal static class JsonMigration
             var settings = File.Exists(settingsPath) ? await ReadAsync(settingsPath, SettingsJsonSerializerContext.Default.Settings, x => x.Version = 0, cancellationToken) : new Settings();
             BotConfig? bot = File.Exists(botPath) ? await ReadAsync(botPath, BotConfigJsonSerializerContext.Default.BotConfig, x => x.Version = 0, cancellationToken) : null;
             users.UpdateUsers();
+            users.EnsureIdentityIds();
+            users.ValidateLegacyDeliverySecrets();
             nodes.UpdateNodes();
+            users.MigrateLegacyOwnerReferences(nodes);
             settings.UpdateSettings();
             if (bot is not null)
             {
@@ -35,11 +38,18 @@ internal static class JsonMigration
                 bot.UpdateBotConfig();
             }
 
+            var associations = new Dictionary<long, int>();
+            if (bot is not null)
+                foreach (var (telegramId, secret) in bot.ChatAssociations)
+                    if (users.TryGetUserIdByLegacyDeliverySecret(secret, out int userId))
+                        associations.Add(telegramId, userId);
+                    else
+                        throw new InvalidDataException("Legacy Telegram association has no matching user.");
             BotData? botData = bot is null ? null : new BotData
             {
                 BotToken = bot.BotToken, ServiceName = bot.ServiceName, UsersCanSeeAllUsers = bot.UsersCanSeeAllUsers, UsersCanSeeAllGroups = bot.UsersCanSeeAllGroups,
                 UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage, UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
-                AllowChatAssociation = bot.AllowChatAssociation, ChatAssociations = bot.ChatAssociations,
+                AllowChatAssociation = bot.AllowChatAssociation, ChatAssociations = associations,
             };
             var snapshot = new StorageSnapshot(0, users, nodes, settings);
             int result = await NewDatabaseWriter.WriteAsync(databasePath, snapshot, botData, cancellationToken);

@@ -23,8 +23,8 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
         string[] nodeOwner,
         out string username,
         [NotNullWhen(true)] out User? user,
-        [NotNullWhen(true)] out string[]? targetGroupOwnerIds,
-        [NotNullWhen(true)] out string[]? targetNodeOwnerIds,
+        [NotNullWhen(true)] out int[]? targetGroupOwnerIds,
+        [NotNullWhen(true)] out int[]? targetNodeOwnerIds,
         [NotNullWhen(false)] out IResult? objectResult)
     {
         username = "";
@@ -35,9 +35,9 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
         var users = GetUsersData(httpContext);
         var nodes = GetNodesData(httpContext);
 
-        if (!users.TryGetUserById(id, out var userEntry))
+        if (!users.TryGetUserByDeliverySecret(id, out var userEntry))
         {
-            objectResult = Results.Text($"User ID {id} doesn't exist.", statusCode: StatusCodes.Status404NotFound);
+            objectResult = Results.Text("The delivery credential was not found.", statusCode: StatusCodes.Status404NotFound);
             return false;
         }
 
@@ -47,7 +47,7 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
         if (logger.IsEnabled(LogLevel.Information))
         {
             IPAddress? ip = HeaderHelper.GetRealIP(httpContext);
-            LogRequest(logger, username, id, ip, httpContext.Request.Query);
+            LogRequest(logger, username, user.Id, ip, httpContext.Request.Query);
         }
 
         var validGroups = group.All(x => nodes.Groups.ContainsKey(x));
@@ -74,6 +74,6 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
         return true;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Username} ({Id}) retrieved online config from {Ip} with query {Query}")]
-    private static partial void LogRequest(ILogger logger, string username, string id, IPAddress? ip, IQueryCollection query);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Username} (user ID {Id}) retrieved online config from {Ip} with query {Query}")]
+    private static partial void LogRequest(ILogger logger, string username, int id, IPAddress? ip, IQueryCollection query);
 }

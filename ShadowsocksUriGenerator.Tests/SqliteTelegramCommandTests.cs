@@ -38,10 +38,14 @@ public class SqliteTelegramCommandTests
         {
             Message = new Message { Id = 1, Chat = new Chat { Id = chatType == ChatType.Private ? sender : -10, Type = chatType }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
         });
-        Add(1, ChatType.Group, "/link alice-id");
+        Add(1, ChatType.Group, "/link token");
         Add(1, ChatType.Private, "/create_group {\"group\":\"alpha\"}");
-        Add(1, ChatType.Private, "/link alice-id");
-        Add(2, ChatType.Private, "/link bob-id");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+        var telegram = new TelegramStore(store);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
+        updates = Channel.CreateUnbounded<Update>();
         Add(1, ChatType.Private, "/create_group {\"group\":\"alpha\"}");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
@@ -57,11 +61,11 @@ public class SqliteTelegramCommandTests
         Add(1, ChatType.Private, "/delete_group {\"group\":\"alpha\"}");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
-        await Assert.That(responses.Replies).IsEquivalentTo(new[] { "This command must be used in a private chat.", "Link your account first.", "Your account is linked. Ask the administrator to verify Telegram ID 1 before accessing your account.", "Your account is linked. Ask the administrator to verify Telegram ID 2 before accessing your account.", "Ask the administrator to verify your Telegram association first.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first." });
+        await Assert.That(responses.Replies).IsEquivalentTo(new[] { "This command must be used in a private chat.", "Link your account first.", "Ask the administrator to verify your Telegram association first.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first." });
         using var result = await store.LoadAsync();
         await Assert.That(result.Nodes.Groups["alpha"].NodeDict["n2"].Host).IsEqualTo("example.com");
         await Assert.That(result.Bot!.ChatAssociations.ContainsKey(1)).IsFalse();
-        await Assert.That(result.Bot.ChatAssociations[2]).IsEqualTo("bob-id");
+        await Assert.That(result.Bot.ChatAssociations[2]).IsEqualTo(2);
     }
 
     private sealed class ReplyHandler : HttpMessageHandler

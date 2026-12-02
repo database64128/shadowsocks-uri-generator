@@ -123,7 +123,7 @@ public class OwnedApiIntegrationTests
                 using (var snapshot = await store.LoadAsync())
                 {
                     await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].Port).IsEqualTo(443);
-                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerUuid).IsEqualTo("alice-id");
+                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerId).IsEqualTo(1);
                 }
                 using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/new-group", aliceToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);

@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Utils;
+using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using System.Text.Json.Serialization;
 
@@ -13,7 +13,7 @@ namespace ShadowsocksUriGenerator.Data
         /// Gets the default configuration version
         /// used by this version of the app.
         /// </summary>
-        public static int DefaultVersion => 3;
+        public static int DefaultVersion => 4;
 
         /// <summary>
         /// Gets or sets the configuration version number.
@@ -33,6 +33,9 @@ namespace ShadowsocksUriGenerator.Data
         [JsonPropertyName("Users")]
         public Dictionary<string, User> UserDict { get; set; } = [];
 
+        /// <summary>The next numeric identity to allocate; it never decreases when users are removed.</summary>
+        public int NextUserId { get; set; } = 1;
+
         /// <summary>
         /// Adds a new user to UserDict.
         /// </summary>
@@ -43,13 +46,45 @@ namespace ShadowsocksUriGenerator.Data
         /// </returns>
         public int AddUser(string username)
         {
-            if (!UserDict.ContainsKey(username))
-            {
-                UserDict.Add(username, new());
-                return 0;
-            }
-            else
+            if (UserDict.ContainsKey(username))
                 return 1;
+            EnsureIdentityIds();
+            int id = NextUserId;
+            NextUserId = checked(NextUserId + 1);
+            UserDict.Add(username, new User { Id = id });
+            return 0;
+        }
+
+        /// <summary>Assigns positive, unique IDs to users that do not yet have one.</summary>
+        public void EnsureIdentityIds()
+        {
+            if (NextUserId <= 0)
+                throw new InvalidDataException("The next user ID must be positive.");
+            var existingIds = new HashSet<int>();
+            foreach (var user in UserDict.Values)
+            {
+                if (user.Id < 0 || user.Id > 0 && !existingIds.Add(user.Id))
+                    throw new InvalidDataException("User IDs must be positive and unique.");
+            }
+
+            foreach (var user in UserDict.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value))
+                if (user.Id == 0)
+                {
+                    while (!existingIds.Add(NextUserId))
+                        NextUserId = checked(NextUserId + 1);
+                    user.Id = NextUserId;
+                    NextUserId = checked(NextUserId + 1);
+                }
+            int maxId = existingIds.Count == 0 ? 0 : existingIds.Max();
+            if (NextUserId <= maxId)
+                NextUserId = checked(maxId + 1);
+        }
+
+        /// <summary>Rotates a user's delivery secret after removing static files addressed by the old secret.</summary>
+        public string? RotateDeliverySecret(string username, global::ShadowsocksUriGenerator.Settings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return UserDict.TryGetValue(username, out var user) ? user.RotateDeliverySecret(settings.OnlineConfigOutputDirectory) : null;
         }
 
         /// <summary>
@@ -101,21 +136,60 @@ namespace ShadowsocksUriGenerator.Data
         /// </returns>
         public bool RemoveUser(string username) => UserDict.Remove(username);
 
-        /// <summary>
-        /// Gets the user associated with the ID.
-        /// </summary>
-        /// <param name="id">The user's UUID.</param>
-        /// <param name="userEntry">The user's username and <see cref="User"/> object.</param>
-        /// <returns>
-        /// True if a user with the specified UUID is found.
-        /// Otherwise, false.
-        /// </returns>
-        public bool TryGetUserById(string id, out KeyValuePair<string, User> userEntry)
+        /// <summary>Gets a user by stable numeric identity, returning false if the ID is ambiguous.</summary>
+        public bool TryGetUserById(int id, out KeyValuePair<string, User> userEntry)
         {
-            var matchedUserEntries = UserDict.Where(x => x.Value.Uuid == id);
-            userEntry = matchedUserEntries.FirstOrDefault();
-            return matchedUserEntries.Any();
+            var matches = UserDict.Where(entry => id > 0 && entry.Value.Id == id).Take(2).ToArray();
+            userEntry = matches.Length == 1 ? matches[0] : default;
+            return matches.Length == 1;
         }
+
+        /// <summary>Gets a user by delivery secret, returning false if it is missing or ambiguous.</summary>
+        public bool TryGetUserByDeliverySecret(string secret, out KeyValuePair<string, User> userEntry)
+        {
+            var matches = UserDict.Where(entry => string.Equals(entry.Value.DeliverySecret, secret, StringComparison.Ordinal)).Take(2).ToArray();
+            userEntry = matches.Length == 1 ? matches[0] : default;
+            return matches.Length == 1;
+        }
+
+        /// <summary>Rejects legacy data whose delivery secrets cannot be uniquely associated with users.</summary>
+        public void ValidateLegacyDeliverySecrets()
+        {
+            if (UserDict.Values.GroupBy(user => user.DeliverySecret, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+                throw new InvalidDataException("Multiple users have the same legacy delivery secret.");
+        }
+
+        public bool TryGetUserIdByLegacyDeliverySecret(string secret, out int userId)
+        {
+            var matches = UserDict.Values.Where(user => string.Equals(user.DeliverySecret, secret, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            userId = matches.Length == 1 ? matches[0].Id : default;
+            if (matches.Length > 1)
+                throw new InvalidDataException("A legacy user reference matches multiple users.");
+            return matches.Length == 1;
+        }
+
+        public void MigrateLegacyOwnerReferences(Nodes nodes)
+        {
+            EnsureIdentityIds();
+            foreach (var group in nodes.Groups.Values)
+            {
+                if (group.OwnerUuid is string groupSecret)
+                {
+                    group.OwnerId = TryGetUserIdByLegacyDeliverySecret(groupSecret, out int groupOwnerId) ? groupOwnerId : throw new InvalidDataException("Legacy group owner reference has no matching user.");
+                    group.OwnerUuid = null;
+                }
+                foreach (var node in group.NodeDict.Values)
+                    if (node.OwnerUuid is string nodeSecret)
+                    {
+                        node.OwnerId = TryGetUserIdByLegacyDeliverySecret(nodeSecret, out int nodeOwnerId) ? nodeOwnerId : throw new InvalidDataException("Legacy node owner reference has no matching user.");
+                        node.OwnerUuid = null;
+                    }
+            }
+        }
+
+        /// <summary>Legacy alias for delivery-secret resolution.</summary>
+
+        public bool TryGetUserById(string id, out KeyValuePair<string, User> userEntry) => TryGetUserByDeliverySecret(id, out userEntry);
 
         /// <summary>
         /// Adds the user to the specified group.
@@ -503,9 +577,15 @@ namespace ShadowsocksUriGenerator.Data
                         }
                     }
                     Version++;
+                    goto case 3;
+
+                case 3: // stable numeric identity, independent of delivery secret
+                    EnsureIdentityIds();
+                    Version++;
                     goto default;
 
                 default:
+                    EnsureIdentityIds();
                     break;
             }
         }

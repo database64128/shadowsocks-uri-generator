@@ -9,5 +9,5 @@ public sealed class BotData
     public bool UsersCanSeeGroupDataUsage { get; set; }
     public bool UsersCanSeeGroupDataLimit { get; set; }
     public bool AllowChatAssociation { get; set; } = true;
-    public Dictionary<long, string> ChatAssociations { get; set; } = [];
+    public Dictionary<long, int> ChatAssociations { get; set; } = [];
 }

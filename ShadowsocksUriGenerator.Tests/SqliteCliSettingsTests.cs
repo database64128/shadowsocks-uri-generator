@@ -89,18 +89,18 @@ public class SqliteCliSettingsTests
             var invalidEdit = await Run(directory, ["group", "edit", "alpha", "--owner", "missing"]);
             await Assert.That(invalidEdit.ExitCode).IsNotEqualTo(0);
             using (var afterInvalidEdit = await store.LoadAsync())
-                await Assert.That(afterInvalidEdit.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(afterInvalidEdit.Users.UserDict["alice"].Uuid);
+                await Assert.That(afterInvalidEdit.Nodes.Groups["alpha"].OwnerId).IsEqualTo(afterInvalidEdit.Users.UserDict["alice"].Id);
             var editedGroup = await Run(directory, ["group", "edit", "alpha", "--owner", "bob"]);
             await Assert.That(editedGroup.ExitCode).IsEqualTo(0);
             using (var afterEdit = await store.LoadAsync())
-                await Assert.That(afterEdit.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(afterEdit.Users.UserDict["bob"].Uuid);
+                await Assert.That(afterEdit.Nodes.Groups["alpha"].OwnerId).IsEqualTo(afterEdit.Users.UserDict["bob"].Id);
             await Assert.That((await Run(directory, ["user", "own-groups", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             using (var notForced = await store.LoadAsync())
-                await Assert.That(notForced.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(notForced.Users.UserDict["bob"].Uuid);
+                await Assert.That(notForced.Nodes.Groups["alpha"].OwnerId).IsEqualTo(notForced.Users.UserDict["bob"].Id);
             await Assert.That((await Run(directory, ["user", "own-groups", "alice", "alpha", "--force"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["user", "disown-groups", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             using (var disowned = await store.LoadAsync())
-                await Assert.That(disowned.Nodes.Groups["alpha"].OwnerUuid).IsNull();
+                await Assert.That(disowned.Nodes.Groups["alpha"].OwnerId).IsNull();
             await Assert.That((await Run(directory, ["group", "edit", "alpha", "--owner", "alice"])).ExitCode).IsEqualTo(0);
             var node = await Run(directory, ["node", "add", "alpha", "node1", "example.com", "8388", "--owner", "alice"]);
             await Assert.That(node.ExitCode).IsEqualTo(0);
@@ -188,7 +188,7 @@ public class SqliteCliSettingsTests
             await Assert.That(links.ExitCode).IsEqualTo(0);
             await Assert.That(links.Output).Contains("https://example.com/private/sip008/");
             using var snapshot = await store.LoadAsync();
-            var configPath = Path.Combine(directory, snapshot.Settings.OnlineConfigOutputDirectory, snapshot.Users.UserDict["alice"].Uuid + ".json");
+            var configPath = Path.Combine(directory, snapshot.Settings.OnlineConfigOutputDirectory, snapshot.Users.UserDict["alice"].DeliverySecret + ".json");
             await Assert.That((await Run(directory, ["online-config", "generate", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That(File.Exists(configPath)).IsTrue();
             await Assert.That(await File.ReadAllTextAsync(configPath)).Contains("new.example.com");
@@ -196,8 +196,8 @@ public class SqliteCliSettingsTests
             await Assert.That(File.Exists(configPath)).IsFalse();
             await Assert.That(snapshot.Users.UserDict.Count).IsEqualTo(2);
             await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("password");
-            await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["alice"].Uuid);
-            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerUuid).IsEqualTo(snapshot.Users.UserDict["bob"].Uuid);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
+            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].OwnerId).IsEqualTo(snapshot.Users.UserDict["bob"].Id);
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Host).IsEqualTo("new.example.com");
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node1"].Tags).Contains("fast");
             var credentials = await Run(directory, ["user", "list-credentials", "--usernames", "alice"]);
@@ -270,13 +270,13 @@ public class SqliteCliSettingsTests
                 await Assert.That(untagged.Nodes.Groups["beta"].NodeDict["two"].Tags.Count).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "set-owner", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var owned = await store.LoadAsync())
-                await Assert.That(owned.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsEqualTo(owned.Users.UserDict["alice"].Uuid);
+                await Assert.That(owned.Nodes.Groups["beta"].NodeDict["two"].OwnerId).IsEqualTo(owned.Users.UserDict["alice"].Id);
             await Assert.That((await Run(directory, ["node", "unset-owner", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var unowned = await store.LoadAsync())
-                await Assert.That(unowned.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsNull();
+                await Assert.That(unowned.Nodes.Groups["beta"].NodeDict["two"].OwnerId).IsNull();
             await Assert.That((await Run(directory, ["user", "own-nodes", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var ownedAgain = await store.LoadAsync())
-                await Assert.That(ownedAgain.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsEqualTo(ownedAgain.Users.UserDict["alice"].Uuid);
+                await Assert.That(ownedAgain.Nodes.Groups["beta"].NodeDict["two"].OwnerId).IsEqualTo(ownedAgain.Users.UserDict["alice"].Id);
             var ownedNodes = await Run(directory, ["user", "list-owned-nodes", "alice"]);
             await Assert.That(ownedNodes.ExitCode).IsEqualTo(0);
             await Assert.That(ownedNodes.Output).Contains("two");
@@ -286,7 +286,7 @@ public class SqliteCliSettingsTests
             await Assert.That(ownedGroups.Output).Contains("beta");
             await Assert.That((await Run(directory, ["user", "disown-nodes", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var disownedAgain = await store.LoadAsync())
-                await Assert.That(disownedAgain.Nodes.Groups["beta"].NodeDict["two"].OwnerUuid).IsNull();
+                await Assert.That(disownedAgain.Nodes.Groups["beta"].NodeDict["two"].OwnerId).IsNull();
             await Assert.That((await Run(directory, ["node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "remove", "beta"])).ExitCode).IsEqualTo(0);
             using var removed = await store.LoadAsync();
@@ -313,20 +313,20 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             using (var snapshot = await store.LoadAsync())
             {
-                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Uuid } };
+                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
                 await store.SaveAsync(snapshot);
             }
             await Assert.That((await Run(directory, ["user", "rename", "alice", "alicia"])).ExitCode).IsEqualTo(0);
             using (var renamed = await store.LoadAsync())
             {
                 await Assert.That(renamed.Users.UserDict["alicia"].Memberships.ContainsKey("alpha")).IsTrue();
-                await Assert.That(renamed.Bot!.ChatAssociations[42]).IsEqualTo(renamed.Users.UserDict["alicia"].Uuid);
+                await Assert.That(renamed.Bot!.ChatAssociations[42]).IsEqualTo(renamed.Users.UserDict["alicia"].Id);
             }
             await Assert.That((await Run(directory, ["user", "remove", "alicia"])).ExitCode).IsEqualTo(0);
             using var removed = await store.LoadAsync();
             await Assert.That(removed.Users.UserDict.Count).IsEqualTo(0);
-            await Assert.That(removed.Nodes.Groups["alpha"].OwnerUuid).IsNull();
-            await Assert.That(removed.Nodes.Groups["alpha"].NodeDict["one"].OwnerUuid).IsNull();
+            await Assert.That(removed.Nodes.Groups["alpha"].OwnerId).IsNull();
+            await Assert.That(removed.Nodes.Groups["alpha"].NodeDict["one"].OwnerId).IsNull();
             await Assert.That(removed.Bot!.ChatAssociations.Count).IsEqualTo(0);
         }
         finally

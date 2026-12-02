@@ -24,8 +24,9 @@ public class SqliteWebhookBotTests
         await store.InitializeAsync();
         using (var snapshot = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
-            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = "alice-id" } };
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
             await store.SaveAsync(snapshot);
         }
         await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
@@ -48,7 +49,7 @@ public class SqliteWebhookBotTests
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();
-            await Assert.That(saved.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo("alice-id");
+            await Assert.That(saved.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
             await Assert.That(transport.Commands).Contains("create_group");
             await Assert.That(transport.Webhook).Contains(new string('a', 32));
         }
@@ -67,8 +68,9 @@ public class SqliteWebhookBotTests
         await store.InitializeAsync();
         using (var snapshot = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
-            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = "alice-id" } };
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
             await store.SaveAsync(snapshot);
         }
         await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
@@ -90,7 +92,7 @@ public class SqliteWebhookBotTests
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();
-            await Assert.That(saved.Nodes.Groups["polling"].OwnerUuid).IsEqualTo("alice-id");
+            await Assert.That(saved.Nodes.Groups["polling"].OwnerId).IsEqualTo(1);
             await Assert.That(transport.Commands).Contains("create_group");
         }
         finally

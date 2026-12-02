@@ -12,7 +12,7 @@ public static class AuthCommands
 
         var replyMarkdownV2 = $@"🧑‍✈️ Good evening\! Thank you for flying {serviceName}\.
 
-✈️ To get your boarding pass, please use `/link <UUID>` to link your Telegram account to your user\. Ask the administrator to verify your Telegram account before managing resources or tokens\.";
+✈️ Ask the administrator for a registration token and use `/register <name> <token>` in a private chat, or use `/link <token>` with a link token obtained from the management API\. Telegram bot chats are not end\-to\-end encrypted\.";
 
         await botClient.SendMessage(
             message.Chat.Id,

@@ -4,7 +4,9 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public sealed class BotConfig
 {
-    public static BotConfig FromDatabase(BotData? data) => data is null ? new() : new()
+    public static BotConfig FromDatabase(BotData? data) => FromDatabase(data, null);
+
+    public static BotConfig FromDatabase(BotData? data, ShadowsocksUriGenerator.Data.Users? users) => data is null ? new() : new()
     {
         BotToken = data.BotToken,
         ServiceName = data.ServiceName,
@@ -13,7 +15,9 @@ public sealed class BotConfig
         UsersCanSeeGroupDataUsage = data.UsersCanSeeGroupDataUsage,
         UsersCanSeeGroupDataLimit = data.UsersCanSeeGroupDataLimit,
         AllowChatAssociation = data.AllowChatAssociation,
-        ChatAssociations = data.ChatAssociations,
+        ChatAssociations = users is null ? [] : data.ChatAssociations
+            .Where(association => users.TryGetUserById(association.Value, out _))
+            .ToDictionary(association => association.Key, association => users.UserDict.Values.Single(user => user.Id == association.Value).DeliverySecret),
     };
 
     public void UpdateDatabase(BotData data)

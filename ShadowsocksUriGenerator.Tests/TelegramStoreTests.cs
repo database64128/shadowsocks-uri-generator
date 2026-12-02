@@ -16,13 +16,15 @@ public class TelegramStoreTests
         await store.InitializeAsync();
         using (var snapshot = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new User { Uuid = "Alice-ID" });
-            snapshot.Users.UserDict.Add("bob", new User { Uuid = "Bob-ID" });
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "Alice-ID";
+            snapshot.Users.AddUser("bob");
+            snapshot.Users.UserDict["bob"].DeliverySecret = "Bob-ID";
             await store.SaveAsync(snapshot);
         }
         var telegram = new TelegramStore(store);
         await Assert.That(await telegram.LinkAsync(1, "missing")).IsEqualTo(TelegramAssociationResult.UserNotFound);
-        await Assert.That(await telegram.LinkAsync(1, "alice-id")).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That(await telegram.LinkAsync(1, "Alice-ID")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(1, "Bob-ID")).IsEqualTo(TelegramAssociationResult.AlreadyLinked);
         await Assert.That(await telegram.LinkAsync(2, "Bob-ID")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.ApplyOwnedAsync(1, (manager, user) => manager.CreateGroup(user, "alpha"))).IsNull();
@@ -35,8 +37,8 @@ public class TelegramStoreTests
         await Assert.That(await telegram.ApplyOwnedAsync(1, (manager, user) => manager.DeleteGroup(user, "alpha"))).IsNull();
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.NotLinked);
         using var saved = await store.LoadAsync();
-        await Assert.That(saved.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo("Alice-ID");
-        await Assert.That(saved.Bot!.ChatAssociations[2]).IsEqualTo("Bob-ID");
+        await Assert.That(saved.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
+        await Assert.That(saved.Bot!.ChatAssociations[2]).IsEqualTo(2);
         await Assert.That(saved.Bot.ChatAssociations.ContainsKey(1)).IsFalse();
     }
 
@@ -49,8 +51,9 @@ public class TelegramStoreTests
         await store.InitializeAsync();
         using (var snapshot = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-            snapshot.Bot = new BotData { AllowChatAssociation = false, ChatAssociations = { [1] = "alice-id" } };
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            snapshot.Bot = new BotData { AllowChatAssociation = false, ChatAssociations = { [1] = 1 } };
             await store.SaveAsync(snapshot);
         }
         var telegram = new TelegramStore(store);

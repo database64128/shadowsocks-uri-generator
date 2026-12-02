@@ -52,18 +52,18 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int AddGroups(Nodes nodes, Users? users, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod)
         {
-            string? ownerUuid = null;
+            int? ownerId = null;
             if (!string.IsNullOrEmpty(owner))
             {
                 if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
-                    ownerUuid = targetUser.Uuid;
+                    ownerId = targetUser.Id;
                 else
                     Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
             }
             var commandResult = 0;
             foreach (var group in groups)
             {
-                var result = nodes.AddGroup(group, ownerUuid, ssmv1BaseUri, ssmv1ServerMethod);
+                var result = nodes.AddGroup(group, ownerId, ssmv1BaseUri, ssmv1ServerMethod);
                 switch (result)
                 {
                     case 0:
@@ -129,12 +129,13 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static (int Result, bool Changed) EditGroups(Users users, Nodes nodes, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod, bool unsetOwner, bool unsetSSMv1BaseUri)
         {
-            string? ownerUuid = null;
+            users.MigrateLegacyOwnerReferences(nodes);
+            int? ownerId = null;
             if (!string.IsNullOrEmpty(owner))
             {
                 if (users.UserDict.TryGetValue(owner, out var targetUser))
                 {
-                    ownerUuid = targetUser.Uuid;
+                    ownerId = targetUser.Id;
                 }
                 else
                 {
@@ -149,9 +150,10 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 if (nodes.Groups.TryGetValue(group, out var targetGroup))
                 {
-                    if (ownerUuid is not null)
+                    if (ownerId is not null)
                     {
-                        targetGroup.OwnerUuid = ownerUuid;
+                        targetGroup.OwnerId = ownerId;
+                        targetGroup.OwnerUuid = null;
                         Console.WriteLine($"Set user {owner} as owner of group {group}.");
                     }
 
@@ -180,6 +182,7 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (unsetOwner)
                     {
+                        targetGroup.OwnerId = null;
                         targetGroup.OwnerUuid = null;
                         Console.WriteLine($"Unset owner of group {group}.");
                     }
@@ -339,16 +342,17 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int PrintGroups(Users users, Nodes nodes, bool namesOnly, bool onePerLine)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             List<(string group, int nodesCount, string owner, string ssmv1Status, string outlineServerStatus)> groups = [];
 
             foreach (var groupEntry in nodes.Groups)
             {
                 var group = groupEntry.Key;
                 var nodesCount = groupEntry.Value.NodeDict.Count;
-                var ownerUuid = groupEntry.Value.OwnerUuid;
-                var owner = ownerUuid is null
+                var ownerId = groupEntry.Value.OwnerId;
+                var owner = ownerId is null
                     ? "N/A"
-                    : users.TryGetUserById(ownerUuid, out var userEntry)
+                    : users.TryGetUserById(ownerId.Value, out var userEntry)
                     ? userEntry.Key
                     : "N/A";
                 var ssmv1Status = groupEntry.Value.SSMv1Server is not null ? "Yes" : "No";
@@ -425,16 +429,17 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int PrintGroup(Users users, Nodes nodes, string group)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             if (!nodes.Groups.TryGetValue(group, out var targetGroup))
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return -2;
             }
 
-            var ownerUuid = targetGroup.OwnerUuid;
-            var owner = ownerUuid is null
+            var ownerId = targetGroup.OwnerId;
+            var owner = ownerId is null
                 ? "N/A"
-                : users.TryGetUserById(ownerUuid, out var userEntry)
+                : users.TryGetUserById(ownerId.Value, out var userEntry)
                 ? userEntry.Key
                 : "N/A";
             var ssmv1Status = targetGroup.SSMv1Server is null ? "N/A" : "Configured";

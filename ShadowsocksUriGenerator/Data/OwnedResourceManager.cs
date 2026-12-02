@@ -27,18 +27,21 @@ public sealed record OwnedNodeDetails(
 /// </summary>
 public sealed class OwnedResourceManager(Users users, Nodes nodes)
 {
-    public OwnedResourceResult CreateGroup(string userId, string groupName)
+    public OwnedResourceResult CreateGroup(int userId, string groupName)
     {
         if (!IsValidName(groupName))
             return OwnedResourceResult.InvalidInput;
-        if (!TryGetCanonicalUserId(userId, out var canonicalUserId))
+        if (!IsKnownUser(userId))
             return OwnedResourceResult.UserNotFound;
         if (GroupNameExists(groupName))
             return OwnedResourceResult.Conflict;
-        return nodes.AddGroup(groupName, canonicalUserId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
+        return nodes.AddGroup(groupName, userId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
-    public OwnedResourceResult RenameGroup(string userId, string groupName, string newName)
+    public OwnedResourceResult CreateGroup(string deliverySecret, string groupName) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? CreateGroup(id, groupName) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult RenameGroup(int userId, string groupName, string newName)
     {
         if (string.IsNullOrEmpty(groupName) || !IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
@@ -47,21 +50,21 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return result;
         if (GroupNameExists(newName))
             return OwnedResourceResult.Conflict;
-        if (IsExternallyManaged(group!) || group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)))
+        if (IsExternallyManaged(group!) || group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)))
             return OwnedResourceResult.Conflict;
         nodes.RenameGroup(groupName, newName);
         users.UpdateCredentialGroupsForAllUsers(groupName, newName);
         return OwnedResourceResult.Success;
     }
 
-    public OwnedResourceResult DeleteGroup(string userId, string groupName)
+    public OwnedResourceResult DeleteGroup(int userId, string groupName)
     {
         if (string.IsNullOrEmpty(groupName))
             return OwnedResourceResult.InvalidInput;
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerUuid, userId)) || IsExternallyManaged(group))
+        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)) || IsExternallyManaged(group))
             return OwnedResourceResult.Conflict;
         users.RemoveAllUsersFromGroups([groupName]);
         nodes.RemoveGroup(groupName);
@@ -69,7 +72,10 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return OwnedResourceResult.Success;
     }
 
-    public OwnedResourceResult CreateNode(string userId, string groupName, string nodeName, OwnedNodeDetails details)
+    public OwnedResourceResult DeleteGroup(string secret, string group) =>
+        TryResolveDeliverySecret(secret, out int id) ? DeleteGroup(id, group) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult CreateNode(int userId, string groupName, string nodeName, OwnedNodeDetails details)
     {
         if (string.IsNullOrEmpty(groupName) || !IsValidName(nodeName) || !IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
@@ -78,12 +84,17 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return result;
         if (IsExternallyManaged(group!) || group!.NodeDict.ContainsKey(nodeName))
             return OwnedResourceResult.Conflict;
-        TryGetCanonicalUserId(userId, out var canonicalUserId);
-        group.NodeDict.Add(nodeName, CreateNodeValue(canonicalUserId!, details));
+        group.NodeDict.Add(nodeName, CreateNodeValue(userId, details));
         return OwnedResourceResult.Success;
     }
 
-    public OwnedResourceResult UpdateNode(string userId, string groupName, string nodeName, OwnedNodeDetails details)
+    public OwnedResourceResult RenameGroup(string secret, string group, string newName) =>
+        TryResolveDeliverySecret(secret, out int id) ? RenameGroup(id, group, newName) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult CreateNode(string secret, string group, string node, OwnedNodeDetails details) =>
+        TryResolveDeliverySecret(secret, out int id) ? CreateNode(id, group, node, details) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult UpdateNode(int userId, string groupName, string nodeName, OwnedNodeDetails details)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
@@ -96,7 +107,10 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return OwnedResourceResult.Success;
     }
 
-    public OwnedResourceResult RenameNode(string userId, string groupName, string nodeName, string newName)
+    public OwnedResourceResult UpdateNode(string secret, string group, string node, OwnedNodeDetails details) =>
+        TryResolveDeliverySecret(secret, out int id) ? UpdateNode(id, group, node, details) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult RenameNode(int userId, string groupName, string nodeName, string newName)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
@@ -108,7 +122,10 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return nodes.RenameNodeInGroup(groupName, nodeName, newName) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
-    public OwnedResourceResult DeleteNode(string userId, string groupName, string nodeName)
+    public OwnedResourceResult RenameNode(string secret, string group, string node, string newName) =>
+        TryResolveDeliverySecret(secret, out int id) ? RenameNode(id, group, node, newName) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult DeleteNode(int userId, string groupName, string nodeName)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName))
             return OwnedResourceResult.InvalidInput;
@@ -119,46 +136,46 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return OwnedResourceResult.Success;
     }
 
-    private OwnedResourceResult GetOwnedGroup(string userId, string groupName, out Group? group)
+    public OwnedResourceResult DeleteNode(string secret, string group, string node) =>
+        TryResolveDeliverySecret(secret, out int id) ? DeleteNode(id, group, node) : OwnedResourceResult.UserNotFound;
+
+    private OwnedResourceResult GetOwnedGroup(int userId, string groupName, out Group? group)
     {
         group = null;
         if (!IsKnownUser(userId))
             return OwnedResourceResult.UserNotFound;
         if (!nodes.Groups.TryGetValue(groupName, out group))
             return OwnedResourceResult.NotFound;
-        return SameUser(group.OwnerUuid, userId) ? OwnedResourceResult.Success : OwnedResourceResult.Forbidden;
+
+        return group.OwnerId == userId ? OwnedResourceResult.Success : OwnedResourceResult.Forbidden;
     }
 
-    private OwnedResourceResult GetOwnedNode(string userId, string groupName, string nodeName, out Node? node)
+    private OwnedResourceResult GetOwnedNode(int userId, string groupName, string nodeName, out Node? node)
     {
         node = null;
         if (!IsKnownUser(userId))
             return OwnedResourceResult.UserNotFound;
         if (!nodes.Groups.TryGetValue(groupName, out var group) || !group.NodeDict.TryGetValue(nodeName, out node))
             return OwnedResourceResult.NotFound;
-        return SameUser(node.OwnerUuid, userId) ? OwnedResourceResult.Success : OwnedResourceResult.Forbidden;
+
+        return node.OwnerId == userId ? OwnedResourceResult.Success : OwnedResourceResult.Forbidden;
     }
 
-    private bool IsKnownUser(string userId) => TryGetCanonicalUserId(userId, out _);
-    private bool TryGetCanonicalUserId(string userId, out string? canonicalUserId)
+    private bool IsKnownUser(int userId) => users.TryGetUserById(userId, out _);
+    private bool TryResolveDeliverySecret(string? secret, out int userId)
     {
-        canonicalUserId = null;
-        if (string.IsNullOrEmpty(userId))
-            return false;
-        foreach (var user in users.UserDict.Values)
+        if (secret is not null && users.TryGetUserByDeliverySecret(secret, out var userEntry))
         {
-            if (!SameUser(user.Uuid, userId))
-                continue;
-            if (canonicalUserId is not null)
-                return false;
-            canonicalUserId = user.Uuid;
+            userId = userEntry.Value.Id;
+            return true;
         }
-        return canonicalUserId is not null;
+        userId = default;
+        return false;
     }
     private static bool IsExternallyManaged(Group group) => group.OutlineApiKey is not null || group.SSMv1Server is not null;
     private bool GroupNameExists(string name) => nodes.Groups.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) ||
         users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
-    private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static bool SameUser(int? left, int right) => left == right;
 
     private static bool IsValidName(string? name) => ResourceNames.IsSafeFileComponent(name);
 
@@ -172,9 +189,9 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
     private static bool IsValidValues(IReadOnlyList<string>? values) =>
         values is not null && values.Count <= 64 && values.All(value => value is not null && value.Length <= 512);
 
-    private static Node CreateNodeValue(string userId, OwnedNodeDetails details)
+    private static Node CreateNodeValue(int userId, OwnedNodeDetails details)
     {
-        var node = new Node { OwnerUuid = userId };
+        var node = new Node { OwnerId = userId };
         ApplyDetails(node, details);
         return node;
     }

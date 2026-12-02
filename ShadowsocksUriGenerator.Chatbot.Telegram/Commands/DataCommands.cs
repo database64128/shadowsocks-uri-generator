@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Utils;
@@ -229,7 +229,7 @@ public static class DataCommands
 
             if (string.IsNullOrEmpty(argument)) // target the user's groups
             {
-                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerUuid == userUuid);
+                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerId == userEntry.Value.Value.Id);
 
                 replyBuilder.AppendLine($"Owned Groups: {ownedGroupEntries.Count()}");
                 replyBuilder.AppendLine();

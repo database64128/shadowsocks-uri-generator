@@ -1,0 +1,197 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class IdentityMigrationTests
+{
+    private static async Task CreateV2Async(SqliteConnection connection, string secondSecret = "second-secret", string owner = "legacy-secret")
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE Revisions (Id INTEGER PRIMARY KEY, SchemaVersion INTEGER NOT NULL, Revision INTEGER NOT NULL);
+            INSERT INTO Revisions VALUES (1, 2, 0);
+            CREATE TABLE Users (Name TEXT PRIMARY KEY NOT NULL, Uuid TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, PerGroupDataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL);
+            CREATE INDEX IX_Users_Uuid ON Users(Uuid);
+            INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
+            CREATE TABLE Groups (Name TEXT PRIMARY KEY, OwnerUuid TEXT);
+            CREATE TABLE Nodes (GroupName TEXT, Name TEXT, OwnerUuid TEXT, PRIMARY KEY(GroupName, Name));
+            CREATE TABLE BotAssociations (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
+            CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
+            CREATE TABLE ManagementTokens (UserUuid TEXT NOT NULL, Name TEXT NOT NULL, Hash TEXT NOT NULL, PRIMARY KEY(UserUuid, Name));
+            INSERT INTO BotAssociations VALUES (42, 'legacy-secret');
+            INSERT INTO TelegramApprovals VALUES (42, 'legacy-secret');
+            INSERT INTO ManagementTokens VALUES ('legacy-secret', 'phone', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+            """;
+        await command.ExecuteNonQueryAsync();
+        command.CommandText = "INSERT INTO Users VALUES ('bob', $secret, '0', '0', '0'); INSERT INTO Groups VALUES ('alpha', $owner); INSERT INTO Nodes VALUES ('alpha', 'node', $owner);";
+        command.Parameters.AddWithValue("$secret", secondSecret);
+        command.Parameters.AddWithValue("$owner", owner);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Test]
+    public async Task UpgradePreservesSecretsAndReferencesAndAllowsNewUsers()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        await CreateV2Async(connection);
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.UpgradeAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DeliverySecret FROM Users WHERE Name='alice'";
+        await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("legacy-secret");
+        command.CommandText = "SELECT OwnerUserId FROM Groups WHERE Name='alpha'";
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
+        command.CommandText = "SELECT OwnerUserId FROM Nodes WHERE Name='node'";
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
+        foreach (var table in new[] { "BotAssociations", "TelegramApprovals", "ManagementTokens" })
+        {
+            command.CommandText = $"SELECT UserId FROM {table}";
+            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
+        }
+        command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes, BytesUsed) VALUES ('new', 3, 'new-secret', '0', '0', '0')";
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Test]
+    [Arguments("LEGACY-SECRET", "legacy-secret")]
+    [Arguments("second-secret", "missing-secret")]
+    public async Task UpgradeRejectsAmbiguousOrOrphanedReferencesWithoutExposingSecrets(string secondSecret, string owner)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        await CreateV2Async(connection, secondSecret, owner);
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        try
+        {
+            await store.UpgradeAsync();
+            throw new Exception("Expected migration to fail.");
+        }
+        catch (InvalidDataException ex)
+        {
+            await Assert.That(ex.Message.Contains("legacy-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(ex.Message.Contains("missing-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        }
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task UpgradeRejectsUnreferencedDuplicateSecretsAndRollsBack()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        await CreateV2Async(connection, "LEGACY-SECRET");
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "UPDATE Groups SET OwnerUuid=NULL; UPDATE Nodes SET OwnerUuid=NULL; DELETE FROM BotAssociations; DELETE FROM TelegramApprovals; DELETE FROM ManagementTokens";
+            await command.ExecuteNonQueryAsync();
+        }
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        try
+        {
+            await store.UpgradeAsync();
+            throw new Exception("Expected migration to fail.");
+        }
+        catch (InvalidDataException ex)
+        {
+            await Assert.That(ex.Message.Contains("legacy-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        }
+        await using var verify = connection.CreateCommand();
+        verify.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
+        await Assert.That(Convert.ToInt32(await verify.ExecuteScalarAsync())).IsEqualTo(2);
+        verify.CommandText = "SELECT count(*) FROM Users WHERE lower(Uuid)='legacy-secret'";
+        await Assert.That(Convert.ToInt32(await verify.ExecuteScalarAsync())).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task NewSecretsAndIdsRemainDistinctAndIdsAreNeverReused()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.ExecuteWriteAsync((snapshot, _) =>
+        {
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.AddUser("bob");
+            return Task.FromResult(true);
+        });
+        using var before = await store.LoadAsync();
+        string secret = before.Users.UserDict["alice"].DeliverySecret;
+        await Assert.That(secret.Length).IsEqualTo(43);
+        await Assert.That(Convert.FromBase64String(secret.Replace('-', '+').Replace('_', '/') + "=").Length).IsEqualTo(32);
+        await Assert.That(secret).IsNotEqualTo(before.Users.UserDict["bob"].DeliverySecret);
+        await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.RemoveUser("bob"); return Task.FromResult(true); });
+        await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.AddUser("charlie"); return Task.FromResult(true); });
+        using var after = await store.LoadAsync();
+        await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(before.Users.UserDict["alice"].Id);
+        await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(secret);
+        await Assert.That(after.Users.UserDict["charlie"].Id).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task RotationRemovesStaticOutputsWithoutChangingOwnership()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"identity-rotation-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+            await connection.OpenAsync();
+            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+            await store.InitializeAsync();
+            await store.ExecuteWriteAsync((snapshot, _) =>
+            {
+                snapshot.Users.AddUser("alice");
+                snapshot.Settings.OnlineConfigOutputDirectory = directory;
+                snapshot.Nodes.AddGroup("alpha", snapshot.Users.UserDict["alice"].Id);
+                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
+                return Task.FromResult(true);
+            });
+            using var before = await store.LoadAsync();
+            var oldSecret = before.Users.UserDict["alice"].DeliverySecret;
+            var oldId = before.Users.UserDict["alice"].Id;
+            await File.WriteAllTextAsync(Path.Combine(directory, oldSecret + ".json"), "{}");
+            Directory.CreateDirectory(Path.Combine(directory, oldSecret));
+            await File.WriteAllTextAsync(Path.Combine(directory, oldSecret, "alpha.json"), "{}");
+            var replacement = await store.RotateUserDeliverySecretAsync("alice");
+            await Assert.That(replacement).IsNotEqualTo(oldSecret);
+            await Assert.That(File.Exists(Path.Combine(directory, oldSecret + ".json"))).IsFalse();
+            await Assert.That(Directory.Exists(Path.Combine(directory, oldSecret))).IsFalse();
+            using var after = await store.LoadAsync();
+            await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(oldId);
+            await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(replacement);
+            await Assert.That(after.Nodes.Groups["alpha"].OwnerId).IsEqualTo(oldId);
+            await Assert.That(after.Bot!.ChatAssociations[42]).IsEqualTo(oldId);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task VersionOneUpgradesThroughVersionTwo()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        await CreateV2Async(connection);
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "DROP TABLE ManagementTokens; DROP TABLE TelegramApprovals; UPDATE Revisions SET SchemaVersion=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.UpgradeAsync();
+        await using var read = connection.CreateCommand();
+        read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(3);
+        read.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(1);
+    }
+}

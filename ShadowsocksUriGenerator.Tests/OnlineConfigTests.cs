@@ -21,7 +21,7 @@ namespace ShadowsocksUriGenerator.Tests
             var user = users.UserDict.First();
 
             nodes.AddNodeToGroup("MyGroup", "MyNode", "github.com", 443, null, null, null, null, null, [], []);
-            nodes.AddNodeToGroup("MyGroupWithPlugin", "MyNodeWithPlugin", "github.com", 443, "v2ray-plugin", "1.0", "server;tls;host=github.com", "-vvvvvv", user.Value.Uuid, ["test"], []);
+            nodes.AddNodeToGroupByOwnerId("MyGroupWithPlugin", "MyNodeWithPlugin", "github.com", 443, "v2ray-plugin", "1.0", "server;tls;host=github.com", "-vvvvvv", user.Value.Id, ["test"], []);
             var myNode = nodes.Groups["MyGroup"].NodeDict["MyNode"];
             var myNodeWithPlugin = nodes.Groups["MyGroupWithPlugin"].NodeDict["MyNodeWithPlugin"];
 
@@ -150,7 +150,7 @@ namespace ShadowsocksUriGenerator.Tests
             // userMyGroupWithPluginOnlineConfig
             await Assert.That(userMyGroupWithPluginOnlineConfig.Version).IsEqualTo(1);
             await Assert.That(userMyGroupWithPluginOnlineConfig.Username).IsEqualTo("root");
-            await Assert.That(Guid.TryParse(userMyGroupWithPluginOnlineConfig.Id, out _)).IsTrue();
+            await Assert.That(userMyGroupWithPluginOnlineConfig.Id).IsEqualTo(user.Value.DeliverySecret);
             await Assert.That(userMyGroupWithPluginOnlineConfig.Servers).HasSingleItem();
 
             var serverMyGroupWithPlugin = userMyGroupWithPluginOnlineConfig.Servers.Single();

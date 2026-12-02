@@ -25,9 +25,11 @@ public class ManagementTelegramTests
         await store.InitializeAsync();
         await store.ExecuteWriteAsync((snapshot, _) =>
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { Uuid = "bob-id" });
-            snapshot.Bot = new BotData { ChatAssociations = { [1] = "alice-id", [2] = "bob-id" } };
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            snapshot.Users.AddUser("bob");
+            snapshot.Users.UserDict["bob"].DeliverySecret = "bob-id";
+            snapshot.Bot = new BotData { ChatAssociations = { [1] = 1, [2] = 2 } };
             return Task.FromResult(true);
         });
         var replies = new ReplyHandler();

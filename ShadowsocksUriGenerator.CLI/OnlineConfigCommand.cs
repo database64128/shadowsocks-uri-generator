@@ -148,13 +148,13 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 Console.WriteLine($"User: {username}");
 
-                Console.WriteLine($"{settings.OnlineConfigDeliveryRootUri}/{user.Uuid}.json");
+                Console.WriteLine($"{settings.OnlineConfigDeliveryRootUri}/{user.DeliverySecret}.json");
 
                 if (settings.OnlineConfigDeliverByGroup)
                 {
                     foreach (var group in user.Memberships.Keys)
                     {
-                        Console.WriteLine($"{settings.OnlineConfigDeliveryRootUri}/{user.Uuid}/{Uri.EscapeDataString(group)}.json");
+                        Console.WriteLine($"{settings.OnlineConfigDeliveryRootUri}/{user.DeliverySecret}/{Uri.EscapeDataString(group)}.json");
                     }
                 }
 
@@ -165,14 +165,14 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 Console.WriteLine($"User:                             {username}");
 
-                OOCv1ApiToken oocv1ApiToken = new(1, settings.ApiServerBaseUrl, settings.ApiServerSecretPath, user.Uuid, null);
+                OOCv1ApiToken oocv1ApiToken = new(1, settings.ApiServerBaseUrl, settings.ApiServerSecretPath, user.DeliverySecret, null);
                 string oocv1ApiTokenString = JsonSerializer.Serialize(oocv1ApiToken, OnlineConfigCamelCaseJsonSerializerContext.Default.OOCv1ApiToken);
 
                 Console.WriteLine($"OOCv1 API Token:                  {oocv1ApiTokenString}");
-                Console.WriteLine($"OOCv1 API URL:                    {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/ooc/v1/{user.Uuid}");
-                Console.WriteLine($"Shadowsocks Go Client Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/shadowsocks-go/clients/{user.Uuid}");
-                Console.WriteLine($"Sing Box Outbound Config URL:     {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sing-box/outbounds/{user.Uuid}");
-                Console.WriteLine($"SIP008 Delivery URL:              {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sip008/{user.Uuid}");
+                Console.WriteLine($"OOCv1 API URL:                    {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/ooc/v1/{user.DeliverySecret}");
+                Console.WriteLine($"Shadowsocks Go Client Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/shadowsocks-go/clients/{user.DeliverySecret}");
+                Console.WriteLine($"Sing Box Outbound Config URL:     {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sing-box/outbounds/{user.DeliverySecret}");
+                Console.WriteLine($"SIP008 Delivery URL:              {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sip008/{user.DeliverySecret}");
 
                 Console.WriteLine();
             }

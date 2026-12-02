@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 
@@ -74,7 +74,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig
             var userOnlineConfig = new SIP008Config()
             {
                 Username = username,
-                Id = user.Uuid,
+                Id = user.DeliverySecret,
                 BytesUsed = user.BytesUsed > 0UL ? user.BytesUsed : null,
                 BytesRemaining = user.BytesRemaining > 0UL ? user.BytesRemaining : null,
             };
@@ -92,7 +92,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                     var perGroupOnlineConfig = new SIP008Config()
                     {
                         Username = username,
-                        Id = user.Uuid,
+                        Id = user.DeliverySecret,
                         BytesUsed = dataUsageRecord.bytesUsed > 0UL ? dataUsageRecord.bytesUsed : null,
                         BytesRemaining = dataUsageRecord.bytesRemaining > 0UL ? dataUsageRecord.bytesRemaining : null,
                     };
@@ -105,12 +105,8 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                         if (nodeEntry.Value.Deactivated)
                             continue;
 
-                        var ownerUuid = nodeEntry.Value.OwnerUuid;
-                        var owner = ownerUuid is null
-                            ? null
-                            : users.TryGetUserById(ownerUuid, out var ownerEntry)
-                            ? ownerEntry.Key
-                            : null;
+                        var ownerId = nodeEntry.Value.OwnerId;
+                        var owner = ownerId is int id && users.TryGetUserById(id, out var ownerEntry) ? ownerEntry.Key : null;
 
                         var tags = nodeEntry.Value.Tags.Count > 0
                             ? nodeEntry.Value.Tags
@@ -147,7 +143,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                         if (settings.OnlineConfigSortByName)
                             perGroupOnlineConfig.Servers = perGroupOnlineConfig.Servers.OrderBy(server => server.Name);
 
-                        OnlineConfigDict.Add($"{user.Uuid}/{membership.Key}", perGroupOnlineConfig);
+                        OnlineConfigDict.Add($"{user.DeliverySecret}/{membership.Key}", perGroupOnlineConfig);
                     }
                 }
             }
@@ -157,7 +153,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig
             if (settings.OnlineConfigSortByName)
                 userOnlineConfig.Servers = userOnlineConfig.Servers.OrderBy(server => server.Name);
 
-            OnlineConfigDict.Add(user.Uuid, userOnlineConfig);
+            OnlineConfigDict.Add(user.DeliverySecret, userOnlineConfig);
 
             return OnlineConfigDict;
         }
@@ -209,12 +205,12 @@ namespace ShadowsocksUriGenerator.OnlineConfig
             var directory = settings.OnlineConfigOutputDirectory;
             if (usernames.Length == 0)
             {
-                var userUuids = users.UserDict.Select(x => x.Value.Uuid).ToArray();
+                var userUuids = users.UserDict.Select(x => x.Value.DeliverySecret).ToArray();
                 Remove(directory, userUuids);
             }
             else
                 Remove(directory, usernames.Where(users.UserDict.ContainsKey)
-                    .Select(username => users.UserDict[username].Uuid).ToArray());
+                    .Select(username => users.UserDict[username].DeliverySecret).ToArray());
         }
 
         /// <summary>

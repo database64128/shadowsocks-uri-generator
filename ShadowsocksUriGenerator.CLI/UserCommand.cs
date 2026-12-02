@@ -132,6 +132,7 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int RemoveUsers(Users users, Nodes nodes, Settings settings, string[] usernames, BotData? bot)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             var commandResult = 0;
             // Removing online config requires reading user entry.
             if (settings.OnlineConfigCleanOnUserRemoval)
@@ -143,25 +144,27 @@ namespace ShadowsocksUriGenerator.CLI
                 if (users.UserDict.TryGetValue(username, out var user))
                 {
                     // Clear group and node ownership.
-                    var ownedGroupEntries = nodes.Groups.Where(x => string.Equals(x.Value.OwnerUuid, user.Uuid, StringComparison.OrdinalIgnoreCase));
+                    var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerId == user.Id);
                     var ownedNodeEntries = nodes.Groups.SelectMany(x => x.Value.NodeDict)
-                                                       .Where(x => string.Equals(x.Value.OwnerUuid, user.Uuid, StringComparison.OrdinalIgnoreCase));
+                                                       .Where(x => x.Value.OwnerId == user.Id);
 
                     foreach (var groupEntry in ownedGroupEntries)
                     {
+                        groupEntry.Value.OwnerId = null;
                         groupEntry.Value.OwnerUuid = null;
                         Console.WriteLine($"{username}: Disowned group {groupEntry.Key}.");
                     }
 
                     foreach (var nodeEntry in ownedNodeEntries)
                     {
+                        nodeEntry.Value.OwnerId = null;
                         nodeEntry.Value.OwnerUuid = null;
                         Console.WriteLine($"{username}: Disowned node {nodeEntry.Key}.");
                     }
 
                     if (bot is not null)
                     {
-                        foreach (var association in bot.ChatAssociations.Where(entry => string.Equals(entry.Value, user.Uuid, StringComparison.OrdinalIgnoreCase)).ToArray())
+                        foreach (var association in bot.ChatAssociations.Where(entry => entry.Value == user.Id).ToArray())
                             bot.ChatAssociations.Remove(association.Key);
                     }
                     _ = users.RemoveUser(username);
@@ -211,16 +214,16 @@ namespace ShadowsocksUriGenerator.CLI
             var maxNameLength = users.UserDict.Max(x => x.Key.Length);
             var nameFieldWidth = maxNameLength > 4 ? maxNameLength + 2 : 6;
 
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
-            Console.WriteLine($"|{"User".PadRight(nameFieldWidth)}|{"UUID",36}|{"Associated Groups",18}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
+            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
+            Console.WriteLine($"|{"User".PadRight(nameFieldWidth)}|{"ID",8}|{"Delivery Secret",44}|{"Associated Groups",18}|");
+            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
 
             foreach (var user in users.UserDict)
             {
-                Console.WriteLine($"|{user.Key.PadRight(nameFieldWidth)}|{user.Value.Uuid,36}|{user.Value.Memberships.Count,18}|");
+                Console.WriteLine($"|{user.Key.PadRight(nameFieldWidth)}|{user.Value.Id,8}|{user.Value.DeliverySecret,44}|{user.Value.Memberships.Count,18}|");
             }
 
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
+            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
 
             return 0;
         }
@@ -922,6 +925,7 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static (int Result, bool Changed) UpdateGroupOwnership(Users users, Nodes nodes, string username, bool own, string[] groups, bool allGroups, bool force)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 foreach (var groupEntry in nodes.Groups)
@@ -931,12 +935,13 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (own)
                     {
-                        if (force || groupEntry.Value.OwnerUuid is null || !users.TryGetUserById(groupEntry.Value.OwnerUuid, out var ownerEntry))
+                        if (force || groupEntry.Value.OwnerId is null || !users.TryGetUserById(groupEntry.Value.OwnerId.Value, out var ownerEntry))
                         {
-                            groupEntry.Value.OwnerUuid = user.Uuid;
+                            groupEntry.Value.OwnerId = user.Id;
+                            groupEntry.Value.OwnerUuid = null;
                             Console.WriteLine($"Set user {username} as owner of group {groupEntry.Key}.");
                         }
-                        else if (groupEntry.Value.OwnerUuid == user.Uuid)
+                        else if (groupEntry.Value.OwnerId == user.Id)
                         {
                             Console.WriteLine($"User {username} already is the owner of group {groupEntry.Key}.");
                         }
@@ -947,8 +952,9 @@ namespace ShadowsocksUriGenerator.CLI
                     }
                     else
                     {
-                        if (groupEntry.Value.OwnerUuid == user.Uuid)
+                        if (groupEntry.Value.OwnerId == user.Id)
                         {
+                            groupEntry.Value.OwnerId = null;
                             groupEntry.Value.OwnerUuid = null;
                             Console.WriteLine($"Disowned group {groupEntry.Key}.");
                         }
@@ -1007,6 +1013,7 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static (int Result, bool Changed) UpdateNodeOwnership(Users users, Nodes nodes, string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 foreach (var groupEntry in nodes.Groups)
@@ -1024,12 +1031,13 @@ namespace ShadowsocksUriGenerator.CLI
 
                         if (own)
                         {
-                            if (force || node.OwnerUuid is null || !users.TryGetUserById(node.OwnerUuid, out var ownerEntry))
+                            if (force || node.OwnerId is null || !users.TryGetUserById(node.OwnerId.Value, out var ownerEntry))
                             {
-                                node.OwnerUuid = user.Uuid;
+                                node.OwnerId = user.Id;
+                                node.OwnerUuid = null;
                                 Console.WriteLine($"Set user {username} as owner of node {nodename} in group {groupEntry.Key}.");
                             }
-                            else if (node.OwnerUuid == user.Uuid)
+                            else if (node.OwnerId == user.Id)
                             {
                                 Console.WriteLine($"User {username} already is the owner of node {nodename} in group {groupEntry.Key}.");
                             }
@@ -1040,8 +1048,9 @@ namespace ShadowsocksUriGenerator.CLI
                         }
                         else
                         {
-                            if (node.OwnerUuid == user.Uuid)
+                            if (node.OwnerId == user.Id)
                             {
+                                node.OwnerId = null;
                                 node.OwnerUuid = null;
                                 Console.WriteLine($"Disowned node {nodename} in group {groupEntry.Key}.");
                             }
@@ -1089,9 +1098,10 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int PrintOwnedGroups(Users users, Nodes nodes, string username)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             if (users.UserDict.TryGetValue(username, out var user))
             {
-                var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerUuid == user.Uuid);
+                var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerId == user.Id);
 
                 Console.WriteLine($"Owned Groups: {ownedGroupEntries.Count()}");
 
@@ -1135,6 +1145,7 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int PrintOwnedNodes(Users users, Nodes nodes, string username, string[] groups)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             if (users.UserDict.TryGetValue(username, out var user))
             {
                 var totalCount = 0;
@@ -1144,7 +1155,7 @@ namespace ShadowsocksUriGenerator.CLI
                     if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
                         continue;
 
-                    var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerUuid == user.Uuid);
+                    var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerId == user.Id);
 
                     if (ownedNodeEntries.Any())
                     {

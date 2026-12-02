@@ -49,7 +49,7 @@ public class SnapshotStoreTests
         await Assert.That(loaded.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("password");
         await Assert.That(loaded.Users.UserDict["alice"].Memberships["alpha"].BytesRemaining).IsEqualTo(17UL);
         var loadedGroup = loaded.Nodes.Groups["alpha"];
-        await Assert.That(loadedGroup.OwnerUuid).IsEqualTo("user-id");
+        await Assert.That(loadedGroup.OwnerId).IsEqualTo(1);
         await Assert.That(loadedGroup.NodeDict["node"].Tags).IsEquivalentTo(new[] { "tag", "tag" });
         await Assert.That(loadedGroup.NodeDict["node"].IdentityPSKs).IsEquivalentTo(new[] { "one", "two" });
         await Assert.That(loadedGroup.OutlineApiKey!.CertSha256).IsEqualTo("cert");
@@ -129,26 +129,27 @@ public class SnapshotStoreTests
         var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         using var original = await store.LoadAsync();
-        await store.SaveAsync(original, new BotData { BotToken = "token", ChatAssociations = new() { [123] = "user-id" } });
+        original.Users.AddUser("alice"); original.Users.AddUser("bob"); original.Users.AddUser("charlie");
+        await store.SaveAsync(original, new BotData { BotToken = "token", ChatAssociations = new() { [123] = 1 } });
         using var current = await store.LoadAsync();
         using var stale = await store.LoadAsync();
-        current.Bot!.ChatAssociations[456] = "another-user";
+        current.Bot!.ChatAssociations[456] = 2;
         await store.SaveAsync(current);
         stale.Bot!.ChatAssociations.Clear();
 
         await Assert.That(() => store.SaveAsync(stale)).Throws<DbUpdateConcurrencyException>();
         using var result = await store.LoadAsync();
         await Assert.That(result.Bot!.BotToken).IsEqualTo("token");
-        await Assert.That(result.Bot.ChatAssociations[123]).IsEqualTo("user-id");
-        await Assert.That(result.Bot.ChatAssociations[456]).IsEqualTo("another-user");
+        await Assert.That(result.Bot.ChatAssociations[123]).IsEqualTo(1);
+        await Assert.That(result.Bot.ChatAssociations[456]).IsEqualTo(2);
         await Assert.That(result.Revision).IsEqualTo(2);
         result.Bot.BotToken = "updated-token";
         result.Bot.ChatAssociations.Remove(123);
-        result.Bot.ChatAssociations[456] = "changed-user";
+        result.Bot.ChatAssociations[456] = 3;
         await store.SaveAsync(result);
         using var updated = await store.LoadAsync();
         await Assert.That(updated.Bot!.BotToken).IsEqualTo("updated-token");
         await Assert.That(updated.Bot.ChatAssociations.ContainsKey(123)).IsFalse();
-        await Assert.That(updated.Bot.ChatAssociations[456]).IsEqualTo("changed-user");
+        await Assert.That(updated.Bot.ChatAssociations[456]).IsEqualTo(3);
     }
 }
