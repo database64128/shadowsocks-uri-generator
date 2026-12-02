@@ -213,9 +213,8 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                 Remove(directory, userUuids);
             }
             else
-                foreach (var username in usernames)
-                    if (users.UserDict.TryGetValue(username, out var user))
-                        Remove(directory, user.Uuid);
+                Remove(directory, usernames.Where(users.UserDict.ContainsKey)
+                    .Select(username => users.UserDict[username].Uuid).ToArray());
         }
 
         /// <summary>
@@ -236,7 +235,8 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                 var path = $"{directory}/{uuid}";
                 if (Directory.Exists(path))
                     Directory.Delete(path, true);
-                File.Delete($"{path}.json");
+                if (File.Exists($"{path}.json"))
+                    File.Delete($"{path}.json");
             }
             if (hasUnsafeIds)
                 throw new InvalidDataException("Cannot remove static output for an unsafe user ID.");
