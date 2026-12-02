@@ -3,7 +3,6 @@ using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.Text;
 
-var sqliteOption = new Option<bool>("--sqlite") { Description = "Use SQLite (the default backend).", Recursive = true };
 var botTokenOption = new Option<string?>("--bot-token")
 {
     Description = "Telegram bot token.",
@@ -69,7 +68,6 @@ var configCommand = new Command("config", "Print or change bot config.")
 
 var rootCommand = new RootCommand("A Telegram bot for user interactions with Shadowsocks URI Generator.")
         {
-            sqliteOption,
             configCommand,
         };
 

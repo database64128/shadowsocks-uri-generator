@@ -208,16 +208,16 @@ files. SQLite uses WAL mode; store the database on a local filesystem, and use
 SQLite's online backup API or stop all writers and close connections before copying
 it. A live `data.db` copy alone may omit committed changes in `data.db-wal`.
 WAL permits readers alongside a writer, but SQLite still serializes writers.
-The main CLI now uses SQLite by default; `--sqlite` remains accepted for
-compatibility. The old CLI `service` command no longer runs scheduled work: stop
-any old CLI service before enabling `ScheduledTasks:Enabled` on the SQLite server.
+The main CLI uses SQLite by default. The old CLI `service` command no longer
+runs scheduled work: stop any old CLI service before enabling
+`ScheduledTasks:Enabled` on the SQLite server.
 User removal clears database ownership and Telegram associations; user rename,
 group pull/deploy, and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
 
-The Telegram configuration CLI also uses SQLite by default and retains `--sqlite`
-as a compatibility option; updates preserve chat associations. EF Core does not
-support Native AOT or trimming for these executables.
+The Telegram configuration CLI also uses SQLite by default; updates preserve
+chat associations. EF Core does not support Native AOT or trimming for these
+executables.
 
 Place the migrated `data.db` in the working directory shared by the server and
 CLIs. Check the working directory before starting any executable: an empty
