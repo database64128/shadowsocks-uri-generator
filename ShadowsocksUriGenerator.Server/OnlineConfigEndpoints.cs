@@ -5,7 +5,7 @@ using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
-namespace ShadowsocksUriGenerator.Server.Handlers;
+namespace ShadowsocksUriGenerator.Server;
 
 public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints> logger, OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson)
 {

@@ -4,7 +4,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
@@ -25,6 +24,7 @@ builder.Services.Configure<JsonOptions>(options =>
     options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
     options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
     options.SerializerOptions.IgnoreReadOnlyProperties = true;
+    // Generated metadata must precede ASP.NET Core's reflection fallback.
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
 });

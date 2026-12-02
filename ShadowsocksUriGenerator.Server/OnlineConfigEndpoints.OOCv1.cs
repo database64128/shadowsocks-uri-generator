@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 
-namespace ShadowsocksUriGenerator.Server.Handlers;
+namespace ShadowsocksUriGenerator.Server;
 
 public sealed partial class OnlineConfigEndpoints
 {
