@@ -307,7 +307,7 @@ public sealed class SSMv1Server
         // Add tasks to delete server users that are not in the local group.
         // While here, create a dictionary of server users for later use.
         ReadOnlySpan<SSMv1UserInfo> serverUsers = serverUserList is not null ? serverUserList.Users : [];
-        Dictionary<string, string> serverUserPSKByUsername = new(serverUsers.Length);
+        Dictionary<string, string> serverUserPSKByUsername = [with(serverUsers.Length)];
         foreach (SSMv1UserInfo serverUser in serverUsers)
         {
             if (memberInfoByUsername.ContainsKey(serverUser.Username))

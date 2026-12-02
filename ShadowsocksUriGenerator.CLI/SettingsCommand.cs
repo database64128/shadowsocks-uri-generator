@@ -67,8 +67,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool? serviceDeployToServers,
             bool? serviceGenerateOnlineConfig,
             bool? serviceRegenerateOnlineConfig,
-            CancellationToken cancellationToken = default,
-            SnapshotStore? store = null)
+            SnapshotStore? store = null,
+            CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) =>
