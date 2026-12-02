@@ -8,7 +8,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -21,11 +21,29 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         else
+            await UpgradeAsync(cancellationToken);
+    }
+
+    /// <summary>Upgrades an existing database under a serialized transaction.</summary>
+    public async Task UpgradeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var revision = await db.Revisions.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken)
+            ?? throw new InvalidDataException("The SQLite database is missing its storage revision.");
+        if (revision.SchemaVersion == 1)
         {
-            var revision = await db.Revisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken)
-                ?? throw new InvalidDataException("The SQLite database is missing its storage revision.");
-            ValidateSchema(revision.SchemaVersion);
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "ManagementTokens" ("UserUuid" TEXT NOT NULL, "Name" TEXT NOT NULL, "Hash" TEXT NOT NULL, CONSTRAINT "PK_ManagementTokens" PRIMARY KEY ("UserUuid", "Name"), CONSTRAINT "CK_ManagementTokens_Hash" CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'));
+                CREATE UNIQUE INDEX "IX_ManagementTokens_Hash" ON "ManagementTokens" ("Hash");
+                CREATE TABLE "TelegramApprovals" ("TelegramUserId" INTEGER NOT NULL CONSTRAINT "PK_TelegramApprovals" PRIMARY KEY, "UserUuid" TEXT NOT NULL);
+                """, cancellationToken);
+            revision.SchemaVersion = CurrentSchemaVersion;
+            await db.SaveChangesAsync(cancellationToken);
         }
+        else
+            ValidateSchema(revision.SchemaVersion);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<StorageSnapshot> LoadAsync(CancellationToken cancellationToken = default)
@@ -49,6 +67,20 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         }
     }
 
+    internal async Task<TResult> ExecuteReadTransactionAsync<TResult>(Func<StorageContext, StorageSnapshot, CancellationToken, Task<TResult>> action, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var sqliteTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(sqliteTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
+        using var snapshot = await LoadCoreAsync(db, cancellationToken);
+        var result = await action(db, snapshot, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
     /// <summary>
     /// Executes one mutation under a SQLite write transaction, serializing it with other writers.
     /// The callback is not retried and must not retain or dispose the snapshot. External effects
@@ -61,15 +93,22 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
     }
 
     /// <summary>Executes a serialized mutation, saving only when the callback reports a change.</summary>
-    public async Task<TResult> ExecuteWriteIfChangedAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<(TResult Result, bool Changed)>> action, CancellationToken cancellationToken = default)
+    public Task<TResult> ExecuteWriteIfChangedAsync<TResult>(Func<StorageSnapshot, CancellationToken, Task<(TResult Result, bool Changed)>> action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
+        return ExecuteTransactionAsync((_, snapshot, token) => action(snapshot, token), cancellationToken);
+    }
+
+    internal async Task<TResult> ExecuteTransactionAsync<TResult>(Func<StorageContext, StorageSnapshot, CancellationToken, Task<(TResult Result, bool Changed)>> action, CancellationToken cancellationToken = default)
+    {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         using var snapshot = await LoadCoreAsync(db, cancellationToken);
-        var (result, changed) = await action(snapshot, cancellationToken);
+        var (result, changed) = await action(db, snapshot, cancellationToken);
         if (changed)
             await SaveCoreAsync(db, snapshot, snapshot.Bot, cancellationToken);
+        else
+            await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
     }
@@ -96,6 +135,11 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             users.UserDict.Add(row.Name, new User { Uuid = row.Uuid, DataLimitInBytes = row.DataLimitInBytes, PerGroupDataLimitInBytes = row.PerGroupDataLimitInBytes, BytesUsed = row.BytesUsed });
         foreach (var row in await db.Memberships.AsNoTracking().ToListAsync(cancellationToken))
             users.UserDict[row.UserName].Memberships.Add(row.GroupName, new MemberInfo(row.Method, row.Password) { DataLimitInBytes = row.DataLimitInBytes, BytesUsed = row.BytesUsed, BytesRemaining = row.BytesRemaining });
+        var userCounts = users.UserDict.Values.GroupBy(user => user.Uuid, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+        var approved = new Dictionary<long, string>();
+        foreach (var row in await db.TelegramApprovals.AsNoTracking().ToListAsync(cancellationToken))
+            if (botAssociations.TryGetValue(row.TelegramUserId, out var uuid) && row.UserUuid == uuid && userCounts.TryGetValue(uuid, out var count) && count == 1)
+                approved.Add(row.TelegramUserId, uuid);
 
         var nodes = new Nodes();
         try
@@ -141,7 +185,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             }
             foreach (var row in await db.SsmUserStats.AsNoTracking().ToListAsync(cancellationToken))
                 statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
-            return new StorageSnapshot(revision, users, nodes, settings, bot);
+            return new StorageSnapshot(revision, users, nodes, settings, bot) { ApprovedTelegramAssociations = approved };
         }
         catch
         {
@@ -173,6 +217,14 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         int updated = await db.Revisions.Where(x => x.Id == 1 && x.Revision == snapshot.Revision).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
         if (updated != 1)
             throw new DbUpdateConcurrencyException("The database changed since this snapshot was loaded.");
+        var userCounts = snapshot.Users.UserDict.Values.Where(x => x.Uuid is not null).GroupBy(x => x.Uuid, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.Count(), StringComparer.OrdinalIgnoreCase);
+        bool IsUniqueUser(string uuid) => userCounts.TryGetValue(uuid, out var count) && count == 1;
+        foreach (var token in await db.ManagementTokens.ToListAsync(cancellationToken))
+            if (!IsUniqueUser(token.UserUuid)) db.ManagementTokens.Remove(token);
+        var associations = botData?.ChatAssociations ?? await db.BotAssociations.AsNoTracking().ToDictionaryAsync(x => x.TelegramUserId, x => x.UserUuid, cancellationToken);
+        foreach (var approval in await db.TelegramApprovals.ToListAsync(cancellationToken))
+            if (!IsUniqueUser(approval.UserUuid) || !associations.TryGetValue(approval.TelegramUserId, out var associated) || associated != approval.UserUuid)
+                db.TelegramApprovals.Remove(approval);
         SnapshotMapper.AddUsers(db, snapshot.Users);
         SnapshotMapper.AddNodes(db, snapshot.Nodes);
         db.Settings.Add(SnapshotMapper.ToRecord(snapshot.Settings));

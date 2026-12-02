@@ -15,8 +15,7 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 
 var builder = WebApplication.CreateBuilder(args);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
-bool managementEnabled = builder.Configuration.GetValue<bool>("Management:Enabled");
-var managementCredentials = managementEnabled ? new ManagementCredentials(builder.Configuration.GetSection("Management")) : null;
+var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
 builder.Services.AddHttpClient();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
@@ -65,16 +64,13 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Shadowsocks URI Generator API Specifications",
         Version = "v1",
     });
-    if (managementEnabled)
+    c.AddSecurityDefinition("ManagementBearer", new OpenApiSecurityScheme
     {
-        c.AddSecurityDefinition("ManagementBearer", new OpenApiSecurityScheme
-        {
-            Type = SecuritySchemeType.Http,
-            Scheme = "bearer",
-            Description = "Owner-management token; distinct from the user ID and delivery links.",
-        });
-        c.DocumentFilter<ManagementSecurityDocumentFilter>();
-    }
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        Description = "Owner-management token; distinct from the user ID and delivery links.",
+    });
+    c.DocumentFilter<ManagementSecurityDocumentFilter>();
 
     var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
 
@@ -103,14 +99,11 @@ app.UseSwaggerUI();
 
 app.UseReDoc();
 
-if (managementEnabled)
+app.Use(async (context, next) =>
 {
-    app.Use(async (context, next) =>
-    {
-        context.Features.Set(new OriginalTransport(context.Request.IsHttps, context.Connection.RemoteIpAddress));
-        await next(context);
-    });
-}
+    context.Features.Set(new OriginalTransport(context.Request.IsHttps, context.Connection.RemoteIpAddress));
+    await next(context);
+});
 app.UseForwardedHeaders();
 app.UseRouting();
 app.Use(async (context, next) =>
@@ -140,11 +133,10 @@ app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).AddEndpointFilter<SnapshotEnd
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
-if (managementCredentials is not null)
 {
     var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
-        .WithDescription("Requires HTTPS and an administrator-provisioned management bearer token. Delivery user IDs are not management credentials.");
+        .WithDescription("Requires HTTPS and a management bearer token. Delivery user IDs are not management credentials.");
     management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401).Produces(503);
     management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);

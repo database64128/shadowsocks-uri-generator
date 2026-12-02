@@ -43,6 +43,13 @@ public class SqliteTelegramCommandTests
         Add(1, ChatType.Private, "/link alice-id");
         Add(2, ChatType.Private, "/link bob-id");
         Add(1, ChatType.Private, "/create_group {\"group\":\"alpha\"}");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+        var tokens = new ManagementTokenStore(store);
+        await Assert.That(await tokens.SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(await tokens.SetTelegramApprovalAsync(2, "bob", true)).IsEqualTo(ManagementTokenStatus.Success);
+        updates = Channel.CreateUnbounded<Update>();
+        Add(1, ChatType.Private, "/create_group {\"group\":\"alpha\"}");
         Add(2, ChatType.Private, "/delete_group {\"group\":\"alpha\"}");
         Add(1, ChatType.Private, "/create_node {\"group\":\"alpha\",\"node\":\"n\",\"details\":{\"host\":\"example.com\",\"port\":8388,\"tags\":[],\"identityPsks\":[]}}");
         Add(1, ChatType.Private, "/rename_node {\"group\":\"alpha\",\"node\":\"n\",\"name\":\"n2\"}");
@@ -50,7 +57,7 @@ public class SqliteTelegramCommandTests
         Add(1, ChatType.Private, "/delete_group {\"group\":\"alpha\"}");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
-        await Assert.That(responses.Replies).IsEquivalentTo(new[] { "This command must be used in a private chat.", "Link your account first.", "Your account is linked.", "Your account is linked.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first." });
+        await Assert.That(responses.Replies).IsEquivalentTo(new[] { "This command must be used in a private chat.", "Link your account first.", "Your account is linked. Ask the administrator to verify Telegram ID 1 before accessing your account.", "Your account is linked. Ask the administrator to verify Telegram ID 2 before accessing your account.", "Ask the administrator to verify your Telegram association first.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first." });
         using var result = await store.LoadAsync();
         await Assert.That(result.Nodes.Groups["alpha"].NodeDict["n2"].Host).IsEqualTo("example.com");
         await Assert.That(result.Bot!.ChatAssociations.ContainsKey(1)).IsFalse();

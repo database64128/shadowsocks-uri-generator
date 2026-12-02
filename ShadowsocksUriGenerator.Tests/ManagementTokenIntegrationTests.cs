@@ -16,7 +16,7 @@ public class ManagementTokenIntegrationTests
             await Assert.That(token.Length).IsEqualTo(43);
             var secret = Convert.FromBase64String(token.Replace('-', '+').Replace('_', '/') + "=");
             await Assert.That(secret.Length).IsEqualTo(32);
-            await Assert.That(Convert.ToHexString(SHA256.HashData(secret))).IsEqualTo(hash);
+            await Assert.That(Convert.ToHexStringLower(SHA256.HashData(secret))).IsEqualTo(hash);
         }
     }
 

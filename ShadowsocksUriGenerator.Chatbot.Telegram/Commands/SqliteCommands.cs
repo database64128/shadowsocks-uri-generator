@@ -25,9 +25,10 @@ public static class SqliteCommands
             else
                 reply = (await store.LinkAsync(message.From.Id, argument.Trim(), cancellationToken)) switch
                 {
-                    TelegramAssociationResult.Success => "Your account is linked.",
+                    TelegramAssociationResult.Success => $"Your account is linked. Ask the administrator to verify Telegram ID {message.From.Id} before accessing your account.",
                     TelegramAssociationResult.Disabled => "The admin has disabled Telegram association.",
                     TelegramAssociationResult.UserNotFound => "User not found.",
+                    TelegramAssociationResult.AmbiguousUser => "User ID is ambiguous; contact the administrator.",
                     TelegramAssociationResult.AlreadyLinked => "Your account is already linked. Unlink it first to change users.",
                     _ => throw new InvalidOperationException("Unexpected association result."),
                 };
@@ -57,7 +58,7 @@ public static class SqliteCommands
                 reply = "Invalid request. Supply a JSON object with the required fields.";
             else
             {
-                var result = await store.ApplyOwnedAsync(message.From.Id, (manager, userId) => command switch
+                var authorization = await store.ApplyOwnedDetailedAsync(message.From.Id, (manager, userId) => command switch
                 {
                     "create_group" => manager.CreateGroup(userId, request.Group),
                     "rename_group" when request.Name is not null => manager.RenameGroup(userId, request.Group, request.Name),
@@ -68,16 +69,23 @@ public static class SqliteCommands
                     "delete_node" when request.Node is not null => manager.DeleteNode(userId, request.Group, request.Node),
                     _ => OwnedResourceResult.InvalidInput,
                 }, cancellationToken);
-                reply = result switch
+                reply = authorization.Status switch
                 {
-                    null => "Link your account first.",
-                    OwnedResourceResult.Success => "Done.",
-                    OwnedResourceResult.InvalidInput => "Invalid resource name or node details.",
-                    OwnedResourceResult.UserNotFound => "Your linked user no longer exists.",
-                    OwnedResourceResult.NotFound => "Resource not found.",
-                    OwnedResourceResult.Forbidden => "You do not own this resource.",
-                    OwnedResourceResult.Conflict => "The resource conflicts with existing data or cannot be modified safely.",
-                    _ => throw new InvalidOperationException("Unexpected ownership result."),
+                    ManagementTokenStatus.NotLinked => "Link your account first.",
+                    ManagementTokenStatus.Unapproved => "Ask the administrator to verify your Telegram association first.",
+                    ManagementTokenStatus.UserNotFound or ManagementTokenStatus.AmbiguousUser => "Your linked user does not exist or is ambiguous; contact the administrator.",
+                    ManagementTokenStatus.Success => authorization.Value switch
+                    {
+                        null => throw new InvalidOperationException("Missing ownership result."),
+                        OwnedResourceResult.Success => "Done.",
+                        OwnedResourceResult.InvalidInput => "Invalid resource name or node details.",
+                        OwnedResourceResult.UserNotFound => "Your linked user no longer exists.",
+                        OwnedResourceResult.NotFound => "Resource not found.",
+                        OwnedResourceResult.Forbidden => "You do not own this resource.",
+                        OwnedResourceResult.Conflict => "The resource conflicts with existing data or cannot be modified safely.",
+                        _ => throw new InvalidOperationException("Unexpected ownership result."),
+                    },
+                    _ => throw new InvalidOperationException("Unexpected authorization result."),
                 };
             }
         }

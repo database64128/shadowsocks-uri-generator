@@ -28,6 +28,7 @@ public class SqliteWebhookBotTests
             snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = "alice-id" } };
             await store.SaveAsync(snapshot);
         }
+        await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -70,6 +71,7 @@ public class SqliteWebhookBotTests
             snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = "alice-id" } };
             await store.SaveAsync(snapshot);
         }
+        await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();

@@ -27,6 +27,7 @@ public static class ApplicationDatabase
         var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
         if (File.Exists(databasePath))
         {
+            await store.UpgradeAsync(cancellationToken);
             using var snapshot = await store.LoadAsync(cancellationToken);
             await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
             return store;
