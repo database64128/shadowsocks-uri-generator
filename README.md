@@ -196,9 +196,10 @@ $ ss-uri-gen-rescue restore-db --online-config-dir /path/to/online/config --data
 Recovery from online config is incomplete: settings and Telegram configuration are
 not included, and some server metadata and ownership information cannot be recovered.
 Both commands refuse to overwrite a database. Keep independent backups. Imported
-legacy names remain available for repair, but static file generation rejects unsafe
-or case-colliding paths; rename affected groups or repair invalid user IDs before
-generating files. New group names must be safe file components.
+legacy names remain available for repair. Static file generation skips unsafe
+or case-colliding paths and reports an error while generating other files; rename
+affected groups or repair invalid user IDs to restore the skipped outputs. New
+group names must be safe file components.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. SQLite uses WAL mode; store the database on a local filesystem, and use

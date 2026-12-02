@@ -303,10 +303,15 @@ namespace ShadowsocksUriGenerator.Tests
                 await Assert.That(error).Contains("unsafe or conflicting");
                 await Assert.That(Directory.GetFileSystemEntries(directory).Length).IsEqualTo(0);
                 await Assert.That(() => SIP008StaticGen.Remove(directory, "../escape")).Throws<InvalidDataException>();
-                configs = new() { ["safe/Alpha"] = new(), ["safe/alpha"] = new() };
+                configs = new() { ["safe/Alpha"] = new(), ["safe/alpha"] = new(), ["safe/good"] = new(), ["safe"] = new() };
                 error = await SIP008StaticGen.SaveOutputAsync(configs, settings);
                 await Assert.That(error).Contains("unsafe or conflicting");
-                await Assert.That(Directory.GetFileSystemEntries(directory).Length).IsEqualTo(0);
+                await Assert.That(File.Exists(Path.Combine(directory, "safe.json"))).IsTrue();
+                await Assert.That(File.Exists(Path.Combine(directory, "safe", "good.json"))).IsTrue();
+                await Assert.That(File.Exists(Path.Combine(directory, "safe", "alpha.json"))).IsFalse();
+                await Assert.That(() => SIP008StaticGen.Remove(directory, "../escape", "safe")).Throws<InvalidDataException>();
+                await Assert.That(File.Exists(Path.Combine(directory, "safe.json"))).IsFalse();
+                await Assert.That(Directory.Exists(Path.Combine(directory, "safe"))).IsFalse();
                 using var nodes = new Nodes();
                 await Assert.That(nodes.AddGroup("../escape")).IsEqualTo(2);
                 await Assert.That(nodes.AddGroup("good")).IsEqualTo(0);
