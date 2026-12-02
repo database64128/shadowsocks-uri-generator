@@ -120,26 +120,27 @@ app.Use(async (context, next) =>
         app.Logger.LogInformation("HTTP {Method} {Route} returned {StatusCode} in {ElapsedMs} ms.", context.Request.Method, route, status, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
     }
 });
+app.UseMiddleware<DatabaseBusyMiddleware>();
 
 var ooc = ActivatorUtilities.CreateInstance<OOCv1Controller>(app.Services);
 var sip008 = ActivatorUtilities.CreateInstance<SIP008Controller>(app.Services);
 var shadowsocksGo = ActivatorUtilities.CreateInstance<ShadowsocksGoClientConfigController>(app.Services);
 var singBox = ActivatorUtilities.CreateInstance<SingBoxOutboundConfigController>(app.Services);
-app.MapGet("/ooc/v1/{id}", ooc.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
-app.MapGet("/sip008/{id}", sip008.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
-app.MapGet("/shadowsocks-go/clients/{id}", shadowsocksGo.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
-app.MapGet("/sing-box/outbounds/{id}", singBox.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain");
+app.MapGet("/ooc/v1/{id}", ooc.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sip008/{id}", sip008.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/shadowsocks-go/clients/{id}", shadowsocksGo.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sing-box/outbounds/{id}", singBox.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
 if (managementCredentials is not null)
 {
     var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
         .WithDescription("Requires HTTPS and an administrator-provisioned management bearer token. Delivery user IDs are not management credentials.");
-    management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401);
+    management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401).Produces(503);
     management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapDelete("/groups/{group}", owned.DeleteGroup).WithSummary("Delete an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
-    management.MapGet("/nodes", (Delegate)owned.ListNodes).WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401);
+    management.MapGet("/nodes", (Delegate)owned.ListNodes).WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401).Produces(503);
     management.MapPost("/groups/{group}/nodes/{node}", owned.CreateNode).WithSummary("Create a node in an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapPut("/groups/{group}/nodes/{node}", owned.UpdateNode).WithSummary("Update an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapPatch("/groups/{group}/nodes/{node}", owned.RenameNode).WithSummary("Rename an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);

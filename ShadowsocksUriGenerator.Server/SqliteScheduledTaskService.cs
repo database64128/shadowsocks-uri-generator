@@ -38,12 +38,23 @@ public sealed class SqliteScheduledTaskService(SnapshotStore store, ILogger<Sqli
                 return;
             try
             {
-                await Task.Delay(delay, stoppingToken);
+                await DelayAsync(delay, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
         }
+    }
+
+    private static async Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        var maximum = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+        while (delay > maximum)
+        {
+            await Task.Delay(maximum, cancellationToken);
+            delay -= maximum;
+        }
+        await Task.Delay(delay, cancellationToken);
     }
 }

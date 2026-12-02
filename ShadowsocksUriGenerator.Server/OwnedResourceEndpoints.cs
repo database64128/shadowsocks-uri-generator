@@ -92,6 +92,7 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
         {
             LogMutation(context, userId, "database busy");
+            context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)

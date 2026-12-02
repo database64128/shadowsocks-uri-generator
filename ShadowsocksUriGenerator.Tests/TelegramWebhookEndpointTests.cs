@@ -40,8 +40,10 @@ public class TelegramWebhookEndpointTests
         await Assert.That(queue.Reader.TryPeek(out _)).IsFalse();
         var accepted = await endpoint.HandleAsync(Request(secret), CancellationToken.None);
         await Assert.That(((IStatusCodeHttpResult)accepted).StatusCode).IsEqualTo(200);
-        var full = await endpoint.HandleAsync(Request(secret), CancellationToken.None);
+        var fullRequest = Request(secret);
+        var full = await endpoint.HandleAsync(fullRequest, CancellationToken.None);
         await Assert.That(((IStatusCodeHttpResult)full).StatusCode).IsEqualTo(503);
+        await Assert.That(fullRequest.Response.Headers.RetryAfter.ToString()).IsEqualTo("30");
         var update = await queue.Reader.ReadAsync();
         await Assert.That(update.Id).IsEqualTo(42);
         await Assert.That(update.Message!.Id).IsEqualTo(17);
