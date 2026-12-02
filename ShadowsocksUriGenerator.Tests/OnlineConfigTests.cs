@@ -312,6 +312,7 @@ namespace ShadowsocksUriGenerator.Tests
                 await Assert.That(() => SIP008StaticGen.Remove(directory, "../escape", "safe")).Throws<InvalidDataException>();
                 await Assert.That(File.Exists(Path.Combine(directory, "safe.json"))).IsFalse();
                 await Assert.That(Directory.Exists(Path.Combine(directory, "safe"))).IsFalse();
+                SIP008StaticGen.Remove(Path.Combine(directory, "missing"), "safe");
                 using var nodes = new Nodes();
                 await Assert.That(nodes.AddGroup("../escape")).IsEqualTo(2);
                 await Assert.That(nodes.AddGroup("good")).IsEqualTo(0);
