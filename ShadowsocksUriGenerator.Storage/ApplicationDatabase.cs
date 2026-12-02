@@ -28,6 +28,7 @@ public static class ApplicationDatabase
         if (File.Exists(databasePath))
         {
             using var snapshot = await store.LoadAsync(cancellationToken);
+            await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
             return store;
         }
 
@@ -44,6 +45,7 @@ public static class ApplicationDatabase
             // Another process may have completed initialization first. Validate its database below.
         }
         using var createdSnapshot = await store.LoadAsync(cancellationToken);
+        await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
         return store;
     }
 }

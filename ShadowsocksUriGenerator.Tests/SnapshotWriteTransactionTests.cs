@@ -39,6 +39,38 @@ public class SnapshotWriteTransactionTests
     }
 
     [Test]
+    public async Task WalAllowsWriterCommitWhileReaderHoldsSnapshot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-wal-reader-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var connectionString = new SqliteConnectionStringBuilder { DataSource = Path.Combine(directory, "data.db"), Pooling = false, DefaultTimeout = 1 }.ToString();
+            await using var readerConnection = new SqliteConnection(connectionString);
+            await readerConnection.OpenAsync();
+            using var transaction = readerConnection.BeginTransaction(deferred: true);
+            await using var command = readerConnection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT Revision FROM Revisions WHERE Id = 1";
+            await Assert.That((long)(await command.ExecuteScalarAsync())!).IsEqualTo(0L);
+            await store.ExecuteWriteAsync((snapshot, _) =>
+            {
+                snapshot.Users.AddUser("alice");
+                return Task.FromResult(true);
+            }).WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.That((long)(await command.ExecuteScalarAsync())!).IsEqualTo(0L);
+            transaction.Commit();
+            using var latest = await store.LoadAsync();
+            await Assert.That(latest.Users.UserDict.ContainsKey("alice")).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task WriteTransactionExcludesOtherConnectionsBeforeCallback()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-transaction-{Guid.NewGuid():N}");

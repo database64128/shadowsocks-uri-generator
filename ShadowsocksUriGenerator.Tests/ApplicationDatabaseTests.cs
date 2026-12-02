@@ -73,6 +73,46 @@ public class ApplicationDatabaseTests
     }
 
     [Test]
+    public async Task NewAndExistingDatabasesUseWalAndPreserveData()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-wal-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await NewDatabase.CreateAsync(path, async (store, token) =>
+            {
+                await store.ExecuteWriteAsync((snapshot, _) =>
+                {
+                    snapshot.Users.AddUser("imported");
+                    return Task.FromResult(true);
+                }, token);
+            });
+            await using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA journal_mode";
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("wal");
+                command.CommandText = "PRAGMA journal_mode=DELETE";
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("delete");
+            }
+            var reopened = await ApplicationDatabase.OpenAsync(root);
+            using var loaded = await reopened.LoadAsync();
+            await Assert.That(loaded.Users.UserDict.ContainsKey("imported")).IsTrue();
+            await using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
+            await verify.OpenAsync();
+            await using var mode = verify.CreateCommand();
+            mode.CommandText = "PRAGMA journal_mode";
+            await Assert.That((string)(await mode.ExecuteScalarAsync())!).IsEqualTo("wal");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task FailedImportNeverPublishesInitializedDatabase()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
