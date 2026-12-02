@@ -32,13 +32,13 @@ public class OnlineConfigDataContractResolverTests
         var appended = new JsonOptions().SerializerOptions;
         appended.TypeInfoResolverChain.Add(OnlineConfigCamelCaseJsonSerializerContext.Default);
         appended.TypeInfoResolverChain.Add(OnlineConfigSnakeCaseJsonSerializerContext.Default);
-        var appendedInfo = appended.GetTypeInfo(typeof(SIP008Config));
+        var appendedInfo = appended.GetTypeInfo<SIP008Config>();
         await Assert.That(appendedInfo.OriginatingResolver).IsNotEqualTo(OnlineConfigSnakeCaseJsonSerializerContext.Default);
 
         var prepended = new JsonOptions().SerializerOptions;
         prepended.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
         prepended.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
-        var generatedInfo = prepended.GetTypeInfo(typeof(SIP008Config));
+        var generatedInfo = prepended.GetTypeInfo<SIP008Config>();
         await Assert.That(generatedInfo.OriginatingResolver).IsEqualTo(OnlineConfigSnakeCaseJsonSerializerContext.Default);
         var value = new SIP008Config { BytesUsed = 42 };
         var commonJson = JsonSerializer.Serialize(value, prepended);

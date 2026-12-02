@@ -81,7 +81,7 @@ namespace ShadowsocksUriGenerator.Data
         }
 
         /// <summary>Rotates a user's delivery secret after removing static files addressed by the old secret.</summary>
-        public string? RotateDeliverySecret(string username, global::ShadowsocksUriGenerator.Settings settings)
+        public string? RotateDeliverySecret(string username, Settings settings)
         {
             ArgumentNullException.ThrowIfNull(settings);
             return UserDict.TryGetValue(username, out var user) ? user.RotateDeliverySecret(settings.OnlineConfigOutputDirectory) : null;

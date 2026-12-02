@@ -91,7 +91,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         {
             using var snapshot = await store.LoadAsync(cancellationToken);
             var config = BotConfig.FromDatabase(snapshot.Bot);
-            config.ChatAssociations = new Dictionary<long, string>(snapshot.ApprovedTelegramAssociations);
+            config.ChatAssociations = [with(snapshot.ApprovedTelegramAssociations)];
             var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {

@@ -209,8 +209,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig
                 Remove(directory, userUuids);
             }
             else
-                Remove(directory, usernames.Where(users.UserDict.ContainsKey)
-                    .Select(username => users.UserDict[username].DeliverySecret).ToArray());
+                Remove(directory, [.. usernames.Where(users.UserDict.ContainsKey).Select(username => users.UserDict[username].DeliverySecret)]);
         }
 
         /// <summary>

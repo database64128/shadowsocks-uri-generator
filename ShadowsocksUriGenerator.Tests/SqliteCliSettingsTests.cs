@@ -12,8 +12,8 @@ public class SqliteCliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var set = await Run(directory, ["settings", "set", "--service-run-interval-secs", "42", "--api-server-base-url", "https://example.com"]);
-            await Assert.That(set.ExitCode).IsEqualTo(0);
+            var (ExitCode, Output) = await Run(directory, ["settings", "set", "--service-run-interval-secs", "42", "--api-server-base-url", "https://example.com"]);
+            await Assert.That(ExitCode).IsEqualTo(0);
             var get = await Run(directory, ["settings", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("https://example.com");
@@ -63,8 +63,8 @@ public class SqliteCliSettingsTests
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
             var added = await Task.WhenAll(Run(directory, ["user", "add", "alice"]), Run(directory, ["user", "add", "bob"]));
-            foreach (var result in added)
-                await Assert.That(result.ExitCode).IsEqualTo(0);
+            foreach (var (ExitCode, Output) in added)
+                await Assert.That(ExitCode).IsEqualTo(0);
             var list = await Run(directory, ["user", "list", "--names-only"]);
             await Assert.That(list.ExitCode).IsEqualTo(0);
             await Assert.That(list.Output).Contains("alice");
@@ -277,9 +277,9 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["user", "own-nodes", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             using (var ownedAgain = await store.LoadAsync())
                 await Assert.That(ownedAgain.Nodes.Groups["beta"].NodeDict["two"].OwnerId).IsEqualTo(ownedAgain.Users.UserDict["alice"].Id);
-            var ownedNodes = await Run(directory, ["user", "list-owned-nodes", "alice"]);
-            await Assert.That(ownedNodes.ExitCode).IsEqualTo(0);
-            await Assert.That(ownedNodes.Output).Contains("two");
+            var (ExitCode, Output) = await Run(directory, ["user", "list-owned-nodes", "alice"]);
+            await Assert.That(ExitCode).IsEqualTo(0);
+            await Assert.That(Output).Contains("two");
             await Assert.That((await Run(directory, ["user", "own-groups", "alice", "beta"])).ExitCode).IsEqualTo(0);
             var ownedGroups = await Run(directory, ["user", "list-owned-groups", "alice"]);
             await Assert.That(ownedGroups.ExitCode).IsEqualTo(0);
@@ -349,8 +349,8 @@ public class SqliteCliSettingsTests
             await Assert.That((await Run(directory, ["user", "add-credential", "alice", "aes-256-gcm", "password", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--host", "new.example.com", "--owner", "alice"])).ExitCode).IsEqualTo(0);
-            var nodes = await Run(directory, ["node", "list"]);
-            await Assert.That(nodes.Output).Contains("new.example.com");
+            var (ExitCode, Output) = await Run(directory, ["node", "list"]);
+            await Assert.That(Output).Contains("new.example.com");
             await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
@@ -374,9 +374,9 @@ public class SqliteCliSettingsTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), "{}");
-            var result = await Run(directory, ["settings", "get"]);
-            await Assert.That(result.ExitCode).IsNotEqualTo(0);
-            await Assert.That(result.Output).Contains("migrate-json");
+            var (ExitCode, Output) = await Run(directory, ["settings", "get"]);
+            await Assert.That(ExitCode).IsNotEqualTo(0);
+            await Assert.That(Output).Contains("migrate-json");
             await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
         }
         finally

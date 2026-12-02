@@ -22,8 +22,8 @@ public class SqliteBotConfigCliTests
             var results = await Task.WhenAll(
                 Run(directory, ["config", "set", "--service-name", "Example"]),
                 Run(directory, ["config", "set", "--allow-chat-association", "false"]));
-            foreach (var result in results)
-                await Assert.That(result.ExitCode).IsEqualTo(0);
+            foreach (var (ExitCode, Output) in results)
+                await Assert.That(ExitCode).IsEqualTo(0);
             var get = await Run(directory, ["config", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("Example");
@@ -48,9 +48,9 @@ public class SqliteBotConfigCliTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), "{}");
-            var result = await Run(directory, ["config", "get"]);
-            await Assert.That(result.ExitCode).IsNotEqualTo(0);
-            await Assert.That(result.Output).Contains("migrate-json");
+            var (ExitCode, Output) = await Run(directory, ["config", "get"]);
+            await Assert.That(ExitCode).IsNotEqualTo(0);
+            await Assert.That(Output).Contains("migrate-json");
             await Assert.That(File.Exists(Path.Combine(directory, "data.db"))).IsFalse();
         }
         finally

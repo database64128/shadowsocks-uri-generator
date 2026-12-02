@@ -20,8 +20,8 @@ public class JsonMigrationIntegrationTests
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), usersJson);
             await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), nodesJson);
             await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), botJson);
-            var first = await RunMigration(directory, database);
-            await Assert.That(first.exitCode).IsEqualTo(0);
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(0);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Users.json"))).IsEqualTo(usersJson);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Nodes.json"))).IsEqualTo(nodesJson);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"))).IsEqualTo(botJson);
@@ -64,10 +64,10 @@ public class JsonMigrationIntegrationTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":3,"Users":{"alice":{"Uuid":"private-secret"},"bob":{"Uuid":"PRIVATE-SECRET"}}}""");
-            var result = await RunMigration(directory, database);
-            await Assert.That(result.exitCode).IsNotEqualTo(0);
-            await Assert.That(result.output.Contains("multiple users", StringComparison.OrdinalIgnoreCase)).IsTrue();
-            await Assert.That(result.output.Contains("private-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsNotEqualTo(0);
+            await Assert.That(output.Contains("multiple users", StringComparison.OrdinalIgnoreCase)).IsTrue();
+            await Assert.That(output.Contains("private-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
             await Assert.That(File.Exists(database)).IsFalse();
         }
         finally
@@ -85,9 +85,9 @@ public class JsonMigrationIntegrationTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":999,"Users":{}}""");
-            var result = await RunMigration(directory, database);
-            await Assert.That(result.exitCode).IsNotEqualTo(0);
-            await Assert.That(result.output).Contains("Unsupported users version 999");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsNotEqualTo(0);
+            await Assert.That(output).Contains("Unsupported users version 999");
             await Assert.That(File.Exists(database)).IsFalse();
         }
         finally

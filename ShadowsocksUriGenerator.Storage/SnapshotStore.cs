@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.SSMv1;
+using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -140,7 +141,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             """, cancellationToken);
     }
 
-    private static async Task<List<T>> ReadRowsAsync<T>(StorageContext db, string sql, Func<System.Data.Common.DbDataReader, T> map, CancellationToken cancellationToken)
+    private static async Task<List<T>> ReadRowsAsync<T>(StorageContext db, string sql, Func<DbDataReader, T> map, CancellationToken cancellationToken)
     {
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
@@ -402,7 +403,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         object?[] Key(TEntity entity)
         {
             var values = db.Entry(entity).CurrentValues;
-            return keyProperties.Select(property => values[property.Name]).ToArray();
+            return [.. keyProperties.Select(property => values[property.Name])];
         }
 
         var desired = db.ChangeTracker.Entries<TEntity>()

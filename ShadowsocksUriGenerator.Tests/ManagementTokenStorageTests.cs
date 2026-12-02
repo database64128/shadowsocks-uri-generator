@@ -57,7 +57,7 @@ public class ManagementTokenStorageTests
         await Assert.That(await tokens.CreateAsync("bob", "two", HashA)).IsEqualTo(ManagementTokenStatus.DuplicateHash);
         var reopened = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
         var persisted = new ManagementTokenStore(reopened);
-        await Assert.That((await persisted.ListAsync("alice")).Value!).IsEquivalentTo(new[] { "one" });
+        await Assert.That((await persisted.ListAsync("alice")).Value!).IsEquivalentTo(["one"]);
         await Assert.That((await persisted.ExecuteAuthorizedAsync(HashA, (_, user, _) => Task.FromResult((user, false)))).Value).IsEqualTo("alice");
         await Assert.That(await persisted.RevokeAsync("alice", "one")).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await persisted.RevokeAsync("alice", "one")).IsEqualTo(ManagementTokenStatus.TokenNotFound);
@@ -112,7 +112,7 @@ public class ManagementTokenStorageTests
             snapshot.Users.UserDict.Add("renamed", alice);
             return Task.FromResult(true);
         });
-        await Assert.That((await tokens.ListForTelegramAsync(42)).Value!).IsEquivalentTo(new[] { "one" });
+        await Assert.That((await tokens.ListForTelegramAsync(42)).Value!).IsEquivalentTo(["one"]);
         await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, user, _) => Task.FromResult((user, false)))).Value).IsEqualTo("renamed");
         await Assert.That(await telegram.UnlinkAsync(42)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(42, "alice-id")).IsEqualTo(TelegramAssociationResult.Success);
@@ -214,7 +214,7 @@ public class ManagementTokenStorageTests
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         stale.Users.UserDict.Remove("alice");
         await Assert.That(() => db.Store.SaveAsync(stale)).Throws<DbUpdateConcurrencyException>();
-        await Assert.That((await tokens.ListAsync("alice")).Value!).IsEquivalentTo(new[] { "one" });
+        await Assert.That((await tokens.ListAsync("alice")).Value!).IsEquivalentTo(["one"]);
     }
 
     [Test]

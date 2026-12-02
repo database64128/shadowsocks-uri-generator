@@ -43,7 +43,7 @@ public class SnapshotRowSynchronizationTests
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Users.UserDict["alice"].BytesUsed).IsEqualTo(7UL);
         await Assert.That(loaded.Users.UserDict["bob"].Memberships["group"].Password).IsEqualTo("password");
-        await Assert.That(loaded.Nodes.Groups["group"].NodeDict["node"].Tags).IsEquivalentTo(new[] { "tag" });
+        await Assert.That(loaded.Nodes.Groups["group"].NodeDict["node"].Tags).IsEquivalentTo(["tag"]);
     }
 
     [Test]
@@ -70,7 +70,7 @@ public class SnapshotRowSynchronizationTests
         using (var renamed = await store.LoadAsync())
         {
             await Assert.That(renamed.Nodes.Groups.ContainsKey("old")).IsFalse();
-            await Assert.That(renamed.Nodes.Groups["new"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(new[] { "psk" });
+            await Assert.That(renamed.Nodes.Groups["new"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(["psk"]);
             await Assert.That(renamed.Users.UserDict["alice"].Memberships["new"].Password).IsEqualTo("password");
             await Assert.That(new OwnedResourceManager(renamed.Users, renamed.Nodes).DeleteGroup("alice-id", "new")).IsEqualTo(OwnedResourceResult.Success);
             await store.SaveAsync(renamed);

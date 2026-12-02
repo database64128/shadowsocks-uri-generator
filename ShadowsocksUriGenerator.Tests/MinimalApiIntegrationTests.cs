@@ -80,7 +80,7 @@ public class MinimalApiIntegrationTests
                 foreach (var (route, parameters) in new[]
                 {
                     ("/shadowsocks-go/clients/{id}", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
-                    ("/sing-box/outbounds/{id}", new[] { "noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment" })
+                    ("/sing-box/outbounds/{id}", ["noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment"])
                 })
                 {
                     var documented = swagger.RootElement.GetProperty("paths").GetProperty(route).GetProperty("get").GetProperty("parameters");
@@ -159,7 +159,7 @@ public class MinimalApiIntegrationTests
             foreach (var (route, parameters) in new[]
             {
                 ("shadowsocks-go/clients", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
-                ("sing-box/outbounds", new[] { "noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment" })
+                ("sing-box/outbounds", ["noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment"])
             })
             {
                 foreach (var parameter in parameters)

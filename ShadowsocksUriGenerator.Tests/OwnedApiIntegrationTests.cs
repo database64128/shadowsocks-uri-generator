@@ -1,6 +1,7 @@
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
+using System.Buffers.Text;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -156,7 +157,7 @@ public class OwnedApiIntegrationTests
     private static (string token, string hash) MakeToken()
     {
         var secret = RandomNumberGenerator.GetBytes(32);
-        return (Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_'), Convert.ToHexStringLower(SHA256.HashData(secret)));
+        return (Base64Url.EncodeToString(secret), Convert.ToHexStringLower(SHA256.HashData(secret)));
     }
 
     private static async Task<HttpResponseMessage> Send(HttpClient client, HttpMethod method, string path, string? token, bool https, object? body, CancellationToken cancellationToken)
