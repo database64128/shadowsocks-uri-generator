@@ -188,6 +188,7 @@ internal class Program
             serviceCommand,
             managementTokenCommand,
             managementCommand,
+            RegistrationCommands.Create(),
         };
 
         var usernameArgument = new Argument<string>("username")

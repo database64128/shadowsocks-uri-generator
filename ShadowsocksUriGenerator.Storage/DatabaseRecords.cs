@@ -5,12 +5,14 @@ public sealed class RevisionRecord
     public int Id { get; set; }
     public int SchemaVersion { get; set; }
     public long Revision { get; set; }
+    public int NextUserId { get; set; } = 1;
 }
 
 public sealed class UserRecord
 {
     public string Name { get; set; } = "";
-    public string Uuid { get; set; } = "";
+    public int Id { get; set; }
+    public string DeliverySecret { get; set; } = "";
     public ulong DataLimitInBytes { get; set; }
     public ulong PerGroupDataLimitInBytes { get; set; }
     public ulong BytesUsed { get; set; }
@@ -30,7 +32,7 @@ public sealed class MembershipRecord
 public sealed class GroupRecord
 {
     public string Name { get; set; } = "";
-    public string? OwnerUuid { get; set; }
+    public int? OwnerUserId { get; set; }
     public ulong DataLimitInBytes { get; set; }
     public ulong PerUserDataLimitInBytes { get; set; }
     public ulong BytesUsed { get; set; }
@@ -65,7 +67,7 @@ public sealed class NodeRecord
     public string? PluginOpts { get; set; }
     public string? PluginArguments { get; set; }
     public bool Deactivated { get; set; }
-    public string? OwnerUuid { get; set; }
+    public int? OwnerUserId { get; set; }
 }
 
 public sealed class NodeValueRecord
@@ -161,5 +163,5 @@ public sealed class BotSettingsRecord
 public sealed class BotAssociationRecord
 {
     public long TelegramUserId { get; set; }
-    public string UserUuid { get; set; } = "";
+    public int UserId { get; set; }
 }

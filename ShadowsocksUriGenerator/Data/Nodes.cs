@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.Utils;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -39,7 +39,7 @@ namespace ShadowsocksUriGenerator.Data
         /// Adds a new node group to the group dictionary.
         /// </summary>
         /// <param name="groupName">The group to add.</param>
-        /// <param name="ownerUuid">Optional. User UUID of the group owner.</param>
+        /// <param name="ownerId">Optional. Numeric identity of the group owner.</param>
         /// <param name="ssmv1BaseUri">Optional. SSMv1 API base URI.</param>
         /// <param name="ssmv1ServerMethod">Optional. SSMv1 server method.</param>
         /// <returns>
@@ -49,7 +49,7 @@ namespace ShadowsocksUriGenerator.Data
         /// </returns>
         public int AddGroup(
             string groupName,
-            string? ownerUuid = null,
+            int? ownerId = null,
             Uri? ssmv1BaseUri = null,
             string? ssmv1ServerMethod = null)
         {
@@ -59,7 +59,7 @@ namespace ShadowsocksUriGenerator.Data
             {
                 Group group = new()
                 {
-                    OwnerUuid = ownerUuid,
+                    OwnerId = ownerId,
                 };
 
                 if (ssmv1BaseUri is not null)
@@ -82,6 +82,14 @@ namespace ShadowsocksUriGenerator.Data
             {
                 return 1;
             }
+        }
+
+        public int AddGroup(string groupName, string? ownerUuid, Uri? ssmv1BaseUri = null, string? ssmv1ServerMethod = null)
+        {
+            int result = AddGroup(groupName, (int?)null, ssmv1BaseUri, ssmv1ServerMethod);
+            if (result == 0)
+                Groups[groupName].OwnerUuid = ownerUuid;
+            return result;
         }
 
         /// <summary>
@@ -128,7 +136,7 @@ namespace ShadowsocksUriGenerator.Data
         /// <param name="pluginVersion">Optional. Required plugin version.</param>
         /// <param name="pluginOpts">Optional. Plugin options.</param>
         /// <param name="pluginArguments">Optional. Plugin startup arguments.</param>
-        /// <param name="ownerUuid">Optional. Node owner's user UUID.</param>
+        /// <param name="ownerId">Optional. Numeric identity of the node owner.</param>
         /// <param name="tags">Node's tags.</param>
         /// <param name="iPSKs">Node's identity PSKs.</param>
         /// <returns>
@@ -136,16 +144,18 @@ namespace ShadowsocksUriGenerator.Data
         /// -1 if a node with the same name already exists.
         /// -2 if the group doesn't exist.
         /// </returns>
+        public int AddNodeToGroupByOwnerId(string group, string node, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, int? ownerId, string[] tags, string[] iPSKs)
+        {
+            if (Groups.TryGetValue(group, out var targetGroup))
+                return targetGroup.AddNodeByOwnerId(node, host, port, plugin, pluginVersion, pluginOpts, pluginArguments, ownerId, tags, iPSKs);
+            return -2;
+        }
+
         public int AddNodeToGroup(string group, string node, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, string? ownerUuid, string[] tags, string[] iPSKs)
         {
             if (Groups.TryGetValue(group, out var targetGroup))
-            {
                 return targetGroup.AddNode(node, host, port, plugin, pluginVersion, pluginOpts, pluginArguments, ownerUuid, tags, iPSKs);
-            }
-            else
-            {
-                return -2;
-            }
+            return -2;
         }
 
         /// <summary>

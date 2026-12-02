@@ -13,22 +13,22 @@ public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNo
 public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
     public Task<IResult> ListGroups(HttpContext context) => Read(context, (snapshot, userId) =>
-        Results.Ok(snapshot.Nodes.Groups.Where(entry => SameUser(entry.Value.OwnerUuid, userId)).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray()));
+        Results.Ok(snapshot.Nodes.Groups.Where(entry => SameUser(entry.Value.OwnerId, userId)).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray()));
 
     public Task<IResult> ListNodes(HttpContext context) => Read(context, (snapshot, userId) =>
         Results.Ok(snapshot.Nodes.Groups.SelectMany(group => group.Value.NodeDict
-            .Where(node => SameUser(node.Value.OwnerUuid, userId))
+            .Where(node => SameUser(node.Value.OwnerId, userId))
             .Select(node => new OwnedNodeView(group.Key, node.Key, node.Value.Uuid,
                 new OwnedNodeDetails(node.Value.Host, node.Value.Port, node.Value.Plugin, node.Value.PluginVersion, node.Value.PluginOpts, node.Value.PluginArguments,
                     node.Value.Deactivated, node.Value.Tags.ToArray(), node.Value.IdentityPSKs.ToArray())))).ToArray()));
 
-    private async Task<IResult> Read(HttpContext context, Func<StorageSnapshot, string, IResult> operation)
+    private async Task<IResult> Read(HttpContext context, Func<StorageSnapshot, int, IResult> operation)
     {
         var hash = credentials.GetTokenHash(context);
         if (hash is null)
             return Results.Unauthorized();
         var result = await new ManagementTokenStore(store).ReadAuthorizedAsync(hash, (snapshot, userName) =>
-            operation(snapshot, snapshot.Users.UserDict[userName].Uuid), context.RequestAborted);
+            operation(snapshot, snapshot.Users.UserDict[userName].Id), context.RequestAborted);
         return result.Status == ManagementTokenStatus.Success ? result.Value! : Results.Unauthorized();
     }
 
@@ -53,10 +53,10 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
     public Task<IResult> DeleteNode(HttpContext context, string group, string node, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.DeleteNode(userId, group, node), cancellationToken);
 
-    private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, string, OwnedResourceResult> operation, CancellationToken cancellationToken)
+    private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, int, OwnedResourceResult> operation, CancellationToken cancellationToken)
     {
         var hash = credentials.GetTokenHash(context);
-        string? userId = null;
+        int? userId = null;
         if (hash is null)
         {
             LogMutation(context, null, "unauthorized");
@@ -66,8 +66,8 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         {
             var authenticated = await new ManagementTokenStore(store).ExecuteAuthorizedAsync(hash, (snapshot, userName, _) =>
             {
-                userId = snapshot.Users.UserDict[userName].Uuid;
-                var result = operation(new OwnedResourceManager(snapshot.Users, snapshot.Nodes), userId);
+                userId = snapshot.Users.UserDict[userName].Id;
+                var result = operation(new OwnedResourceManager(snapshot.Users, snapshot.Nodes), userId.Value);
                 return Task.FromResult((result, result == OwnedResourceResult.Success));
             }, cancellationToken);
             if (authenticated.Status != ManagementTokenStatus.Success)
@@ -107,13 +107,13 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         }
     }
 
-    private void LogMutation(HttpContext context, string? userId, string result)
+    private void LogMutation(HttpContext context, int? userId, string result)
     {
-        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.ToUpperInvariant())));
+        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
         var remote = context.Features.Get<OriginalTransport>()?.RemoteAddress;
         logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
             context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);
     }
 
-    private static bool SameUser(string? left, string right) => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static bool SameUser(int? left, int right) => left == right;
 }

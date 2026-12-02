@@ -14,6 +14,8 @@ using System.Text.Json.Serialization;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 var builder = WebApplication.CreateBuilder(args);
+// Hosting request-start logs include paths, which contain delivery bearer secrets.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
 var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
 builder.Services.AddHttpClient();
@@ -133,10 +135,20 @@ app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).AddEndpointFilter<SnapshotEnd
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
+var registration = new RegistrationEndpoints(sqliteStore, managementCredentials);
+app.MapPost("/registration/v1/users", registration.Register).WithTags("Registration")
+    .WithSummary("Register a user with a single-use registration token")
+    .WithDescription("Requires HTTPS. The response contains a newly generated management token shown only once.")
+    .Produces<RegisteredUserResponse>().Produces(400).Produces(401).Produces(409).Produces(503);
+
 {
     var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
-        .WithDescription("Requires HTTPS and a management bearer token. Delivery user IDs are not management credentials.");
+        .WithDescription("Requires HTTPS and a management bearer token. User IDs and delivery secrets are not management credentials.");
+    management.MapPost("/bot-link", registration.CreateBotLink).WithSummary("Create a single-use Telegram linking token")
+        .WithDescription("Returns a token shown once and valid for one hour. Send it only to the intended Telegram bot.").Produces<IssuedBotLinkResponse>().Produces(401).Produces(503);
+    management.MapPost("/delivery-secret/rotate", registration.RotateDeliverySecret).WithSummary("Replace the online config delivery secret")
+        .WithDescription("Invalidates existing online config links; the new secret is shown once.").Produces<DeliverySecretResponse>().Produces(401).Produces(503);
     management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401).Produces(503);
     management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);

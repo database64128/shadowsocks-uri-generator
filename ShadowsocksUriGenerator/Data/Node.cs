@@ -1,4 +1,4 @@
-﻿namespace ShadowsocksUriGenerator.Data
+namespace ShadowsocksUriGenerator.Data
 {
     /// <summary>
     /// Stores node's host and port.
@@ -23,9 +23,11 @@
         /// </summary>
         public bool Deactivated { get; set; }
 
-        /// <summary>
-        /// Gets or sets the node's owner.
-        /// </summary>
+        /// <summary>Gets or sets the node's stable numeric owner identity.</summary>
+        public int? OwnerId { get; set; }
+
+        /// <summary>Legacy delivery-secret owner reference, retained for older callers and JSON.</summary>
+
         public string? OwnerUuid { get; set; }
 
         /// <summary>

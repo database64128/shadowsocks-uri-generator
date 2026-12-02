@@ -92,9 +92,10 @@ The secret path is a **URL-generation setting**, not an access-control rule in t
 server. Configure a reverse proxy to accept that prefix and strip it before
 forwarding requests to the server's root routes, and restrict direct access to the
 server. Delivery URLs grant access to user configurations, so a secret path alone is
-not a substitute for authentication or transport security. Server logs include user
-IDs, delivery query parameters, request URLs and Telegram command text; protect log
-access because these may contain delivery links or other sensitive values.
+not a substitute for authentication or transport security. Delivery URLs contain a
+secret, not the user ID. Never expose them in proxy access logs, telemetry or error
+reports; configure the reverse proxy and ASP.NET Core logging accordingly. Protect
+existing logs and backups because they may already contain delivery credentials.
 
 ```console
 $ # Set ApiServerBaseUrl and ApiServerSecretPath.
@@ -203,8 +204,8 @@ not included, and some server metadata and ownership information cannot be recov
 Both commands refuse to overwrite a database. Keep independent backups. Imported
 legacy names remain available for repair. Static file generation skips unsafe
 or case-colliding paths and reports an error while generating other files; rename
-affected groups or repair invalid user IDs to restore the skipped outputs. New
-group names must be safe file components.
+affected groups or repair unsafe legacy delivery secrets to restore the skipped
+outputs. New group names must be safe file components.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. SQLite uses WAL mode; store the database on a local filesystem, and use
@@ -235,13 +236,39 @@ made after migration are not written back to JSON.
 
 The `/manage/v1` API uses separate bearer tokens stored as SHA-256 hashes in
 SQLite; user IDs and delivery links are not management credentials. Users can
-manage their own tokens through the bot after their Telegram association is
-verified, and administrators can manage tokens with the CLI. Multiple named
+manage their own tokens through the bot after securely linking their Telegram
+account, and administrators can manage tokens with the CLI. Multiple named
 tokens can be issued per user. Revocation takes effect without restarting the
 server. The API is always registered; with no tokens, all management requests
 are unauthorized. To restrict access further, apply network-level controls.
 
 Back up the database before upgrading; older executables cannot read the upgraded schema.
+Existing UUIDs remain valid as delivery secrets, while users receive stable numeric
+IDs. Delivery secrets are distinct from IDs and management credentials.
+
+To register, an administrator issues a single-use token from the shared database
+working directory and securely sends it to the intended user:
+
+```console
+$ ss-uri-gen registration issue
+$ ss-uri-gen registration issue --hours 48
+```
+
+Tokens expire after 24 hours by default; `--hours` accepts 1 through 168. An
+advanced user can POST `{ "username": "alice", "registrationToken": "..." }`
+to `/registration/v1/users` over HTTPS. The response includes the numeric
+`userId` and an `accessToken` shown once. The same registration token cannot be
+used again. To obtain a delivery secret without linking Telegram, authenticate
+with the access token and call `/manage/v1/delivery-secret/rotate`. Alternatively,
+in private Telegram chat use `/register alice <registration-token>`; this creates
+and links the account and shows the management token once. Do not send tokens in public chats. Telegram bot
+chats are not end-to-end encrypted. If a response is lost after registration,
+contact the administrator to issue a replacement management token via the CLI.
+
+To link an existing account, POST to `/manage/v1/bot-link` with its management
+bearer token, then send `/link <link-token>` to the bot in private. The link token
+expires after one hour and can be used once; it is not the management token.
+Unlink an existing association before changing users.
 
 For CLI administration, run these from the shared database working directory:
 
@@ -277,7 +304,7 @@ Example `appsettings.json` for a reverse proxy:
 }
 ```
 
-Management requires HTTPS. Direct TLS connections need no trusted proxy entry.
+Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
 For TLS termination at a reverse proxy, list each proxy's actual socket IP in
 `Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
 headers** and set its own `X-Forwarded-Proto` based on the client connection;
@@ -294,6 +321,15 @@ and ReDoc):
   `/manage/v1/groups/{group}` create, rename, and delete an owned group.
 - `GET /manage/v1/nodes` lists owned nodes; `POST`, `PUT`, `PATCH`, and `DELETE`
   `/manage/v1/groups/{group}/nodes/{node}` create, update, rename, and delete a node.
+- `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
+- `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
+
+Refreshing the delivery secret invalidates old dynamic URLs. Refresh clients' URLs
+using `/get_online_config_links` or the CLI. Static generated files are external
+to the database: remove any independently deployed copies and backups of old
+files, and regenerate and redeploy new files. A filesystem error or database
+failure can leave static files and database state out of sync; check both before
+retrying. The bot can refresh the secret with `/rotate_delivery` in private chat.
 
 Rename requests have JSON body `{ "name": "new-name" }`. Node create/update
 requests supply `host`, `port`, optional `plugin`, `pluginVersion`,
@@ -312,15 +348,14 @@ independent backups.
 ## Telegram Bot
 
 The Telegram bot can act as a client portal for your service. A user ID is not a
-secret and does not prove identity. Users can request an association with
-`/link <user_id>` in private chat, but the administrator must independently
-verify the Telegram account and approve the association before it grants access.
-Existing associations also need approval on upgrade; unlinking invalidates that
-approval. Verify the Telegram ID with the user through a trusted channel, not
-merely through the `/link` request. After verification, an administrator runs
-`ss-uri-gen management approve-telegram <telegram-user-id> <username>`.
+secret and does not prove identity. Users can register with an administrator-issued,
+single-use registration token in a private chat, or link an existing account using
+a single-use linking token created through the authenticated API. Registration
+through Telegram automatically links the new account. Telegram bot chats are not
+end-to-end encrypted; use the API instead if exposing the token to Telegram is not
+acceptable.
 
-In private chat, verified users can add a locally generated hash with
+In private chat, linked users can add a locally generated hash with
 `/token_add <name> <sha256>`, list their names with `/token_list`, and revoke a
 token with `/token_revoke <name>`. Bot token names cannot contain spaces. For
 convenience, `/token_generate <name> confirm` generates and stores a token and
@@ -333,7 +368,7 @@ See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandl
 
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
-Users with verified associations can manage their resources in private chats. Commands accept a JSON
+Linked users can manage their resources in private chats. Commands accept a JSON
 object following the command, so names can contain spaces. For example:
 
 ```text

@@ -6,7 +6,7 @@ public class LegacyVersionTests
 {
     [Test]
     [Arguments(-1)]
-    [Arguments(4)]
+    [Arguments(5)]
     public async Task UsersRejectUnsupportedVersions(int version)
     {
         var users = new Users { Version = version };
@@ -35,6 +35,25 @@ public class LegacyVersionTests
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    [Arguments(4)]
+    public async Task SupportedUserVersionsReachCurrentVersionWithoutChangingSecrets(int version)
+    {
+        var users = new Users { Version = version };
+        users.UserDict.Add("alice", new User { DeliverySecret = "legacy-secret" });
+        users.UpdateUsers();
+        await Assert.That(users.Version).IsEqualTo(Users.DefaultVersion);
+        await Assert.That(users.UserDict["alice"].Id).IsEqualTo(1);
+        await Assert.That(users.UserDict["alice"].DeliverySecret).IsEqualTo("legacy-secret");
+        users.UpdateUsers();
+        await Assert.That(users.UserDict["alice"].Id).IsEqualTo(1);
+        await Assert.That(users.NextUserId).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task SupportedLegacyVersionsStillUpgrade()
     {
         var users = new Users { Version = 0 };
@@ -50,6 +69,8 @@ public class LegacyVersionTests
         await Assert.That(users.Version).IsEqualTo(Users.DefaultVersion);
         await Assert.That(users.UserDict["alice"].Memberships["group"].Password).IsEqualTo("password");
         await Assert.That(users.UserDict["alice"].Credentials).IsNull();
+        await Assert.That(users.UserDict["alice"].Id).IsEqualTo(1);
+        await Assert.That(users.NextUserId).IsEqualTo(2);
         await Assert.That(nodes.Version).IsEqualTo(Nodes.DefaultVersion);
         await Assert.That(nodes.Groups["group"].NodeDict["node"].Plugin).IsNull();
         await Assert.That(nodes.Groups["group"].NodeDict["node"].PluginOpts).IsNull();

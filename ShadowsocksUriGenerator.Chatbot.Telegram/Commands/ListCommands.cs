@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Utils;
@@ -80,7 +80,7 @@ public static class ListCommands
 
             foreach (var groupEntry in dataService.NodesData.Groups)
             {
-                if ((argument is null || argument == groupEntry.Key) && (config.UsersCanSeeAllGroups || groupEntry.Value.OwnerUuid == userUuid || userEntry.Value.Value.Memberships.ContainsKey(groupEntry.Key)))
+                if ((argument is null || argument == groupEntry.Key) && (config.UsersCanSeeAllGroups || groupEntry.Value.OwnerId == userEntry.Value.Value.Id || userEntry.Value.Value.Memberships.ContainsKey(groupEntry.Key)))
                 {
                     foreach (var node in groupEntry.Value.NodeDict)
                     {
@@ -126,7 +126,7 @@ public static class ListCommands
                         replyBuilder.AppendLine($"Plugin Arguments: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginArguments)}`");
                     }
 
-                    if (node.OwnerUuid is not null && dataService.UsersData.TryGetUserById(node.OwnerUuid, out var ownerEntry))
+                    if (node.OwnerId is int nodeOwnerId && dataService.UsersData.TryGetUserById(nodeOwnerId, out var ownerEntry))
                     {
                         replyBuilder.AppendLine($"Owner: {ChatHelper.EscapeMarkdownV2Plaintext(ownerEntry.Key)}");
                     }
@@ -184,18 +184,18 @@ public static class ListCommands
         }
         else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
         {
-            string? targetUserUuid = null;
+            int? targetUserId = null;
 
             if (string.IsNullOrEmpty(argument))
             {
-                targetUserUuid = userUuid;
+                targetUserId = userEntry.Value.Value.Id;
             }
             else if (dataService.UsersData.UserDict.TryGetValue(argument, out var targetUser))
             {
-                targetUserUuid = targetUser.Uuid;
+                targetUserId = targetUser.Id;
             }
 
-            if (targetUserUuid is not null)
+            if (targetUserId is not null)
             {
                 var replyBuilder = new StringBuilder();
 
@@ -203,7 +203,7 @@ public static class ListCommands
 
                 foreach (var groupEntry in dataService.NodesData.Groups)
                 {
-                    var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerUuid == targetUserUuid);
+                    var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerId == targetUserId);
 
                     if (ownedNodeEntries.Any())
                     {
@@ -266,13 +266,13 @@ public static class ListCommands
                 // 1. Explicitly allowed by setting.
                 // 2. User is group owner.
                 // 3. User is group member.
-                if (config.UsersCanSeeAllGroups || groupEntry.Value.OwnerUuid == userUuid || userEntry.Value.Value.Memberships.ContainsKey(groupEntry.Key))
+                if (config.UsersCanSeeAllGroups || groupEntry.Value.OwnerId == userEntry.Value.Value.Id || userEntry.Value.Value.Memberships.ContainsKey(groupEntry.Key))
                 {
-                    if (groupEntry.Value.OwnerUuid == userUuid) // no need to lookup username
+                    if (groupEntry.Value.OwnerId == userEntry.Value.Value.Id) // no need to lookup username
                     {
                         tableEntries.Add((groupEntry.Key, groupEntry.Value.NodeDict.Count, userEntry.Value.Key));
                     }
-                    else if (groupEntry.Value.OwnerUuid is not null && dataService.UsersData.TryGetUserById(groupEntry.Value.OwnerUuid, out var ownerEntry))
+                    else if (groupEntry.Value.OwnerId is int groupOwnerId && dataService.UsersData.TryGetUserById(groupOwnerId, out var ownerEntry))
                     {
                         tableEntries.Add((groupEntry.Key, groupEntry.Value.NodeDict.Count, ownerEntry.Key));
                     }
@@ -343,22 +343,22 @@ public static class ListCommands
         }
         else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
         {
-            string? targetUserUuid = null;
+            int? targetUserId = null;
 
             if (string.IsNullOrEmpty(argument))
             {
-                targetUserUuid = userUuid;
+                targetUserId = userEntry.Value.Value.Id;
             }
             else if (dataService.UsersData.UserDict.TryGetValue(argument, out var targetUser))
             {
-                targetUserUuid = targetUser.Uuid;
+                targetUserId = targetUser.Id;
             }
 
-            if (targetUserUuid is not null)
+            if (targetUserId is not null)
             {
                 var replyBuilder = new StringBuilder();
 
-                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerUuid == targetUserUuid);
+                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerId == targetUserId);
 
                 replyBuilder.AppendLine($"*Owned Groups: {ownedGroupEntries.Count()}*");
 

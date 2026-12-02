@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.Utils;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -55,9 +55,11 @@ namespace ShadowsocksUriGenerator.Data
         [JsonIgnore]
         public ulong BytesRemaining => DataLimitInBytes > BytesUsed ? DataLimitInBytes - BytesUsed : 0UL;
 
-        /// <summary>
-        /// Gets or sets the group's owner.
-        /// </summary>
+        /// <summary>Gets or sets the group's stable numeric owner identity.</summary>
+        public int? OwnerId { get; set; }
+
+        /// <summary>Legacy delivery-secret owner reference, retained for older callers and JSON.</summary>
+
         public string? OwnerUuid { get; set; }
 
         /// <summary>
@@ -94,11 +96,11 @@ namespace ShadowsocksUriGenerator.Data
         /// <param name="pluginVersion">Optional. Required plugin version.</param>
         /// <param name="pluginOpts">Optional. Plugin options.</param>
         /// <param name="pluginArguments">Optional. Plugin startup arguments.</param>
-        /// <param name="ownerUuid">Optional. Node owner's user UUID.</param>
+        /// <param name="ownerId">Optional. Numeric identity of the node owner.</param>
         /// <param name="tags">Node's tags.</param>
         /// <param name="iPSKs">Node's identity PSKs.</param>
         /// <returns>0 for success. -1 for duplicated name.</returns>
-        public int AddNode(string name, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, string? ownerUuid, string[] tags, string[] iPSKs)
+        public int AddNodeByOwnerId(string name, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, int? ownerId, string[] tags, string[] iPSKs)
         {
             if (!NodeDict.ContainsKey(name))
             {
@@ -110,7 +112,7 @@ namespace ShadowsocksUriGenerator.Data
                     PluginVersion = pluginVersion,
                     PluginOpts = pluginOpts,
                     PluginArguments = pluginArguments,
-                    OwnerUuid = ownerUuid,
+                    OwnerId = ownerId,
                     Tags = [.. tags],
                     IdentityPSKs = [.. iPSKs],
                 };
@@ -123,6 +125,14 @@ namespace ShadowsocksUriGenerator.Data
             {
                 return -1;
             }
+        }
+
+        public int AddNode(string name, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, string? ownerUuid, string[] tags, string[] iPSKs)
+        {
+            int result = AddNodeByOwnerId(name, host, port, plugin, pluginVersion, pluginOpts, pluginArguments, null, tags, iPSKs);
+            if (result == 0)
+                NodeDict[name].OwnerUuid = ownerUuid;
+            return result;
         }
 
         /// <summary>

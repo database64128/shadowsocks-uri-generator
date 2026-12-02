@@ -18,21 +18,6 @@ public static class SqliteCommands
         string reply;
         if (message.Chat.Type != ChatType.Private || message.From is null || message.Chat.Id != message.From.Id)
             reply = "This command must be used in a private chat.";
-        else if (command == "link")
-        {
-            if (string.IsNullOrWhiteSpace(argument))
-                reply = "Provide your user ID after the command.";
-            else
-                reply = (await store.LinkAsync(message.From.Id, argument.Trim(), cancellationToken)) switch
-                {
-                    TelegramAssociationResult.Success => $"Your account is linked. Ask the administrator to verify Telegram ID {message.From.Id} before accessing your account.",
-                    TelegramAssociationResult.Disabled => "The admin has disabled Telegram association.",
-                    TelegramAssociationResult.UserNotFound => "User not found.",
-                    TelegramAssociationResult.AmbiguousUser => "User ID is ambiguous; contact the administrator.",
-                    TelegramAssociationResult.AlreadyLinked => "Your account is already linked. Unlink it first to change users.",
-                    _ => throw new InvalidOperationException("Unexpected association result."),
-                };
-        }
         else if (command == "unlink")
         {
             reply = (await store.UnlinkAsync(message.From.Id, cancellationToken)) switch

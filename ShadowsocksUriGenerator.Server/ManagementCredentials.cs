@@ -19,15 +19,27 @@ public sealed class ManagementCredentials
         }
     }
 
-    public string? GetTokenHash(HttpContext context)
+    public bool IsSecure(HttpContext context)
     {
         var transport = context.Features.Get<OriginalTransport>();
-        if (transport is null || (!transport.IsHttps && (!context.Request.IsHttps || transport.RemoteAddress is null || !_trustedProxies.Contains(Normalize(transport.RemoteAddress)))))
+        return transport is not null && (transport.IsHttps || (context.Request.IsHttps && transport.RemoteAddress is not null && _trustedProxies.Contains(Normalize(transport.RemoteAddress))));
+    }
+
+    public string? GetBearerToken(HttpContext context)
+    {
+        if (!IsSecure(context))
             return null;
         var authorization = context.Request.Headers.Authorization;
         if (authorization.Count != 1 || authorization[0] is not string header || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             return null;
-        return ManagementToken.HashBearer(header[7..]);
+        var token = header[7..];
+        return ManagementToken.HashBearer(token) is null ? null : token;
+    }
+
+    public string? GetTokenHash(HttpContext context)
+    {
+        var token = GetBearerToken(context);
+        return token is null ? null : ManagementToken.HashBearer(token);
     }
 
     private static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;

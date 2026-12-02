@@ -42,7 +42,7 @@ public abstract partial class BotService : IHostedService
         try
         {
             using var snapshot = await _store.LoadAsync(cancellationToken);
-            config = BotConfig.FromDatabase(snapshot.Bot);
+            config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
         }
         catch (Exception ex)
         {

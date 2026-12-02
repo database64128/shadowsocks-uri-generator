@@ -9,7 +9,7 @@ public class JsonMigrationIntegrationTests
     [Test]
     public async Task MigratesLegacyDocumentsWithoutOverwritingSourceOrDestination()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var usersJson = """{"Version":2,"Users":{"alice":{"Uuid":"user-id","Credentials":{"alpha":{"Method":"aes-256-gcm","Password":"test-password","BytesUsed":18446744073709551615}}}}}""";
         var nodesJson = """{"Version":1,"Groups":{"alpha":{"OwnerUuid":"user-id","Nodes":{"node":{"Uuid":"node-id","Host":"example.com","Port":8388,"Plugin":"","PluginOpts":""}}}}}""";
@@ -30,17 +30,18 @@ public class JsonMigrationIntegrationTests
             var store = await ApplicationDatabase.OpenAsync(directory);
             using (var snapshot = await store.LoadAsync())
             {
+                await Assert.That(snapshot.Users.UserDict["alice"].DeliverySecret).IsEqualTo("user-id");
                 await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
                 await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].BytesUsed).IsEqualTo(ulong.MaxValue);
                 await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node"].Plugin).IsNull();
-                await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerUuid).IsEqualTo("user-id");
+                await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
                 await Assert.That(snapshot.Bot!.BotToken).IsEqualTo("test-token");
-                await Assert.That(snapshot.Bot.ChatAssociations[123]).IsEqualTo("user-id");
+                await Assert.That(snapshot.Bot.ChatAssociations[123]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
             }
             await using (var context = new StorageContext(options))
             {
                 await Assert.That((await context.BotSettings.SingleAsync()).BotToken).IsEqualTo("test-token");
-                await Assert.That((await context.BotAssociations.SingleAsync()).UserUuid).IsEqualTo("user-id");
+                await Assert.That((await context.BotAssociations.SingleAsync()).UserId).IsEqualTo((await context.Users.SingleAsync()).Id);
             }
             var second = await RunMigration(directory, database);
             await Assert.That(second.exitCode).IsNotEqualTo(0);
@@ -55,9 +56,30 @@ public class JsonMigrationIntegrationTests
     }
 
     [Test]
+    public async Task RejectsUnreferencedDuplicateDeliverySecretsWithoutExposingThem()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":3,"Users":{"alice":{"Uuid":"private-secret"},"bob":{"Uuid":"PRIVATE-SECRET"}}}""");
+            var result = await RunMigration(directory, database);
+            await Assert.That(result.exitCode).IsNotEqualTo(0);
+            await Assert.That(result.output.Contains("multiple users", StringComparison.OrdinalIgnoreCase)).IsTrue();
+            await Assert.That(result.output.Contains("private-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(File.Exists(database)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task RejectsFutureVersionsWithoutCreatingDestination()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var database = Path.Combine(directory, "data.db");
         try

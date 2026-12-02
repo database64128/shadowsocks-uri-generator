@@ -15,7 +15,8 @@ public class SqliteBotConfigCliTests
             var store = await ApplicationDatabase.OpenAsync(directory);
             using (var snapshot = await store.LoadAsync())
             {
-                snapshot.Bot = new BotData { BotToken = "test-token", ChatAssociations = { [42] = "user-id" } };
+                snapshot.Users.AddUser("alice");
+                snapshot.Bot = new BotData { BotToken = "test-token", ChatAssociations = { [42] = 1 } };
                 await store.SaveAsync(snapshot);
             }
             var results = await Task.WhenAll(
@@ -30,7 +31,7 @@ public class SqliteBotConfigCliTests
             await Assert.That(saved.Bot!.BotToken).IsEqualTo("test-token");
             await Assert.That(saved.Bot.ServiceName).IsEqualTo("Example");
             await Assert.That(saved.Bot.AllowChatAssociation).IsFalse();
-            await Assert.That(saved.Bot.ChatAssociations[42]).IsEqualTo("user-id");
+            await Assert.That(saved.Bot.ChatAssociations[42]).IsEqualTo(1);
             await Assert.That(File.Exists(Path.Combine(directory, "TelegramBotConfig.json"))).IsFalse();
         }
         finally

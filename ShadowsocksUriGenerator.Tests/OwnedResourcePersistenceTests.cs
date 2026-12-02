@@ -58,7 +58,7 @@ public class OwnedResourcePersistenceTests
         await Assert.That(await owned.RenameGroupAsync("bob-id", "group", "new")).IsEqualTo(OwnedResourceResult.Forbidden);
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Revision).IsEqualTo(beforeRejected.Revision);
-        await Assert.That(loaded.Nodes.Groups["group"].OwnerUuid).IsEqualTo("alice-id");
+        await Assert.That(loaded.Nodes.Groups["group"].OwnerId).IsEqualTo(1);
         await Assert.That(loaded.Nodes.Groups["group"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(new[] { "psk" });
     }
 }

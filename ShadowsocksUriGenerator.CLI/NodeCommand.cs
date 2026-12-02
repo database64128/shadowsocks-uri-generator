@@ -78,11 +78,11 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int AddNode(Nodes nodes, Users? users, string group, string nodename, string host, int port, string? pluginName, string? pluginVersion, string? pluginOptions, string? pluginArguments, string? owner, string[] tags, string[] identityPSKs)
         {
-            string? ownerUuid = null;
+            int? ownerId = null;
             if (!string.IsNullOrEmpty(owner))
             {
                 if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
-                    ownerUuid = targetUser.Uuid;
+                    ownerId = targetUser.Id;
                 else
                     Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
             }
@@ -90,7 +90,7 @@ namespace ShadowsocksUriGenerator.CLI
             // Deduplicate tags.
             tags = [.. tags.Distinct(StringComparer.OrdinalIgnoreCase)];
 
-            var result = nodes.AddNodeToGroup(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, ownerUuid, tags, identityPSKs);
+            var result = nodes.AddNodeToGroupByOwnerId(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, ownerId, tags, identityPSKs);
             switch (result)
             {
                 case 0:
@@ -200,7 +200,8 @@ namespace ShadowsocksUriGenerator.CLI
                     {
                         if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
                         {
-                            node.OwnerUuid = targetUser.Uuid;
+                            node.OwnerId = targetUser.Id;
+                            node.OwnerUuid = null;
                         }
                         else
                         {
@@ -210,6 +211,7 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (unsetOwner)
                     {
+                        node.OwnerId = null;
                         node.OwnerUuid = null;
                     }
 
@@ -492,6 +494,7 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int PrintAnnotations(Users users, Nodes nodes, string[] groups, bool onePerLine)
         {
+            users.MigrateLegacyOwnerReferences(nodes);
             foreach (var groupEntry in nodes.Groups)
             {
                 if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
@@ -499,10 +502,10 @@ namespace ShadowsocksUriGenerator.CLI
 
                 foreach (var nodeEntry in groupEntry.Value.NodeDict)
                 {
-                    var ownerUuid = nodeEntry.Value.OwnerUuid;
-                    var owner = ownerUuid is null
+                    var ownerId = nodeEntry.Value.OwnerId;
+                    var owner = ownerId is null
                         ? "N/A"
-                        : users.TryGetUserById(ownerUuid, out var userEntry)
+                        : users.TryGetUserById(ownerId.Value, out var userEntry)
                         ? userEntry.Key
                         : "N/A";
                     var tags = nodeEntry.Value.Tags;
@@ -513,9 +516,9 @@ namespace ShadowsocksUriGenerator.CLI
                         Console.WriteLine($"Group: {groupEntry.Key}");
                         Console.WriteLine($"Node:  {nodeEntry.Key}");
 
-                        if (ownerUuid is not null)
+                        if (ownerId is not null)
                         {
-                            Console.WriteLine($"Owner: {owner} ({nodeEntry.Value.OwnerUuid})");
+                            Console.WriteLine($"Owner: {owner} (user ID {ownerId.Value})");
                         }
                         else
                         {
@@ -871,7 +874,8 @@ namespace ShadowsocksUriGenerator.CLI
                     {
                         if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
                         {
-                            node.OwnerUuid = targetUser.Uuid;
+                            node.OwnerId = targetUser.Id;
+                            node.OwnerUuid = null;
                             Console.WriteLine($"Set user {owner} as owner of node {nodename} in group {groupEntry.Key}.");
                         }
                         else
@@ -882,6 +886,7 @@ namespace ShadowsocksUriGenerator.CLI
 
                     if (unsetOwner)
                     {
+                        node.OwnerId = null;
                         node.OwnerUuid = null;
                         Console.WriteLine($"Cleared ownership of node {nodename} in group {groupEntry.Key}.");
                     }

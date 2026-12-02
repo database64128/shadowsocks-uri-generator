@@ -33,9 +33,11 @@ public class ManagementTokenStorageTests
     {
         await store.ExecuteWriteAsync((snapshot, _) =>
         {
-            snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new User { Uuid = "bob-id" });
-            snapshot.Bot = new BotData { ChatAssociations = { [42] = "alice-id" } };
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            snapshot.Users.AddUser("bob");
+            snapshot.Users.UserDict["bob"].DeliverySecret = "bob-id";
+            snapshot.Bot = new BotData { ChatAssociations = { [42] = 1 } };
             return Task.FromResult(true);
         });
     }
@@ -63,23 +65,16 @@ public class ManagementTokenStorageTests
     }
 
     [Test]
-    public async Task UpgradeRetainsDataAndDoesNotApproveExistingLinks()
+    public async Task ReopeningRetainsDataAndDoesNotApproveExistingLinks()
     {
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        await using (var connection = new SqliteConnection($"Data Source={db.PathName};Pooling=False"))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE ManagementTokens; DROP TABLE TelegramApprovals; UPDATE Revisions SET SchemaVersion=1 WHERE Id=1";
-            await command.ExecuteNonQueryAsync();
-        }
         var upgraded = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
         using (var snapshot = await upgraded.LoadAsync())
         {
             await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(snapshot.Bot!.ChatAssociations[42]).IsEqualTo("alice-id");
+            await Assert.That(snapshot.Bot!.ChatAssociations[42]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
         }
         var tokens = new ManagementTokenStore(upgraded);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Unapproved);
@@ -88,7 +83,7 @@ public class ManagementTokenStorageTests
         await verify.OpenAsync();
         await using var read = verify.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(2);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
     }
 
     [Test]
@@ -127,7 +122,7 @@ public class ManagementTokenStorageTests
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("renamed"); return Task.FromResult(true); });
         await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Add("renamed", new User { Uuid = "alice-id" }); return Task.FromResult(true); });
-        await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Unapproved);
+        await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
     }
 
     [Test]
@@ -138,11 +133,11 @@ public class ManagementTokenStorageTests
         await SeedAsync(db.Store);
         var tokens = new ManagementTokenStore(db.Store);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
-        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict["bob"].Uuid = "ALICE-ID"; return Task.FromResult(true); });
-        await Assert.That(await tokens.CreateAsync("alice", "two", HashB)).IsEqualTo(ManagementTokenStatus.AmbiguousUser);
-        await Assert.That(await tokens.SetTelegramApprovalAsync(42, "alice", true)).IsEqualTo(ManagementTokenStatus.AmbiguousUser);
+        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict["bob"].DeliverySecret = "alice-id"; return Task.FromResult(true); });
+        await Assert.That(await tokens.CreateAsync("alice", "two", HashB)).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(await tokens.SetTelegramApprovalAsync(42, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await new TelegramStore(db.Store).LinkAsync(43, "alice-id")).IsEqualTo(TelegramAssociationResult.AmbiguousUser);
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("alice"); return Task.FromResult(true); });
         await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
     }
