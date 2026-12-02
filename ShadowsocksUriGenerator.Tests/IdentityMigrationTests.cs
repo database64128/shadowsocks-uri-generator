@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
+using System.Buffers.Text;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -124,7 +125,7 @@ public class IdentityMigrationTests
         using var before = await store.LoadAsync();
         string secret = before.Users.UserDict["alice"].DeliverySecret;
         await Assert.That(secret.Length).IsEqualTo(43);
-        await Assert.That(Convert.FromBase64String(secret.Replace('-', '+').Replace('_', '/') + "=").Length).IsEqualTo(32);
+        await Assert.That(Base64Url.DecodeFromChars(secret).Length).IsEqualTo(32);
         await Assert.That(secret).IsNotEqualTo(before.Users.UserDict["bob"].DeliverySecret);
         await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.RemoveUser("bob"); return Task.FromResult(true); });
         await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.AddUser("charlie"); return Task.FromResult(true); });

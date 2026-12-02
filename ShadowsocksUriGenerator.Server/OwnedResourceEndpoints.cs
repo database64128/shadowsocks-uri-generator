@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -20,7 +21,7 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
             .Where(node => SameUser(node.Value.OwnerId, userId))
             .Select(node => new OwnedNodeView(group.Key, node.Key, node.Value.Uuid,
                 new OwnedNodeDetails(node.Value.Host, node.Value.Port, node.Value.Plugin, node.Value.PluginVersion, node.Value.PluginOpts, node.Value.PluginArguments,
-                    node.Value.Deactivated, node.Value.Tags.ToArray(), node.Value.IdentityPSKs.ToArray())))).ToArray()));
+                    node.Value.Deactivated, [.. node.Value.Tags], [.. node.Value.IdentityPSKs])))).ToArray()));
 
     private async Task<IResult> Read(HttpContext context, Func<StorageSnapshot, int, IResult> operation)
     {
@@ -109,7 +110,9 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
 
     private void LogMutation(HttpContext context, int? userId, string result)
     {
-        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        if (!logger.IsEnabled(LogLevel.Information))
+            return;
+        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(CultureInfo.InvariantCulture))));
         var remote = context.Features.Get<OriginalTransport>()?.RemoteAddress;
         logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
             context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);

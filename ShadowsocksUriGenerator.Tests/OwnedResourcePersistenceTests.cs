@@ -59,6 +59,6 @@ public class OwnedResourcePersistenceTests
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Revision).IsEqualTo(beforeRejected.Revision);
         await Assert.That(loaded.Nodes.Groups["group"].OwnerId).IsEqualTo(1);
-        await Assert.That(loaded.Nodes.Groups["group"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(new[] { "psk" });
+        await Assert.That(loaded.Nodes.Groups["group"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(["psk"]);
     }
 }

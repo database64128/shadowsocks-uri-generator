@@ -1,4 +1,7 @@
+using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Data
@@ -33,13 +36,14 @@ namespace ShadowsocksUriGenerator.Data
 
         public static string GenerateDeliverySecret()
         {
-            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
-            return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            Span<byte> bytes = stackalloc byte[32];
+            RandomNumberGenerator.Fill(bytes);
+            return Base64Url.EncodeToString(bytes);
         }
 
         public string RotateDeliverySecret(string staticOutputDirectory)
         {
-            ShadowsocksUriGenerator.OnlineConfig.SIP008StaticGen.Remove(staticOutputDirectory, DeliverySecret);
+            SIP008StaticGen.Remove(staticOutputDirectory, DeliverySecret);
             return DeliverySecret = GenerateDeliverySecret();
         }
 

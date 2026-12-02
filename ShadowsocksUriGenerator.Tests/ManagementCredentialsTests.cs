@@ -1,7 +1,7 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using ShadowsocksUriGenerator.Server;
 
@@ -13,7 +13,7 @@ public class ManagementCredentialsTests
     public async Task ForwardedHttpsRequiresExplicitlyTrustedSocketPeer()
     {
         var secret = RandomNumberGenerator.GetBytes(32);
-        var token = WebEncoders.Base64UrlEncode(secret);
+        var token = Base64Url.EncodeToString(secret);
         var hash = Convert.ToHexStringLower(SHA256.HashData(secret));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {

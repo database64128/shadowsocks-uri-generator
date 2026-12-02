@@ -50,8 +50,8 @@ public class SnapshotStoreTests
         await Assert.That(loaded.Users.UserDict["alice"].Memberships["alpha"].BytesRemaining).IsEqualTo(17UL);
         var loadedGroup = loaded.Nodes.Groups["alpha"];
         await Assert.That(loadedGroup.OwnerId).IsEqualTo(1);
-        await Assert.That(loadedGroup.NodeDict["node"].Tags).IsEquivalentTo(new[] { "tag", "tag" });
-        await Assert.That(loadedGroup.NodeDict["node"].IdentityPSKs).IsEquivalentTo(new[] { "one", "two" });
+        await Assert.That(loadedGroup.NodeDict["node"].Tags).IsEquivalentTo(["tag", "tag"]);
+        await Assert.That(loadedGroup.NodeDict["node"].IdentityPSKs).IsEquivalentTo(["one", "two"]);
         await Assert.That(loadedGroup.OutlineApiKey!.CertSha256).IsEqualTo("cert");
         await Assert.That(loadedGroup.OutlineServerInfo!.AccessKeyDataLimit!.Bytes).IsEqualTo(ulong.MaxValue);
         await Assert.That(loadedGroup.OutlineAccessKeys![0].DataLimit!.Bytes).IsEqualTo(ulong.MaxValue);

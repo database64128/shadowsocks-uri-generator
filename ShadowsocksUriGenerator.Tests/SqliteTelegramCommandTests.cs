@@ -61,7 +61,7 @@ public class SqliteTelegramCommandTests
         Add(1, ChatType.Private, "/delete_group {\"group\":\"alpha\"}");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
-        await Assert.That(responses.Replies).IsEquivalentTo(new[] { "This command must be used in a private chat.", "Link your account first.", "Ask the administrator to verify your Telegram association first.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first." });
+        await Assert.That(responses.Replies).IsEquivalentTo(["This command must be used in a private chat.", "Link your account first.", "Ask the administrator to verify your Telegram association first.", "Done.", "You do not own this resource.", "Done.", "Done.", "Your account is unlinked.", "Link your account first."]);
         using var result = await store.LoadAsync();
         await Assert.That(result.Nodes.Groups["alpha"].NodeDict["n2"].Host).IsEqualTo("example.com");
         await Assert.That(result.Bot!.ChatAssociations.ContainsKey(1)).IsFalse();

@@ -124,7 +124,8 @@ app.Use(async (context, next) =>
     }
     finally
     {
-        app.Logger.LogInformation("HTTP {Method} {Route} returned {StatusCode} in {ElapsedMs} ms.", context.Request.Method, route, status, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        if (app.Logger.IsEnabled(LogLevel.Information))
+            app.Logger.LogInformation("HTTP {Method} {Route} returned {StatusCode} in {ElapsedMs} ms.", context.Request.Method, route, status, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
     }
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();

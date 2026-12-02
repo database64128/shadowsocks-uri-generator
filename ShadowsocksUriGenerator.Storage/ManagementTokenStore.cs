@@ -178,5 +178,5 @@ public sealed class ManagementTokenStore(SnapshotStore store)
     }
 
     private static async Task<IReadOnlyList<string>> ListCoreAsync(StorageContext db, int userId, CancellationToken ct) =>
-        (await db.ManagementTokens.AsNoTracking().ToListAsync(ct)).Where(x => x.UserId == userId).Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        [.. (await db.ManagementTokens.AsNoTracking().ToListAsync(ct)).Where(x => x.UserId == userId).Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal)];
 }

@@ -18,9 +18,9 @@ public class DatabaseRecoveryIntegrationTests
         try
         {
             await File.WriteAllTextAsync(sourceFile, data);
-            var result = await RunRecovery(source, database);
-            await Assert.That(result.exitCode).IsEqualTo(0);
-            await Assert.That(result.output).Contains("Settings and Telegram configuration could not be recovered");
+            var (exitCode, output) = await RunRecovery(source, database);
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(output).Contains("Settings and Telegram configuration could not be recovered");
             await Assert.That(await File.ReadAllTextAsync(sourceFile)).IsEqualTo(data);
             var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options);
             using var snapshot = await store.LoadAsync();
@@ -53,9 +53,9 @@ public class DatabaseRecoveryIntegrationTests
             Directory.CreateDirectory(source);
             await File.WriteAllTextAsync(Path.Combine(source, "irrelevant.txt"), "not online config");
             var database = Path.Combine(directory, "data.db");
-            var result = await RunRecovery(source, database);
-            await Assert.That(result.exitCode).IsNotEqualTo(0);
-            await Assert.That(result.output).Contains("no users were found");
+            var (exitCode, output) = await RunRecovery(source, database);
+            await Assert.That(exitCode).IsNotEqualTo(0);
+            await Assert.That(output).Contains("no users were found");
             await Assert.That(File.Exists(database)).IsFalse();
         }
         finally

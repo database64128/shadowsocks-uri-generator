@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -27,9 +28,9 @@ public class RegistrationWorkflowIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            var apiIssue = await IssueRegistrationToken(directory);
+            var (Token, ExpiresAt) = await IssueRegistrationToken(directory);
             var botIssue = await IssueRegistrationToken(directory, "--hours", "6");
-            await Assert.That((apiIssue.ExpiresAt - DateTimeOffset.UtcNow) > TimeSpan.FromHours(23)).IsTrue();
+            await Assert.That((ExpiresAt - DateTimeOffset.UtcNow) > TimeSpan.FromHours(23)).IsTrue();
             await Assert.That((botIssue.ExpiresAt - DateTimeOffset.UtcNow) <= TimeSpan.FromHours(6)).IsTrue();
             await Assert.That((botIssue.ExpiresAt - DateTimeOffset.UtcNow) > TimeSpan.FromHours(5)).IsTrue();
 
@@ -55,14 +56,14 @@ public class RegistrationWorkflowIntegrationTests
                 await VerifyRegistrationAndManagementOpenApi(swagger.RootElement);
 
                 using (var insecure = await Send(client, HttpMethod.Post, "/registration/v1/users", null, false,
-                    new { username = "alice", registrationToken = apiIssue.Token }, timeout.Token))
+                    new { username = "alice", registrationToken = Token }, timeout.Token))
                 {
                     await Assert.That(insecure.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
                     await AssertNoStore(insecure);
                 }
 
                 using (var registered = await Send(client, HttpMethod.Post, "/registration/v1/users", null, true,
-                    new { username = "alice", registrationToken = apiIssue.Token }, timeout.Token))
+                    new { username = "alice", registrationToken = Token }, timeout.Token))
                 {
                     await Assert.That(registered.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     await AssertNoStore(registered);
@@ -74,7 +75,7 @@ public class RegistrationWorkflowIntegrationTests
                 }
 
                 using (var replay = await Send(client, HttpMethod.Post, "/registration/v1/users", null, true,
-                    new { username = "replay", registrationToken = apiIssue.Token }, timeout.Token))
+                    new { username = "replay", registrationToken = Token }, timeout.Token))
                 {
                     await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
                     await AssertNoStore(replay);
@@ -176,7 +177,7 @@ public class RegistrationWorkflowIntegrationTests
                 }
 
                 var botLogs = string.Join(Environment.NewLine, logger.Messages);
-                foreach (var secret in new[] { apiIssue.Token, botIssue.Token, botLinkToken!, apiManagementToken!, apiInitialSecret!, apiRotatedSecret!, botManagementToken!, botInitialSecret!, botRotatedSecret! })
+                foreach (var secret in new[] { Token, botIssue.Token, botLinkToken!, apiManagementToken!, apiInitialSecret!, apiRotatedSecret!, botManagementToken!, botInitialSecret!, botRotatedSecret! })
                     await Assert.That(botLogs.Contains(secret, StringComparison.Ordinal)).IsFalse();
                 await Assert.That(botLogs).Contains("[sensitive command redacted]");
             }
@@ -190,7 +191,7 @@ public class RegistrationWorkflowIntegrationTests
             }
 
             var serverLogs = await stdout + await stderr;
-            foreach (var secret in new[] { apiIssue.Token, botIssue.Token, apiManagementToken, botLinkToken, apiInitialSecret, apiRotatedSecret, botManagementToken, botInitialSecret, botRotatedSecret })
+            foreach (var secret in new[] { Token, botIssue.Token, apiManagementToken, botLinkToken, apiInitialSecret, apiRotatedSecret, botManagementToken, botInitialSecret, botRotatedSecret })
                 if (!string.IsNullOrEmpty(secret))
                     await Assert.That(serverLogs.Contains(secret, StringComparison.Ordinal)).IsFalse();
         }
@@ -300,7 +301,7 @@ public class RegistrationWorkflowIntegrationTests
         if (forwardedHttps)
             request.Headers.Add("X-Forwarded-Proto", "https");
         if (body is not null)
-            request.Content = System.Net.Http.Json.JsonContent.Create(body);
+            request.Content = JsonContent.Create(body);
         return await client.SendAsync(request, cancellationToken);
     }
 

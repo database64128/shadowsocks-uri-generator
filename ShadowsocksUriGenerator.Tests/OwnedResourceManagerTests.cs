@@ -78,7 +78,7 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.RenameGroup(1, "Alpha", "ALPHA")).IsEqualTo(OwnedResourceResult.Conflict);
         foreach (var name in new[] { "CON", "con.json", "NUL", "AUX", "COM1", "LPT9.txt", "bad.", "bad " })
             await Assert.That(manager.CreateGroup(1, name)).IsEqualTo(OwnedResourceResult.InvalidInput);
-        await Assert.That(nodes.Groups.Keys).IsEquivalentTo(new[] { "Alpha" });
+        await Assert.That(nodes.Groups.Keys).IsEquivalentTo(["Alpha"]);
     }
 
     [Test]
@@ -118,7 +118,7 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.CreateGroup(1, "bad\u202ename")).IsEqualTo(OwnedResourceResult.InvalidInput);
         await Assert.That(manager.UpdateNode(1, "group", "node", ValidDetails with { Plugin = new string('a', 513) })).IsEqualTo(OwnedResourceResult.InvalidInput);
         await Assert.That(manager.UpdateNode(1, "group", "node", ValidDetails with { PluginOptions = new string('a', 65537) })).IsEqualTo(OwnedResourceResult.InvalidInput);
-        await Assert.That(manager.UpdateNode(1, "group", "node", ValidDetails with { Tags = Enumerable.Repeat("tag", 65).ToArray() })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.UpdateNode(1, "group", "node", ValidDetails with { Tags = [.. Enumerable.Repeat("tag", 65)] })).IsEqualTo(OwnedResourceResult.InvalidInput);
         await Assert.That(manager.UpdateNode(1, "group", "node", ValidDetails with { IdentityPsks = [new string('a', 513)] })).IsEqualTo(OwnedResourceResult.InvalidInput);
         await Assert.That(nodes.Groups["group"].NodeDict["node"].Host).IsEqualTo("example.com");
     }

@@ -21,9 +21,9 @@ public class ManagementCliTests
                 await store.SaveAsync(snapshot);
             }
 
-            var generated = await Run(directory, "management", "generate", "alice", "phone");
-            await Assert.That(generated.ExitCode).IsEqualTo(0);
-            var secretLine = generated.Output.Split('\n').Single(line => line.StartsWith("Management token: ", StringComparison.Ordinal));
+            var (ExitCode, Output) = await Run(directory, "management", "generate", "alice", "phone");
+            await Assert.That(ExitCode).IsEqualTo(0);
+            var secretLine = Output.Split('\n').Single(line => line.StartsWith("Management token: ", StringComparison.Ordinal));
             var token = secretLine["Management token: ".Length..].Trim();
             var tokenHash = ManagementToken.HashBearer(token);
             await Assert.That(tokenHash).IsNotNull();

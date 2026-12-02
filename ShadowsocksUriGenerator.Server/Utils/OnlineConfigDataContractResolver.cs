@@ -5,16 +5,10 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace ShadowsocksUriGenerator.Server.Utils;
 
-public sealed class OnlineConfigDataContractResolver : ISerializerDataContractResolver
+public sealed class OnlineConfigDataContractResolver(IOptions<JsonOptions> jsonOptions, OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson, IOptions<SchemaGeneratorOptions> schemaOptions) : ISerializerDataContractResolver
 {
-    private readonly JsonSerializerDataContractResolver camelCase;
-    private readonly JsonSerializerDataContractResolver snakeCase;
-
-    public OnlineConfigDataContractResolver(IOptions<JsonOptions> jsonOptions, OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson, IOptions<SchemaGeneratorOptions> schemaOptions)
-    {
-        camelCase = new(jsonOptions.Value.SerializerOptions, schemaOptions.Value);
-        snakeCase = new(snakeCaseJson.Options, schemaOptions.Value);
-    }
+    private readonly JsonSerializerDataContractResolver camelCase = new(jsonOptions.Value.SerializerOptions, schemaOptions.Value);
+    private readonly JsonSerializerDataContractResolver snakeCase = new(snakeCaseJson.Options, schemaOptions.Value);
 
     public DataContract GetDataContractForType(Type type) =>
         (type == typeof(SIP008Config) || type == typeof(SIP008Server) ||
