@@ -114,38 +114,46 @@ public class ScheduledTaskTests
     [Test]
     public async Task LargeWorkerIntervalDoesNotStopTheService()
     {
-        await using var connection = new SqliteConnection("Data Source=:memory:");
-        await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
-        await store.InitializeAsync();
-        await store.ExecuteWriteAsync((snapshot, _) =>
-        {
-            snapshot.Settings.ServiceRunIntervalSecs = int.MaxValue;
-            snapshot.Settings.ServicePullFromServers = false;
-            snapshot.Settings.ServiceDeployToServers = false;
-            snapshot.Settings.ServiceGenerateOnlineConfig = false;
-            snapshot.Settings.ServiceRegenerateOnlineConfig = false;
-            return Task.FromResult(true);
-        });
-        var logger = new WorkerLogger();
-        using var worker = new SqliteScheduledTaskService(store, logger);
-        await worker.StartAsync(CancellationToken.None);
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-worker-interval-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (true)
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await store.ExecuteWriteAsync((snapshot, _) =>
             {
-                using var snapshot = await store.LoadAsync(timeout.Token);
-                if (snapshot.Revision >= 2)
-                    break;
-                await Task.Delay(50, timeout.Token);
+                snapshot.Settings.ServiceRunIntervalSecs = int.MaxValue;
+                snapshot.Settings.ServicePullFromServers = false;
+                snapshot.Settings.ServiceDeployToServers = false;
+                snapshot.Settings.ServiceGenerateOnlineConfig = false;
+                snapshot.Settings.ServiceRegenerateOnlineConfig = false;
+                return Task.FromResult(true);
+            });
+            var logger = new WorkerLogger();
+            using var worker = new SqliteScheduledTaskService(store, logger);
+            await worker.StartAsync(CancellationToken.None);
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (true)
+                {
+                    if (logger.Failure.Task.IsCompleted)
+                        throw new InvalidOperationException("Scheduled worker iteration failed.", await logger.Failure.Task);
+                    using var snapshot = await store.LoadAsync(timeout.Token);
+                    if (snapshot.Revision >= 2)
+                        break;
+                    await Task.Delay(50, timeout.Token);
+                }
+                await Assert.That(worker.ExecuteTask!.IsCompleted).IsFalse();
+                await Assert.That(logger.Failure.Task.IsCompleted).IsFalse();
             }
-            await Assert.That(worker.ExecuteTask!.IsCompleted).IsFalse();
-            await Assert.That(logger.Failure.Task.IsCompleted).IsFalse();
+            finally
+            {
+                await worker.StopAsync(CancellationToken.None);
+            }
         }
         finally
         {
-            await worker.StopAsync(CancellationToken.None);
+            Directory.Delete(directory, recursive: true);
         }
     }
 
