@@ -6,7 +6,7 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class ReportCommand
     {
-        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {

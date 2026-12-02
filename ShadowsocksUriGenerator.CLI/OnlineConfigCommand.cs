@@ -7,7 +7,7 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OnlineConfigCommand
     {
-        public static async Task<int> Generate(string[] usernames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Generate(string[] usernames, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {
@@ -50,7 +50,7 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetLinks(string[] usernames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> GetLinks(string[] usernames, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {
@@ -178,7 +178,7 @@ namespace ShadowsocksUriGenerator.CLI
             }
         }
 
-        public static async Task<int> Clean(string[] usernames, bool _, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Clean(string[] usernames, bool _, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {

@@ -41,8 +41,8 @@ namespace ShadowsocksUriGenerator.CLI
             string? owner,
             string[] tags,
             string[] identityPSKs,
-            CancellationToken cancellationToken = default,
-            SnapshotStore? store = null)
+            SnapshotStore? store = null,
+            CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddNode(snapshot.Nodes, snapshot.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs)), cancellationToken);
@@ -129,8 +129,8 @@ namespace ShadowsocksUriGenerator.CLI
             string[] removeTags,
             string[] identityPSKs,
             bool clearIPSKs,
-            CancellationToken cancellationToken = default,
-            SnapshotStore? store = null)
+            SnapshotStore? store = null,
+            CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNode(snapshot.Nodes, snapshot.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs)), cancellationToken);
@@ -271,7 +271,7 @@ namespace ShadowsocksUriGenerator.CLI
             }
         }
 
-        public static async Task<int> Rename(string group, string oldName, string newName, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Rename(string group, string oldName, string newName, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RenameNode(snapshot.Nodes, group, oldName, newName)), cancellationToken);
@@ -317,7 +317,7 @@ namespace ShadowsocksUriGenerator.CLI
             return result;
         }
 
-        public static async Task<int> Remove(string group, string[] nodenames, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Remove(string group, string[] nodenames, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveNodes(snapshot.Nodes, group, nodenames)), cancellationToken);
@@ -365,7 +365,7 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {
@@ -468,7 +468,7 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> ListAnnotations(string[] groups, bool onePerLine, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> ListAnnotations(string[] groups, bool onePerLine, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {
@@ -565,7 +565,7 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> Activate(string group, string[] nodenames, bool allNodes, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Activate(string group, string[] nodenames, bool allNodes, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(ActivateNodes(snapshot.Nodes, group, nodenames, allNodes)), cancellationToken);
@@ -629,7 +629,7 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> Deactivate(string group, string[] nodenames, bool allNodes, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Deactivate(string group, string[] nodenames, bool allNodes, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(DeactivateNodes(snapshot.Nodes, group, nodenames, allNodes)), cancellationToken);
@@ -699,8 +699,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], cancellationToken, store);
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
+            => EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], store, cancellationToken);
 
         public static async Task<int> EditTags(
             string[] groups,
@@ -710,7 +710,7 @@ namespace ShadowsocksUriGenerator.CLI
             bool clearTags,
             string[] addTags,
             string[] removeTags,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNodeTags(snapshot.Nodes, groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags)), cancellationToken);
@@ -794,16 +794,16 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, cancellationToken, store);
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
+            => EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, store, cancellationToken);
 
         public static Task<int> ClearTags(
             string[] groups,
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
-            => EditTags(groups, allGroups, nodenames, allNodes, true, [], [], cancellationToken, store);
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
+            => EditTags(groups, allGroups, nodenames, allNodes, true, [], [], store, cancellationToken);
 
         public static Task<int> SetOwner(
             string owner,
@@ -811,8 +811,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
-            => EditOwner(groups, allGroups, nodenames, allNodes, owner, false, cancellationToken, store);
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
+            => EditOwner(groups, allGroups, nodenames, allNodes, owner, false, store, cancellationToken);
 
         public static async Task<int> EditOwner(
             string[] groups,
@@ -821,7 +821,7 @@ namespace ShadowsocksUriGenerator.CLI
             bool allNodes,
             string owner,
             bool unsetOwner,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(EditNodeOwner(snapshot.Nodes, snapshot.Users, groups, allGroups, nodenames, allNodes, owner, unsetOwner)), cancellationToken);
@@ -901,7 +901,7 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
-            => EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, cancellationToken, store);
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
+            => EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, store, cancellationToken);
     }
 }

@@ -7,7 +7,7 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OutlineServerCommand
     {
-        public static async Task<int> Add(string group, string apiKey, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Add(string group, string apiKey, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteIfChangedAsync((snapshot, token) => AssociateOutlineServer(snapshot.Users, snapshot.Nodes, snapshot.Settings, group, apiKey, token), cancellationToken);
@@ -79,7 +79,7 @@ namespace ShadowsocksUriGenerator.CLI
             }
         }
 
-        public static async Task<int> Get(string group, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Get(string group, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
             {
@@ -132,7 +132,7 @@ namespace ShadowsocksUriGenerator.CLI
             int? port,
             bool? metrics,
             string? defaultUser,
-            CancellationToken cancellationToken = default, SnapshotStore? store = null)
+            SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, token) => SetOutlineServer(snapshot.Nodes, group, name, hostname, port, metrics, defaultUser, token), cancellationToken);
@@ -170,7 +170,7 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> Remove(string[] groups, bool removeCreds, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> Remove(string[] groups, bool removeCreds, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveOutlineServers(snapshot.Users, snapshot.Nodes, groups, removeCreds)), cancellationToken);
@@ -247,7 +247,7 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Target specific users with '--usernames', groups with '--groups'. You can also combine both, or target all groups and users with '--all'.");
         };
 
-        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken = default, SnapshotStore? store = null)
+        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
                 return await store.ExecuteWriteIfChangedAsync((snapshot, token) => RotateOutlinePasswords(snapshot.Users, snapshot.Nodes, usernames, groups, allGroups, token), cancellationToken);
@@ -287,7 +287,7 @@ namespace ShadowsocksUriGenerator.CLI
         {
             var commandResult = 0;
             int capacity = allGroups ? nodes.Groups.Count : groups.Length;
-            List<IAsyncEnumerable<Task>> tasks = new(capacity);
+            List<IAsyncEnumerable<Task>> tasks = [with(capacity)];
 
             if (allGroups)
             {
