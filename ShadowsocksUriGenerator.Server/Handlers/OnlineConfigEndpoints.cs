@@ -1,20 +1,21 @@
 ﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
-namespace ShadowsocksUriGenerator.Server.Controllers;
+namespace ShadowsocksUriGenerator.Server.Handlers;
 
-public abstract partial class OnlineConfigControllerBase(ILogger logger)
+public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints> logger, OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson)
 {
     private static StorageSnapshot GetSnapshot(HttpContext context) =>
         context.Features.Get<StorageSnapshot>() ?? throw new InvalidOperationException("The request database snapshot is missing.");
 
-    protected Users GetUsersData(HttpContext context) => GetSnapshot(context).Users;
-    protected Nodes GetNodesData(HttpContext context) => GetSnapshot(context).Nodes;
+    private static Users GetUsersData(HttpContext context) => GetSnapshot(context).Users;
+    private static Nodes GetNodesData(HttpContext context) => GetSnapshot(context).Nodes;
 
-    protected bool TryGetUserEntry(
+    private bool TryGetUserEntry(
         HttpContext httpContext,
         string id,
         string[] group,
@@ -46,7 +47,7 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger)
         if (logger.IsEnabled(LogLevel.Information))
         {
             IPAddress? ip = HeaderHelper.GetRealIP(httpContext);
-            LogRequest(username, id, ip, httpContext.Request.Query);
+            LogRequest(logger, username, id, ip, httpContext.Request.Query);
         }
 
         var validGroups = group.All(x => nodes.Groups.ContainsKey(x));
@@ -74,5 +75,5 @@ public abstract partial class OnlineConfigControllerBase(ILogger logger)
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Username} ({Id}) retrieved online config from {Ip} with query {Query}")]
-    private partial void LogRequest(string username, string id, IPAddress? ip, IQueryCollection query);
+    private static partial void LogRequest(ILogger logger, string username, string id, IPAddress? ip, IQueryCollection query);
 }

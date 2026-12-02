@@ -88,8 +88,10 @@ To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiSer
 The secret path is a **URL-generation setting**, not an access-control rule in the
 server. Configure a reverse proxy to accept that prefix and strip it before
 forwarding requests to the server's root routes, and restrict direct access to the
-server. Treat user IDs and generated links as credentials; a secret path alone is
-not a substitute for authentication or transport security.
+server. Delivery URLs grant access to user configurations, so a secret path alone is
+not a substitute for authentication or transport security. Server logs include user
+IDs, delivery query parameters, request URLs and Telegram command text; protect log
+access because these may contain delivery links or other sensitive values.
 
 ```console
 $ # Set ApiServerBaseUrl and ApiServerSecretPath.

@@ -1,5 +1,5 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
@@ -166,7 +166,7 @@ public class SqliteDeliveryIntegrationTests
     private static Process StartServer(string directory, int port, params string[] arguments)
     {
         var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardError = true };
-        info.ArgumentList.Add(typeof(OOCv1Controller).Assembly.Location);
+        info.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
         info.ArgumentList.Add("--urls");
         info.ArgumentList.Add($"http://127.0.0.1:{port}");
         foreach (var argument in arguments)

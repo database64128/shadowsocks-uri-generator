@@ -1,10 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
-using ShadowsocksUriGenerator.Server.Utils;
 
-namespace ShadowsocksUriGenerator.Server.Controllers;
+namespace ShadowsocksUriGenerator.Server.Handlers;
 
-public class SIP008Controller(ILogger<SIP008Controller> logger) : OnlineConfigControllerBase(logger)
+public sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>
@@ -51,14 +50,14 @@ public class SIP008Controller(ILogger<SIP008Controller> logger) : OnlineConfigCo
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    public IResult GetByUserId(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool? sortByName)
+    public IResult GetSIP008(HttpContext httpContext, string id, [FromQuery] string[] tag, [FromQuery] string[] group, [FromQuery] string[] groupOwner, [FromQuery] string[] nodeOwner, [FromQuery] bool sortByName = false)
     {
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName == true)
+        if (sortByName)
             servers = servers.OrderBy(x => x.Name);
 
         var resp = new SIP008Config()
@@ -70,6 +69,6 @@ public class SIP008Controller(ILogger<SIP008Controller> logger) : OnlineConfigCo
             Servers = servers.Select(x => new SIP008Server(x)),
         };
 
-        return Results.Json(resp, JsonHelper.APISnakeCaseJsonSerializerOptions);
+        return Results.Json(resp, snakeCaseJson.SIP008Config);
     }
 }

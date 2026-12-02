@@ -1,9 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 
-namespace ShadowsocksUriGenerator.Server.Controllers;
+namespace ShadowsocksUriGenerator.Server.Handlers;
 
-public class ShadowsocksGoClientConfigController(ILogger<ShadowsocksGoClientConfigController> logger) : OnlineConfigControllerBase(logger)
+public sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>
@@ -57,7 +57,7 @@ public class ShadowsocksGoClientConfigController(ILogger<ShadowsocksGoClientConf
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The provided user ID doesn't exist.</response>
-    public IResult GetByUserId(
+    public IResult GetShadowsocksGo(
         HttpContext httpContext,
         string id,
         [FromQuery] string[] tag,
@@ -65,27 +65,27 @@ public class ShadowsocksGoClientConfigController(ILogger<ShadowsocksGoClientConf
         [FromQuery] string[] groupOwner,
         [FromQuery] string[] nodeOwner,
         [FromQuery] string? paddingPolicy,
-        [FromQuery] bool? sortByName,
-        [FromQuery] bool? noDirect,
-        [FromQuery] bool? disableTCP,
-        [FromQuery] bool? disableTFO,
-        [FromQuery] bool? disableUDP,
-        [FromQuery] int? dialerFwmark,
-        [FromQuery] int? dialerTrafficClass,
-        [FromQuery] int? mtu)
+        [FromQuery] bool noDirect = false,
+        [FromQuery] bool disableTCP = false,
+        [FromQuery] bool disableTFO = false,
+        [FromQuery] bool disableUDP = false,
+        [FromQuery] int dialerFwmark = 0,
+        [FromQuery] int dialerTrafficClass = 0,
+        [FromQuery] int mtu = 1492,
+        [FromQuery] bool sortByName = false)
     {
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 
         var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
 
-        if (sortByName == true)
+        if (sortByName)
             servers = servers.OrderBy(x => x.Name);
 
-        var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP ?? false, disableTFO ?? false, disableUDP ?? false, dialerFwmark ?? 0, dialerTrafficClass ?? 0, mtu ?? 1492));
+        var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 
-        if (noDirect != true)
-            clients = clients.Append(new(disableTCP ?? false, disableTFO ?? false, disableUDP ?? false, dialerFwmark ?? 0, dialerTrafficClass ?? 0, mtu ?? 1492));
+        if (!noDirect)
+            clients = clients.Append(new(disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 
         return Results.Ok(new ShadowsocksGoConfig()
         {

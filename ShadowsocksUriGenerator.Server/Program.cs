@@ -1,18 +1,20 @@
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Server.Controllers;
+using ShadowsocksUriGenerator.Server.Handlers;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Swashbuckle.AspNetCore.SwaggerGen;
 
 var builder = WebApplication.CreateBuilder(args);
-
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
 bool managementEnabled = builder.Configuration.GetValue<bool>("Management:Enabled");
 var managementCredentials = managementEnabled ? new ManagementCredentials(builder.Configuration.GetSection("Management")) : null;
@@ -23,6 +25,16 @@ builder.Services.Configure<JsonOptions>(options =>
     options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
     options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
     options.SerializerOptions.IgnoreReadOnlyProperties = true;
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
+});
+builder.Services.AddSingleton(sp =>
+{
+    var options = new JsonSerializerOptions(sp.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+    return new OnlineConfigSnakeCaseJsonSerializerContext(options);
 });
 
 TelegramBotWebhookOptions botWebhookOptions = new();
@@ -44,6 +56,7 @@ if (enableBotWebhook)
     builder.Services.AddHostedService(p => p.GetRequiredService<TelegramBotWebhookService>());
 }
 
+builder.Services.AddSingleton<ISerializerDataContractResolver, OnlineConfigDataContractResolver>();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
@@ -52,7 +65,6 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Shadowsocks URI Generator API Specifications",
         Version = "v1",
     });
-    c.SchemaFilter<SnakeCaseSchemaFilter>();
     if (managementEnabled)
     {
         c.AddSecurityDefinition("ManagementBearer", new OpenApiSecurityScheme
@@ -122,14 +134,11 @@ app.Use(async (context, next) =>
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();
 
-var ooc = ActivatorUtilities.CreateInstance<OOCv1Controller>(app.Services);
-var sip008 = ActivatorUtilities.CreateInstance<SIP008Controller>(app.Services);
-var shadowsocksGo = ActivatorUtilities.CreateInstance<ShadowsocksGoClientConfigController>(app.Services);
-var singBox = ActivatorUtilities.CreateInstance<SingBoxOutboundConfigController>(app.Services);
-app.MapGet("/ooc/v1/{id}", ooc.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/sip008/{id}", sip008.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/shadowsocks-go/clients/{id}", shadowsocksGo.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/sing-box/outbounds/{id}", singBox.GetByUserId).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+var onlineConfig = new OnlineConfigEndpoints(app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
+app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
 if (managementCredentials is not null)
 {
