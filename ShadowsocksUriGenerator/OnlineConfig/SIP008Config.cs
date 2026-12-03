@@ -13,7 +13,7 @@ public class SIP008Config
     public string? Username { get; set; }
 
     /// <summary>
-    /// Gets or sets the user ID.
+    /// Gets or sets the delivery secret in the legacy SIP008 id field.
     /// </summary>
     public string? Id { get; set; }
 
