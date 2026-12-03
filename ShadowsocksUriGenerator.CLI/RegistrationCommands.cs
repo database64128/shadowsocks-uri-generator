@@ -1,5 +1,5 @@
-using System.CommandLine;
 using ShadowsocksUriGenerator.Storage;
+using System.CommandLine;
 
 namespace ShadowsocksUriGenerator.CLI;
 

@@ -1,5 +1,4 @@
 ﻿using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;

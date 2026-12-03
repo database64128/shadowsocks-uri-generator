@@ -1,6 +1,4 @@
-﻿using System.Net.Http.Json;
-
-namespace ShadowsocksUriGenerator.SSMv1;
+﻿namespace ShadowsocksUriGenerator.SSMv1;
 
 /// <summary>
 /// API client of Shadowsocks Server Management API v1 (SSMv1).

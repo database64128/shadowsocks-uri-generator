@@ -15,7 +15,11 @@ public class DatabaseSchemaStartupLockTests
 
     private static string ConnectionString(string path) => new SqliteConnectionStringBuilder
     {
-        DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true, DefaultTimeout = 5,
+        DataSource = path,
+        Mode = SqliteOpenMode.ReadWrite,
+        Pooling = false,
+        ForeignKeys = true,
+        DefaultTimeout = 5,
     }.ToString();
 
     private static SnapshotStore Store(string path) => new(new DbContextOptionsBuilder<StorageContext>().UseSqlite(ConnectionString(path)).Options);

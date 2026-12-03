@@ -1,6 +1,6 @@
+using ShadowsocksUriGenerator.Storage;
 using System.Buffers.Text;
 using System.Security.Cryptography;
-using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 

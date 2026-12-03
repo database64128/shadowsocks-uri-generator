@@ -5,13 +5,12 @@ using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Utils;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
+using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Swashbuckle.AspNetCore.SwaggerGen;
 
 var builder = WebApplication.CreateBuilder(args);
 // Hosting request-start logs include paths, which contain delivery bearer secrets.

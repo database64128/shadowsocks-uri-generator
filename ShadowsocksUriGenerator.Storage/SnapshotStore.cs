@@ -279,9 +279,13 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             throw new InvalidDataException("The database contains Telegram associations without bot settings.");
         BotData? bot = botRecord is null ? null : new BotData
         {
-            BotToken = botRecord.BotToken, ServiceName = botRecord.ServiceName, UsersCanSeeAllUsers = botRecord.UsersCanSeeAllUsers,
-            UsersCanSeeAllGroups = botRecord.UsersCanSeeAllGroups, UsersCanSeeGroupDataUsage = botRecord.UsersCanSeeGroupDataUsage,
-            UsersCanSeeGroupDataLimit = botRecord.UsersCanSeeGroupDataLimit, AllowChatAssociation = botRecord.AllowChatAssociation,
+            BotToken = botRecord.BotToken,
+            ServiceName = botRecord.ServiceName,
+            UsersCanSeeAllUsers = botRecord.UsersCanSeeAllUsers,
+            UsersCanSeeAllGroups = botRecord.UsersCanSeeAllGroups,
+            UsersCanSeeGroupDataUsage = botRecord.UsersCanSeeGroupDataUsage,
+            UsersCanSeeGroupDataLimit = botRecord.UsersCanSeeGroupDataLimit,
+            AllowChatAssociation = botRecord.AllowChatAssociation,
             ChatAssociations = botAssociations,
         };
         var users = new Users { NextUserId = revisionRecord.NextUserId };

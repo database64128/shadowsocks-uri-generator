@@ -52,17 +52,10 @@ public sealed partial class OnlineConfigEndpoints
     /// <response code="404">The delivery secret was not found.</response>
     public IResult GetSIP008(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool sortByName = false)
     {
-        tag ??= [];
-        group ??= [];
-        groupOwner ??= [];
-        nodeOwner ??= [];
-        if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
+        if (!TryGetUserServers(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, out var username, out var user, out var servers, out var objectResult))
+        {
             return objectResult;
-
-        var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
-
-        if (sortByName)
-            servers = servers.OrderBy(x => x.Name);
+        }
 
         var resp = new SIP008Config()
         {

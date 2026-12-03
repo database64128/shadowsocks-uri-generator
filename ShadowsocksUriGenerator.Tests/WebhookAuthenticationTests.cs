@@ -25,6 +25,6 @@ public class WebhookAuthenticationTests
     {
         await Assert.That(() => new WebhookAuthentication(null)).Throws<InvalidOperationException>();
         await Assert.That(() => new WebhookAuthentication("short")).Throws<InvalidOperationException>();
-        await Assert.That(() => new WebhookAuthentication(new string('a', 31) + "!" )).Throws<InvalidOperationException>();
+        await Assert.That(() => new WebhookAuthentication(new string('a', 31) + "!")).Throws<InvalidOperationException>();
     }
 }

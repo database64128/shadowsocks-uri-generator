@@ -1,6 +1,5 @@
-using System.Threading.Channels;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using System.Threading.Channels;
 using Telegram.Bot.Types;
 
 namespace ShadowsocksUriGenerator.Server;

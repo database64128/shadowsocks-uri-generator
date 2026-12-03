@@ -1,13 +1,12 @@
-using System.Net;
-using System.Text;
-using System.Text.Json;
-using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
 using Telegram.Bot;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;

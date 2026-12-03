@@ -1,6 +1,5 @@
-using System.Diagnostics;
 using ShadowsocksUriGenerator.Storage;
-using ShadowsocksUriGenerator.Data;
+using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
 

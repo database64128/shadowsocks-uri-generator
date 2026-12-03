@@ -1,6 +1,4 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Outline;
-using ShadowsocksUriGenerator.SSMv1;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -24,13 +22,28 @@ internal static class SnapshotMapper
             var ssm = group.SSMv1Server;
             db.Groups.Add(new GroupRecord
             {
-                Name = name, OwnerUserId = ResolveOwnerId(users, group.OwnerId, group.OwnerUuid), DataLimitInBytes = group.DataLimitInBytes, PerUserDataLimitInBytes = group.PerUserDataLimitInBytes, BytesUsed = group.BytesUsed,
-                OutlineApiUrl = group.OutlineApiKey?.ApiUrl.ToString(), OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
-                HasOutlineServerInfo = info is not null, OutlineName = info?.Name, OutlineServerId = info?.ServerId, OutlineMetricsEnabled = info?.MetricsEnabled ?? false,
-                OutlineCreatedTimestamp = info?.CreatedTimestampMs ?? default, OutlineVersion = info?.Version, OutlineAccessKeyDataLimit = info?.AccessKeyDataLimit?.Bytes,
-                OutlinePortForNewAccessKeys = info?.PortForNewAccessKeys ?? 0, OutlineHostnameForAccessKeys = info?.HostnameForAccessKeys,
-                HasOutlineAccessKeys = group.OutlineAccessKeys is not null, HasOutlineDataUsage = group.OutlineDataUsage is not null,
-                SsmBaseUri = ssm?.BaseUri.ToString(), SsmServerMethod = ssm?.ServerMethod, SsmServerName = ssm?.ServerInfo?.Server, SsmApiVersion = ssm?.ServerInfo?.ApiVersion,
+                Name = name,
+                OwnerUserId = ResolveOwnerId(users, group.OwnerId, group.OwnerUuid),
+                DataLimitInBytes = group.DataLimitInBytes,
+                PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
+                BytesUsed = group.BytesUsed,
+                OutlineApiUrl = group.OutlineApiKey?.ApiUrl.ToString(),
+                OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
+                HasOutlineServerInfo = info is not null,
+                OutlineName = info?.Name,
+                OutlineServerId = info?.ServerId,
+                OutlineMetricsEnabled = info?.MetricsEnabled ?? false,
+                OutlineCreatedTimestamp = info?.CreatedTimestampMs ?? default,
+                OutlineVersion = info?.Version,
+                OutlineAccessKeyDataLimit = info?.AccessKeyDataLimit?.Bytes,
+                OutlinePortForNewAccessKeys = info?.PortForNewAccessKeys ?? 0,
+                OutlineHostnameForAccessKeys = info?.HostnameForAccessKeys,
+                HasOutlineAccessKeys = group.OutlineAccessKeys is not null,
+                HasOutlineDataUsage = group.OutlineDataUsage is not null,
+                SsmBaseUri = ssm?.BaseUri.ToString(),
+                SsmServerMethod = ssm?.ServerMethod,
+                SsmServerName = ssm?.ServerInfo?.Server,
+                SsmApiVersion = ssm?.ServerInfo?.ApiVersion,
             });
             foreach (var (nodeName, node) in group.NodeDict)
             {
@@ -79,19 +92,32 @@ internal static class SnapshotMapper
 
     public static SettingsRecord ToRecord(Settings x) => new()
     {
-        Id = 1, UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
-        OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation, OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
-        OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser, ApiRequestConcurrency = x.ApiRequestConcurrency, ApiServerBaseUrl = x.ApiServerBaseUrl,
-        ApiServerSecretPath = x.ApiServerSecretPath, ServiceRunIntervalSecs = x.ServiceRunIntervalSecs, ServicePullFromServers = x.ServicePullFromServers,
+        Id = 1,
+        UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy,
+        GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
+        OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation,
+        OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
+        OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser,
+        ApiRequestConcurrency = x.ApiRequestConcurrency,
+        ApiServerBaseUrl = x.ApiServerBaseUrl,
+        ApiServerSecretPath = x.ApiServerSecretPath,
+        ServiceRunIntervalSecs = x.ServiceRunIntervalSecs,
+        ServicePullFromServers = x.ServicePullFromServers,
         ServiceDeployToServers = x.ServiceDeployToServers,
     };
 
     public static Settings ToSettings(SettingsRecord x) => new()
     {
-        UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
-        OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation, OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
-        OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser, ApiRequestConcurrency = x.ApiRequestConcurrency, ApiServerBaseUrl = x.ApiServerBaseUrl,
-        ApiServerSecretPath = x.ApiServerSecretPath, ServiceRunIntervalSecs = x.ServiceRunIntervalSecs, ServicePullFromServers = x.ServicePullFromServers,
+        UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy,
+        GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
+        OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation,
+        OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
+        OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser,
+        ApiRequestConcurrency = x.ApiRequestConcurrency,
+        ApiServerBaseUrl = x.ApiServerBaseUrl,
+        ApiServerSecretPath = x.ApiServerSecretPath,
+        ServiceRunIntervalSecs = x.ServiceRunIntervalSecs,
+        ServicePullFromServers = x.ServicePullFromServers,
         ServiceDeployToServers = x.ServiceDeployToServers,
     };
 }
