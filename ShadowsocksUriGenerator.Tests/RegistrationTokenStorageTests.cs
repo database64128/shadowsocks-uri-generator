@@ -55,7 +55,7 @@ public class RegistrationTokenStorageTests
         var authorized = await new ManagementTokenStore(db.Store).ReadAuthorizedAsync(ManagementToken.HashBearer(result.ManagementToken!)!, (_, name) => name);
         await Assert.That(authorized.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(authorized.Value).IsEqualTo("alice");
-        var bot = await new TelegramStore(db.Store).ExecuteApprovedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == result.UserId, false)));
+        var bot = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == result.UserId, false)));
         await Assert.That(bot.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(bot.Value).IsTrue();
     }
@@ -208,7 +208,7 @@ public class RegistrationTokenStorageTests
     }
 
     [Test]
-    public async Task SecureProofCanApproveMatchingLegacyAssociationButNotAConflictingChat()
+    public async Task AssociationAuthorizesImmediatelyAndLinkTokenCannotRebindAnotherUser()
     {
         await using var db = new Database();
         await db.InitializeAsync();
@@ -220,13 +220,13 @@ public class RegistrationTokenStorageTests
             snapshot.Bot = new BotData { ChatAssociations = { [42] = first.UserId!.Value } };
             return Task.FromResult(true);
         });
-        await Assert.That((await new TelegramStore(db.Store).ExecuteApprovedAsync(42, (_, id, _) => Task.FromResult((id, false)))).Status).IsEqualTo(ManagementTokenStatus.Unapproved);
+        await Assert.That((await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (_, id, _) => Task.FromResult((id, false)))).Status).IsEqualTo(ManagementTokenStatus.Success);
         var otherLink = await tokens.IssueBotLinkAuthorizedAsync(second.ManagementToken!);
         await Assert.That((await tokens.RedeemBotLinkAsync(otherLink.Value!.Token, 42)).Status).IsEqualTo(RegistrationTokenStatus.ChatAlreadyLinked);
         var link = await tokens.IssueBotLinkAuthorizedAsync(first.ManagementToken!);
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value!.Token, 42)).Status).IsEqualTo(RegistrationTokenStatus.Success);
-        var approved = await new TelegramStore(db.Store).ExecuteApprovedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == first.UserId, false)));
-        await Assert.That(approved.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(approved.Value).IsTrue();
+        var linked = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == first.UserId, false)));
+        await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(linked.Value).IsTrue();
     }
 }

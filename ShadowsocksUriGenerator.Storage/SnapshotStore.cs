@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -54,7 +54,6 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE "ManagementTokens" ("UserUuid" TEXT NOT NULL, "Name" TEXT NOT NULL, "Hash" TEXT NOT NULL, CONSTRAINT "PK_ManagementTokens" PRIMARY KEY ("UserUuid", "Name"), CONSTRAINT "CK_ManagementTokens_Hash" CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'));
                 CREATE UNIQUE INDEX "IX_ManagementTokens_Hash" ON "ManagementTokens" ("Hash");
-                CREATE TABLE "TelegramApprovals" ("TelegramUserId" INTEGER NOT NULL CONSTRAINT "PK_TelegramApprovals" PRIMARY KEY, "UserUuid" TEXT NOT NULL);
                 """, cancellationToken);
             schemaVersion = 2;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 2 WHERE Id = 1", cancellationToken);
@@ -71,6 +70,14 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             schemaVersion = 4;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 4 WHERE Id = 1", cancellationToken);
         }
+        if (schemaVersion == 4)
+        {
+            // Telegram associations are authorized directly. Early development builds kept a
+            // separate administrator approval table, which has no remaining readers or writers.
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS TelegramApprovals;", cancellationToken);
+            schemaVersion = 5;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 5 WHERE Id = 1", cancellationToken);
+        }
         ValidateSchema(schemaVersion);
         if (!hasBearerTableAfterLock)
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
@@ -83,7 +90,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version != 1 && version != 2 && version != 3)
+        if (version != 1 && version != 2 && version != 3 && version != 4)
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens' COLLATE NOCASE", reader => reader.GetString(0), cancellationToken);
@@ -119,10 +126,9 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         var groupOwners = await ReadRowsAsync(db, "SELECT Name, OwnerUuid FROM Groups WHERE OwnerUuid IS NOT NULL", reader => (reader.GetString(0), reader.GetString(1)), cancellationToken);
         var nodeOwners = await ReadRowsAsync(db, "SELECT GroupName, Name, OwnerUuid FROM Nodes WHERE OwnerUuid IS NOT NULL", reader => (reader.GetString(0), reader.GetString(1), reader.GetString(2)), cancellationToken);
         var associations = await ReadRowsAsync(db, "SELECT TelegramUserId, UserUuid FROM BotAssociations", reader => (reader.GetInt64(0), reader.GetString(1)), cancellationToken);
-        var approvals = await ReadRowsAsync(db, "SELECT TelegramUserId, UserUuid FROM TelegramApprovals", reader => (reader.GetInt64(0), reader.GetString(1)), cancellationToken);
         var tokens = await ReadRowsAsync(db, "SELECT UserUuid, Name, Hash FROM ManagementTokens", reader => (reader.GetString(0), reader.GetString(1), reader.GetString(2)), cancellationToken);
         var references = groupOwners.Select(row => row.Item2).Concat(nodeOwners.Select(row => row.Item3))
-            .Concat(associations.Select(row => row.Item2)).Concat(approvals.Select(row => row.Item2)).Concat(tokens.Select(row => row.Item1));
+            .Concat(associations.Select(row => row.Item2)).Concat(tokens.Select(row => row.Item1));
         foreach (var secret in references)
             if (!groupedUsers.TryGetValue(secret, out var matches))
                 throw new InvalidDataException("Cannot upgrade SQLite schema: a legacy user reference has no matching user.");
@@ -159,15 +165,11 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
                 await db.Database.ExecuteSqlAsync($"UPDATE Nodes SET OwnerUserId = {userId} WHERE GroupName = {row.Item1} AND Name = {row.Item2}", cancellationToken);
         await db.Database.ExecuteSqlRawAsync("""
             CREATE TABLE BotAssociations_v3 (TelegramUserId INTEGER NOT NULL PRIMARY KEY, UserId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE);
-            CREATE TABLE TelegramApprovals_v3 (TelegramUserId INTEGER NOT NULL PRIMARY KEY, UserId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE);
             CREATE TABLE ManagementTokens_v3 (UserId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE, Name TEXT NOT NULL, Hash TEXT NOT NULL, CONSTRAINT PK_ManagementTokens PRIMARY KEY (UserId, Name), CONSTRAINT CK_ManagementTokens_Hash CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'));
             """, cancellationToken);
         foreach (var row in associations)
             if (Resolve(row.Item2) is int userId)
                 await db.Database.ExecuteSqlAsync($"INSERT INTO BotAssociations_v3 (TelegramUserId, UserId) VALUES ({row.Item1}, {userId})", cancellationToken);
-        foreach (var row in approvals)
-            if (Resolve(row.Item2) is int userId)
-                await db.Database.ExecuteSqlAsync($"INSERT INTO TelegramApprovals_v3 (TelegramUserId, UserId) VALUES ({row.Item1}, {userId})", cancellationToken);
         foreach (var row in tokens)
             if (Resolve(row.Item1) is int userId)
                 await db.Database.ExecuteSqlAsync($"INSERT INTO ManagementTokens_v3 (UserId, Name, Hash) VALUES ({userId}, {row.Item2}, {row.Item3})", cancellationToken);
@@ -176,8 +178,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             DROP TABLE BotAssociations;
             ALTER TABLE BotAssociations_v3 RENAME TO BotAssociations;
             CREATE INDEX IX_BotAssociations_UserId ON BotAssociations (UserId);
-            DROP TABLE TelegramApprovals;
-            ALTER TABLE TelegramApprovals_v3 RENAME TO TelegramApprovals;
+            DROP TABLE IF EXISTS TelegramApprovals;
             DROP TABLE ManagementTokens;
             ALTER TABLE ManagementTokens_v3 RENAME TO ManagementTokens;
             CREATE UNIQUE INDEX IX_ManagementTokens_Hash ON ManagementTokens (Hash);
@@ -294,11 +295,6 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         users.EnsureIdentityIds();
         foreach (var row in await db.Memberships.AsNoTracking().ToListAsync(cancellationToken))
             users.UserDict[row.UserName].Memberships.Add(row.GroupName, new MemberInfo(row.Method, row.Password) { DataLimitInBytes = row.DataLimitInBytes, BytesUsed = row.BytesUsed, BytesRemaining = row.BytesRemaining });
-        var usersById = users.UserDict.Values.GroupBy(user => user.Id).ToDictionary(group => group.Key, group => group.Count() == 1 ? group.Single() : null);
-        var approved = new Dictionary<long, string>();
-        foreach (var row in await db.TelegramApprovals.AsNoTracking().ToListAsync(cancellationToken))
-            if (botAssociations.TryGetValue(row.TelegramUserId, out var userId) && row.UserId == userId && usersById.TryGetValue(userId, out var user) && user is not null)
-                approved.Add(row.TelegramUserId, user.DeliverySecret);
 
         var nodes = new Nodes();
         try
@@ -344,7 +340,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             }
             foreach (var row in await db.SsmUserStats.AsNoTracking().ToListAsync(cancellationToken))
                 statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
-            return new StorageSnapshot(revision, users, nodes, settings, bot) { ApprovedTelegramAssociations = approved };
+            return new StorageSnapshot(revision, users, nodes, settings, bot);
         }
         catch
         {
@@ -416,10 +412,6 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
                 botData.ChatAssociations.Remove(telegramId);
         foreach (var token in await db.ManagementTokens.ToListAsync(cancellationToken))
             if (!userIds.Contains(token.UserId)) db.ManagementTokens.Remove(token);
-        var associations = botData?.ChatAssociations ?? await db.BotAssociations.AsNoTracking().ToDictionaryAsync(x => x.TelegramUserId, x => x.UserId, cancellationToken);
-        foreach (var approval in await db.TelegramApprovals.ToListAsync(cancellationToken))
-            if (!userIds.Contains(approval.UserId) || !associations.TryGetValue(approval.TelegramUserId, out var associated) || associated != approval.UserId)
-                db.TelegramApprovals.Remove(approval);
         SnapshotMapper.AddUsers(db, snapshot.Users);
         SnapshotMapper.AddNodes(db, snapshot.Nodes, snapshot.Users);
         db.Settings.Add(SnapshotMapper.ToRecord(snapshot.Settings));

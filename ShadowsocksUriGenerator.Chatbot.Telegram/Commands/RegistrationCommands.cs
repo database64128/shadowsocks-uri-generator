@@ -47,11 +47,11 @@ public static class RegistrationCommands
         RegistrationTokenStatus.InvalidToken or RegistrationTokenStatus.Expired => "The token is invalid or expired.",
         RegistrationTokenStatus.InvalidUsername => "Invalid username.",
         RegistrationTokenStatus.UsernameTaken => "That username is already in use.",
-        RegistrationTokenStatus.ChatAlreadyLinked => "This Telegram account is already linked. Unlink it before changing users.",
+        RegistrationTokenStatus.ChatAlreadyLinked => "This Telegram account is already linked. Use /unlink before linking a different user.",
         RegistrationTokenStatus.UserAlreadyLinked => "That user is already linked to another Telegram account.",
         RegistrationTokenStatus.Disabled => "The administrator has disabled Telegram association.",
         RegistrationTokenStatus.InvalidTelegramId => "Invalid Telegram account.",
-        RegistrationTokenStatus.NotLinked or RegistrationTokenStatus.Unapproved => "Link your account using a one-time link token first.",
+        RegistrationTokenStatus.NotLinked => "Link your account using a one-time link token first.",
         RegistrationTokenStatus.UserNotFound => "The linked user no longer exists.",
         _ => throw new InvalidOperationException($"Unexpected registration result: {status}."),
     };

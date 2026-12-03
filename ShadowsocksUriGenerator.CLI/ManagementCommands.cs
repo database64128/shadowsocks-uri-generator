@@ -61,34 +61,51 @@ internal static class ManagementCommands
             return Report(await store.RevokeAsync(username, tokenName, ct), "Token revoked.");
         }, ct));
 
-        var approveTelegram = new Command("approve-telegram", "Approve the existing Telegram association for the explicitly named user.") { telegramId, user };
-        approveTelegram.SetAction(async (result, ct) => await SetApproval(result.GetValue(telegramId), result.GetValue(user)!, true, ct));
-        var revokeTelegram = new Command("revoke-telegram", "Revoke approval of the existing Telegram association for the explicitly named user.") { telegramId, user };
-        revokeTelegram.SetAction(async (result, ct) => await SetApproval(result.GetValue(telegramId), result.GetValue(user)!, false, ct));
-
-        return new Command("management", "Manage user management tokens and Telegram approvals in the current directory's database.")
+        var telegramList = new Command("list", "List Telegram associations.");
+        telegramList.SetAction(async (_, ct) => await RunTelegram(async store =>
         {
-            add, generate, list, revoke, approveTelegram, revokeTelegram,
+            var associations = await store.ListAssociationsAsync(ct);
+            foreach (var association in associations)
+                Console.WriteLine($"{association.TelegramUserId} {association.UserName ?? "(unknown user)"}");
+            return 0;
+        }, ct));
+        var telegramRemove = new Command("remove", "Remove a Telegram association.") { telegramId };
+        telegramRemove.SetAction(async (result, ct) => await RunTelegram(async store =>
+        {
+            var id = result.GetValue(telegramId);
+            if (id <= 0)
+            {
+                Console.Error.WriteLine("Telegram user ID must be positive.");
+                return 1;
+            }
+            if (!await store.RemoveAssociationAsync(id, ct))
+            {
+                Console.Error.WriteLine("Telegram user is not associated.");
+                return 1;
+            }
+            Console.WriteLine("Telegram association removed.");
+            return 0;
+        }, ct));
+        var telegram = new Command("telegram", "Inspect and remove Telegram associations.") { telegramList, telegramRemove };
+
+        return new Command("management", "Manage user management tokens and Telegram associations in the current directory's database.")
+        {
+            add, generate, list, revoke, telegram,
         };
     }
 
-    private static Task<int> SetApproval(long telegramId, string username, bool approved, CancellationToken ct) => Run(async store =>
-    {
-        if (telegramId <= 0)
-        {
-            Console.Error.WriteLine("Telegram user ID must be positive.");
-            return 1;
-        }
-        if (!ValidName(username, "User name")) return 1;
-        return Report(await store.SetTelegramApprovalAsync(telegramId, username, approved, ct), approved ? "Telegram association approved." : "Telegram approval revoked.");
-    }, ct);
+    private static Task<int> Run(Func<ManagementTokenStore, Task<int>> action, CancellationToken ct) =>
+        RunStore(store => action(new ManagementTokenStore(store)), ct);
 
-    private static async Task<int> Run(Func<ManagementTokenStore, Task<int>> action, CancellationToken ct)
+    private static Task<int> RunTelegram(Func<TelegramStore, Task<int>> action, CancellationToken ct) =>
+        RunStore(store => action(new TelegramStore(store)), ct);
+
+    private static async Task<int> RunStore(Func<SnapshotStore, Task<int>> action, CancellationToken ct)
     {
         try
         {
             var snapshotStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, ct);
-            return await action(new ManagementTokenStore(snapshotStore));
+            return await action(snapshotStore);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -117,7 +134,6 @@ internal static class ManagementCommands
             ManagementTokenStatus.UserNotFound => "User not found.",
             ManagementTokenStatus.AmbiguousUser => "User UUID is ambiguous.",
             ManagementTokenStatus.NotLinked => "Telegram user is not associated with the specified user.",
-            ManagementTokenStatus.Unapproved => "Telegram association is not approved.",
             ManagementTokenStatus.TokenNotFound => "Token not found.",
             ManagementTokenStatus.DuplicateName => "A token with that name already exists for the user.",
             ManagementTokenStatus.DuplicateHash => "That token hash is already in use.",

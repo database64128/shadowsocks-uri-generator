@@ -203,7 +203,7 @@ public class DatabaseSchemaStartupLockTests
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(4);
+            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
             command.CommandText = "SELECT count(*) FROM bearer_tokens";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
             command.CommandText = """
@@ -302,7 +302,7 @@ public class DatabaseSchemaStartupLockTests
     [Arguments("DELETE FROM Revisions")]
     [Arguments("DROP TABLE Revisions")]
     [Arguments("UPDATE Revisions SET SchemaVersion=0")]
-    [Arguments("UPDATE Revisions SET SchemaVersion=5")]
+    [Arguments("UPDATE Revisions SET SchemaVersion=6")]
     [Arguments("UPDATE Revisions SET SchemaVersion=999")]
     [Arguments("DROP TABLE bearer_tokens; CREATE VIEW bearer_tokens AS SELECT 1")]
     [Arguments("DROP TABLE bearer_tokens; CREATE TABLE bearer_tokens (wrong TEXT)")]

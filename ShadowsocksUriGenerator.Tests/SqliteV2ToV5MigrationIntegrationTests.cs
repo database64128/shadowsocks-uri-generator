@@ -3,17 +3,17 @@ using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public sealed class SqliteV2ToV4MigrationIntegrationTests
+public sealed class SqliteV2ToV5MigrationIntegrationTests
 {
     private const string AliceSecret = "legacy-alice-delivery-secret";
     private const string BobSecret = "legacy-bob-delivery-secret";
 
     [Test]
-    public async Task UpgradePreservesLegacySecretsOwnershipTokensAndApprovalAndNeverReusesIds()
+    public async Task UpgradePreservesLegacySecretsOwnershipTokensAndAssociations()
     {
         await using var database = await V2Database.CreateAsync();
         var store = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
-        await AssertV4DroppedStaticSettingsAsync(database.DatabasePath);
+        await AssertV5DroppedStaticSettingsAsync(database.DatabasePath);
 
         using (var snapshot = await store.LoadAsync())
         {
@@ -29,17 +29,16 @@ public sealed class SqliteV2ToV4MigrationIntegrationTests
             await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
             await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node"].OwnerId).IsEqualTo(2);
             await Assert.That(snapshot.Bot!.ChatAssociations[4242]).IsEqualTo(1);
-            await Assert.That(snapshot.ApprovedTelegramAssociations[4242]).IsEqualTo(AliceSecret);
         }
 
         var management = new ManagementTokenStore(store);
         var owner = await management.ReadAuthorizedAsync(database.ManagementTokenHash, (_, username) => username);
         await Assert.That(owner.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(owner.Value).IsEqualTo("alice");
-        var approved = await new TelegramStore(store).ExecuteApprovedAsync(4242,
+        var linked = await new TelegramStore(store).ExecuteLinkedAsync(4242,
             (_, secret, _) => Task.FromResult((secret, false)));
-        await Assert.That(approved.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(approved.Value).IsEqualTo(AliceSecret);
+        await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(linked.Value).IsEqualTo(AliceSecret);
 
         var registrations = new RegistrationTokenStore(store);
         var firstNewUser = await RegisterAsync(registrations, "carol");
@@ -60,12 +59,11 @@ public sealed class SqliteV2ToV4MigrationIntegrationTests
             await Assert.That(alice.Value.Id).IsEqualTo(1);
             await Assert.That(afterRotation.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
             await Assert.That(afterRotation.Bot!.ChatAssociations[4242]).IsEqualTo(1);
-            await Assert.That(afterRotation.ApprovedTelegramAssociations[4242]).IsEqualTo(rotated.DeliverySecret);
         }
-        var stillApproved = await new TelegramStore(store).ExecuteApprovedAsync(4242,
+        var stillLinked = await new TelegramStore(store).ExecuteLinkedAsync(4242,
             (_, secret, _) => Task.FromResult((secret, false)));
-        await Assert.That(stillApproved.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(stillApproved.Value).IsEqualTo(rotated.DeliverySecret);
+        await Assert.That(stillLinked.Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(stillLinked.Value).IsEqualTo(rotated.DeliverySecret);
     }
 
     [Test]
@@ -94,7 +92,7 @@ public sealed class SqliteV2ToV4MigrationIntegrationTests
         return result.UserId!.Value;
     }
 
-    private static async Task AssertV4DroppedStaticSettingsAsync(string databasePath)
+    private static async Task AssertV5DroppedStaticSettingsAsync(string databasePath)
     {
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -106,8 +104,9 @@ public sealed class SqliteV2ToV4MigrationIntegrationTests
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
-            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo(4L);
+            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo(5L);
         }
+        await Assert.That(await TableExistsAsync(connection, "TelegramApprovals")).IsFalse();
         foreach (var column in new[]
         {
             "OnlineConfigSortByName", "OnlineConfigDeliverByGroup", "OnlineConfigCleanOnUserRemoval", "OnlineConfigOutputDirectory",

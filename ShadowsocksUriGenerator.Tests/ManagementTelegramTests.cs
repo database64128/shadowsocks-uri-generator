@@ -45,16 +45,15 @@ public class ManagementTelegramTests
         }
         var tokens = new ManagementTokenStore(store);
         var (_, hash) = ManagementToken.Generate();
+        var otherHash = new string('c', 64);
         await Run((1, ChatType.Group, "/token_add shared " + hash),
                   (1, ChatType.Private, "/token_add shared " + hash),
                   (1, ChatType.Private, "/get_credentials"));
         await Assert.That(replies.Texts[0]).IsEqualTo("This command must be used in a private chat.");
-        await Assert.That(replies.Texts[1]).Contains("verify");
-        await Assert.That(replies.Texts[2]).Contains("link");
-        await Assert.That(await tokens.SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(await tokens.SetTelegramApprovalAsync(2, "bob", true)).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(replies.Texts[1]).IsEqualTo("Done.");
+        await Assert.That(replies.Texts[2]).DoesNotContain("link");
         await Run((1, ChatType.Private, "/token_generate novice"),
-                  (1, ChatType.Private, "/token_add shared " + hash.ToUpperInvariant()),
+                  (1, ChatType.Private, "/token_add other " + otherHash),
                   (1, ChatType.Private, "/token_generate novice confirm"),
                   (2, ChatType.Private, "/token_revoke shared"),
                   (1, ChatType.Private, "/token_list"));

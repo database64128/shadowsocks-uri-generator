@@ -28,7 +28,6 @@ public class SqliteWebhookBotTests
             snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
             await store.SaveAsync(snapshot);
         }
-        await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -44,7 +43,7 @@ public class SqliteWebhookBotTests
         {
             await bot.UpdateWriter.WriteAsync(new Update
             {
-                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group {\"group\":\"alpha\"}" },
+                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group alpha" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();
@@ -72,7 +71,6 @@ public class SqliteWebhookBotTests
             snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
             await store.SaveAsync(snapshot);
         }
-        await Assert.That(await new ManagementTokenStore(store).SetTelegramApprovalAsync(1, "alice", true)).IsEqualTo(ManagementTokenStatus.Success);
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -87,7 +85,7 @@ public class SqliteWebhookBotTests
         {
             await bot.UpdateWriter.WriteAsync(new Update
             {
-                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group {\"group\":\"polling\"}" },
+                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group polling" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();

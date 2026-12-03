@@ -47,8 +47,7 @@ public static class ManagementTokenCommands
     private static string Describe(ManagementTokenStatus status) => status switch
     {
         ManagementTokenStatus.Success => "Done.",
-        ManagementTokenStatus.NotLinked => "Link your account first.",
-        ManagementTokenStatus.Unapproved => "Ask the administrator to verify your Telegram association first.",
+        ManagementTokenStatus.NotLinked => "Link your account first with /link.",
         ManagementTokenStatus.UserNotFound or ManagementTokenStatus.AmbiguousUser => "Your linked user does not exist or is ambiguous; contact the administrator.",
         ManagementTokenStatus.TokenNotFound => "Token not found.",
         ManagementTokenStatus.DuplicateName => "A token with that name already exists.",

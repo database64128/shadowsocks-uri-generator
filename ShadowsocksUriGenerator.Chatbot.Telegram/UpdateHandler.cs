@@ -49,13 +49,16 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
 
     public static BotCommand[] BotCommandsSqlitePrivate =>
     [
-        new() { Command = "create_group", Description = "Create an owned group using JSON" },
-        new() { Command = "rename_group", Description = "Rename an owned group using JSON" },
-        new() { Command = "delete_group", Description = "Delete an owned group using JSON" },
-        new() { Command = "create_node", Description = "Create an owned node using JSON" },
-        new() { Command = "update_node", Description = "Update an owned node using JSON" },
-        new() { Command = "rename_node", Description = "Rename an owned node using JSON" },
-        new() { Command = "delete_node", Description = "Delete an owned node using JSON" },
+        new() { Command = "create_group", Description = "Create a group you own: <group>" },
+        new() { Command = "rename_group", Description = "Rename an owned group: <group> <new_name>" },
+        new() { Command = "delete_group", Description = "Delete an owned group: <group>" },
+        new() { Command = "create_node", Description = "Create an owned node: <group> <node> host=... port=... [plugin=...] [tags=a,b]" },
+        new() { Command = "update_node", Description = "Update an owned node: <group> <node> [host=...] [port=...] [plugin=...]" },
+        new() { Command = "rename_node", Description = "Rename an owned node: <group> <node> <new_name>" },
+        new() { Command = "delete_node", Description = "Delete an owned node: <group> <node>" },
+        new() { Command = "get_ssmv1", Description = "Show a group's SSMv1 server: <group>" },
+        new() { Command = "set_ssmv1", Description = "Set a group's SSMv1 server: <group> [base_uri] [method=...]" },
+        new() { Command = "remove_ssmv1", Description = "Remove a group's SSMv1 server: <group>" },
         new() { Command = "token_add", Description = "Add a management token hash" },
         new() { Command = "token_generate", Description = "Generate a management token" },
         new() { Command = "token_list", Description = "List management token names" },
@@ -90,14 +93,14 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         try
         {
             using var snapshot = await store.LoadAsync(cancellationToken);
-            var config = BotConfig.FromDatabase(snapshot.Bot);
-            config.ChatAssociations = [with(snapshot.ApprovedTelegramAssociations)];
+            var config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
             var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
             string result = command switch
             {
                 "register" or "link" or "rotate_delivery" =>
                     await RegistrationCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),
-                "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node" =>
+                "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node"
+                    or "get_ssmv1" or "set_ssmv1" or "remove_ssmv1" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
                 "token_add" or "token_generate" or "token_list" or "token_revoke" =>
                     await ManagementTokenCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),
