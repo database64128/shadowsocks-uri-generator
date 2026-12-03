@@ -47,9 +47,14 @@ internal static class JsonMigration
                         throw new InvalidDataException("Legacy Telegram association has no matching user.");
             BotData? botData = bot is null ? null : new BotData
             {
-                BotToken = bot.BotToken, ServiceName = bot.ServiceName, UsersCanSeeAllUsers = bot.UsersCanSeeAllUsers, UsersCanSeeAllGroups = bot.UsersCanSeeAllGroups,
-                UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage, UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
-                AllowChatAssociation = bot.AllowChatAssociation, ChatAssociations = associations,
+                BotToken = bot.BotToken,
+                ServiceName = bot.ServiceName,
+                UsersCanSeeAllUsers = bot.UsersCanSeeAllUsers,
+                UsersCanSeeAllGroups = bot.UsersCanSeeAllGroups,
+                UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage,
+                UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
+                AllowChatAssociation = bot.AllowChatAssociation,
+                ChatAssociations = associations,
             };
             var snapshot = new StorageSnapshot(0, users, nodes, settings);
             int result = await NewDatabaseWriter.WriteAsync(databasePath, snapshot, botData, cancellationToken);

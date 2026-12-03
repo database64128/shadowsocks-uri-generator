@@ -1,5 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics.CodeAnalysis;
@@ -15,22 +16,26 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
     private static Users GetUsersData(HttpContext context) => GetSnapshot(context).Users;
     private static Nodes GetNodesData(HttpContext context) => GetSnapshot(context).Nodes;
 
-    private bool TryGetUserEntry(
+    private bool TryGetUserServers(
         HttpContext httpContext,
         string id,
-        string[] group,
-        string[] groupOwner,
-        string[] nodeOwner,
+        string[]? tag,
+        string[]? group,
+        string[]? groupOwner,
+        string[]? nodeOwner,
+        bool sortByName,
         out string username,
         [NotNullWhen(true)] out User? user,
-        [NotNullWhen(true)] out int[]? targetGroupOwnerIds,
-        [NotNullWhen(true)] out int[]? targetNodeOwnerIds,
+        [NotNullWhen(true)] out IEnumerable<ShadowsocksServerConfig>? servers,
         [NotNullWhen(false)] out IResult? objectResult)
     {
+        tag ??= [];
+        group ??= [];
+        groupOwner ??= [];
+        nodeOwner ??= [];
         username = "";
         user = null;
-        targetGroupOwnerIds = null;
-        targetNodeOwnerIds = null;
+        servers = null;
         objectResult = null;
         var users = GetUsersData(httpContext);
         var nodes = GetNodesData(httpContext);
@@ -57,18 +62,24 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
             return false;
         }
 
-        var validGroupOwners = FilterHelper.TryGetUserIds(users, groupOwner, out targetGroupOwnerIds);
+        var validGroupOwners = FilterHelper.TryGetUserIds(users, groupOwner, out var targetGroupOwnerIds);
         if (!validGroupOwners)
         {
             objectResult = Results.Text("Not all group owners exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
         }
 
-        var validNodeOwners = FilterHelper.TryGetUserIds(users, nodeOwner, out targetNodeOwnerIds);
+        var validNodeOwners = FilterHelper.TryGetUserIds(users, nodeOwner, out var targetNodeOwnerIds);
         if (!validNodeOwners)
         {
             objectResult = Results.Text("Not all node owners exist.", statusCode: StatusCodes.Status400BadRequest);
             return false;
+        }
+
+        servers = user.GetShadowsocksServers(users, nodes, group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
+        if (sortByName)
+        {
+            servers = servers.OrderBy(x => x.Name);
         }
 
         return true;

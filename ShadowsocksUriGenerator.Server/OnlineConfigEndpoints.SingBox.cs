@@ -93,17 +93,10 @@ public sealed partial class OnlineConfigEndpoints
         [FromQuery] bool udpFragment = false,
         [FromQuery] bool sortByName = false)
     {
-        tag ??= [];
-        group ??= [];
-        groupOwner ??= [];
-        nodeOwner ??= [];
-        if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
+        if (!TryGetUserServers(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, out var username, out var user, out var servers, out var objectResult))
+        {
             return objectResult;
-
-        var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
-
-        if (sortByName)
-            servers = servers.OrderBy(x => x.Name);
+        }
 
         var outbounds = servers.Select(x => new SingBoxOutboundConfig(x, network, uot, multiplex, multiplexProtocol, multiplexMaxConnections, multiplexMinStreams, multiplexMaxStreams, detour, bindInterface, inet4BindAddress, inet6BindAddress, routingMark, reuseAddr, connectTimeout, tcpFastOpen, udpFragment, domainStrategy, fallbackDelay));
 

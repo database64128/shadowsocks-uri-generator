@@ -1,13 +1,12 @@
-using System.Net;
-using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
+using System.Net;
+using System.Text;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 

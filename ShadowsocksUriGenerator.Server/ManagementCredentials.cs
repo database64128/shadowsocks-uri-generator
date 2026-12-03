@@ -1,5 +1,5 @@
-using System.Net;
 using ShadowsocksUriGenerator.Storage;
+using System.Net;
 
 namespace ShadowsocksUriGenerator.Server;
 

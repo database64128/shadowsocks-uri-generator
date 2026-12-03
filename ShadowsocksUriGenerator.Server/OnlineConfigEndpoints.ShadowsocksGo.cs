@@ -65,26 +65,17 @@ public sealed partial class OnlineConfigEndpoints
         [FromQuery] string[]? groupOwner,
         [FromQuery] string[]? nodeOwner,
         [FromQuery] string? paddingPolicy,
+        [FromQuery] bool sortByName = false,
         [FromQuery] bool noDirect = false,
         [FromQuery] bool disableTCP = false,
         [FromQuery] bool disableTFO = false,
         [FromQuery] bool disableUDP = false,
         [FromQuery] int dialerFwmark = 0,
         [FromQuery] int dialerTrafficClass = 0,
-        [FromQuery] int mtu = 1492,
-        [FromQuery] bool sortByName = false)
+        [FromQuery] int mtu = 1492)
     {
-        tag ??= [];
-        group ??= [];
-        groupOwner ??= [];
-        nodeOwner ??= [];
-        if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
+        if (!TryGetUserServers(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, out var username, out var user, out var servers, out var objectResult))
             return objectResult;
-
-        var servers = user.GetShadowsocksServers(GetUsersData(httpContext), GetNodesData(httpContext), group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
-
-        if (sortByName)
-            servers = servers.OrderBy(x => x.Name);
 
         var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 

@@ -1,9 +1,9 @@
-using System.Buffers.Text;
-using System.Net;
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using ShadowsocksUriGenerator.Server;
+using System.Buffers.Text;
+using System.Net;
+using System.Security.Cryptography;
 
 namespace ShadowsocksUriGenerator.Tests;
 

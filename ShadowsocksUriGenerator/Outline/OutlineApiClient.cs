@@ -1,5 +1,4 @@
-﻿using System.Net.Http.Json;
-using System.Net.Security;
+﻿using System.Net.Security;
 using System.Security.Cryptography;
 
 namespace ShadowsocksUriGenerator.Outline;

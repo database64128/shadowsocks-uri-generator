@@ -1,5 +1,4 @@
 using Microsoft.Data.Sqlite;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
