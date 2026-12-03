@@ -49,16 +49,16 @@ public class ManagementCliTests
             await Assert.That(revoked.Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
             await Assert.That((await Run(directory, "management", "list", "bob")).Output.Trim()).IsEqualTo("manual");
 
-            await Assert.That((await Run(directory, "management", "approve-telegram", "42", "bob")).ExitCode).IsNotEqualTo(0);
-            await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Unapproved);
-            await Assert.That((await Run(directory, "management", "approve-telegram", "42", "alice")).ExitCode).IsEqualTo(0);
+            var associations = await Run(directory, "management", "telegram", "list");
+            await Assert.That(associations.ExitCode).IsEqualTo(0);
+            await Assert.That(associations.Output).Contains("42 alice");
+            await Assert.That((await Run(directory, "management", "telegram", "remove", "99")).ExitCode).IsNotEqualTo(0);
             await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
-            await Assert.That((await Run(directory, "management", "revoke-telegram", "42", "bob")).ExitCode).IsNotEqualTo(0);
-            await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
-            await Assert.That((await Run(directory, "management", "revoke-telegram", "42", "alice")).ExitCode).IsEqualTo(0);
-            await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Unapproved);
-            await Assert.That((await Run(directory, "management", "approve-telegram", "0", "alice")).ExitCode).IsNotEqualTo(0);
-            await Assert.That((await Run(directory, "management", "approve-telegram", "42")).ExitCode).IsNotEqualTo(0);
+            await Assert.That((await Run(directory, "management", "telegram", "remove", "42")).ExitCode).IsEqualTo(0);
+            await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
+            await Assert.That((await Run(directory, "management", "telegram", "list")).Output.Trim()).IsEqualTo("");
+            await Assert.That((await Run(directory, "management", "telegram", "remove", "0")).ExitCode).IsNotEqualTo(0);
+            await Assert.That((await Run(directory, "management", "telegram", "remove")).ExitCode).IsNotEqualTo(0);
         }
         finally
         {

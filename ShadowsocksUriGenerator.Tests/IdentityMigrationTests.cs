@@ -70,7 +70,7 @@ public class IdentityMigrationTests
         command.CommandText = "SELECT OwnerUserId FROM Nodes WHERE Name='node'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(4);
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(5);
         command.CommandText = "SELECT ServiceRunIntervalSecs, ApiServerBaseUrl FROM Settings WHERE Id=1";
         await using (var settings = await command.ExecuteReaderAsync())
         {
@@ -91,11 +91,13 @@ public class IdentityMigrationTests
                 found |= string.Equals(columns.GetString(1), column, StringComparison.OrdinalIgnoreCase);
             await Assert.That(found).IsFalse();
         }
-        foreach (var table in new[] { "BotAssociations", "TelegramApprovals", "ManagementTokens" })
+        foreach (var table in new[] { "BotAssociations", "ManagementTokens" })
         {
             command.CommandText = $"SELECT UserId FROM {table}";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         }
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
         command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes, BytesUsed) VALUES ('new', 3, 'new-secret', '0', '0', '0')";
         await command.ExecuteNonQueryAsync();
     }
@@ -220,7 +222,7 @@ public class IdentityMigrationTests
         await store.UpgradeAsync();
         await using var read = connection.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(4);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(5);
         read.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
         await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(1);
     }

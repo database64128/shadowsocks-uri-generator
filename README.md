@@ -267,9 +267,13 @@ $ ss-uri-gen management add MyUser laptop <sha256-hex>
 $ ss-uri-gen management generate MyUser phone
 $ ss-uri-gen management list MyUser
 $ ss-uri-gen management revoke MyUser phone
-$ ss-uri-gen management approve-telegram <telegram-user-id> MyUser
-$ ss-uri-gen management revoke-telegram <telegram-user-id> MyUser
+$ ss-uri-gen management telegram list
+$ ss-uri-gen management telegram remove <telegram-user-id>
 ```
+
+`management telegram list` prints each Telegram user ID with its linked user name.
+`management telegram remove` deletes the association directly; it is intended for
+operators and is not gated by the bot's self-service association switch.
 
 A token is the unpadded base64url encoding of 32 cryptographically random bytes;
 the submitted hash is the hexadecimal SHA-256 of those **bytes**, not the text
@@ -347,7 +351,9 @@ single-use registration token in a private chat, or link an existing account usi
 a single-use linking token created through the authenticated API. Registration
 through Telegram automatically links the new account. Telegram bot chats are not
 end-to-end encrypted; use the API instead if exposing the token to Telegram is not
-acceptable.
+acceptable. A linked association authorizes the account immediately; there is no
+separate administrator approval step, including for associations imported by the
+rescue CLI.
 
 In private chat, linked users can add a locally generated hash with
 `/token_add <name> <sha256>`, list their names with `/token_list`, and revoke a
@@ -362,21 +368,32 @@ See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandl
 
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
-Linked users can manage their resources in private chats. Commands accept a JSON
-object following the command, so names can contain spaces. For example:
+Linked users can manage their resources in private chats. Commands use positional
+arguments plus optional `key=value` fields; wrap a name or value containing spaces
+in double quotes. For example:
 
 ```text
-/create_group {"group":"My group"}
-/create_node {"group":"My group","node":"Node A","details":{"host":"example.com","port":8388,"tags":[],"identityPsks":[]}}
-/rename_node {"group":"My group","node":"Node A","name":"Node B"}
-/delete_node {"group":"My group","node":"Node B"}
-/rename_group {"group":"My group","name":"New group"}
-/delete_group {"group":"New group"}
+/create_group "My group"
+/create_node "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
+/update_node "My group" "Node A" port=8389 deactivated=true
+/rename_node "My group" "Node A" "Node B"
+/delete_node "My group" "Node B"
+/rename_group "My group" "New group"
+/delete_group "New group"
+/set_ssmv1 "New group" https://ssm.example.com/ method=2022-blake3-aes-256-gcm
+/get_ssmv1 "New group"
+/remove_ssmv1 "New group"
 ```
 
-`/update_node` uses the same fields as `/create_node` and replaces the node's
-details; optional fields are the same as the HTTP API. The ownership and
-conflict rules above also apply. `/link` and `/unlink` update SQLite atomically.
+`/set_ssmv1` accepts a base URI, a `method` field, or both; omit the base URI to
+change only the method of an existing association. `/remove_ssmv1` clears the
+association and its stored statistics.
+
+`/create_node` accepts `host`, `port`, `plugin`, `plugin_version`, `plugin_options`,
+`plugin_arguments`, `deactivated`, `tags` and `ipsks`. `/update_node` accepts the
+same fields and changes only the fields you supply; an empty value clears a text
+field, and an empty `tags=` or `ipsks=` clears the list. The ownership and conflict
+rules above also apply. `/link` and `/unlink` update SQLite atomically.
 The commands are also available in the long-polling bot. When the webhook queue
 is full the server returns 503 so Telegram can retry; webhook delivery is not
 exactly-once, so check the outcome before repeating a command.

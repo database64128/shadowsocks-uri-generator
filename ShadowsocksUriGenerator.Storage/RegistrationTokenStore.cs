@@ -7,7 +7,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public enum RegistrationTokenStatus
 {
-    Success, InvalidToken, Expired, UserNotFound, InvalidUsername, UsernameTaken, ChatAlreadyLinked, UserAlreadyLinked, NotLinked, Unapproved, Disabled, InvalidTelegramId
+    Success, InvalidToken, Expired, UserNotFound, InvalidUsername, UsernameTaken, ChatAlreadyLinked, UserAlreadyLinked, NotLinked, Disabled, InvalidTelegramId
 }
 
 public sealed record IssuedRegistrationToken(string Token, DateTimeOffset ExpiresAt);
@@ -83,21 +83,19 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
         }, cancellationToken);
     }
 
-    /// <summary>Rotates the delivery secret of a currently approved Telegram association.</summary>
+    /// <summary>Rotates the delivery secret of a currently linked Telegram association.</summary>
     public Task<DeliverySecretRotationResult> RotateDeliverySecretForTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default) =>
         telegramUserId <= 0 ? Task.FromResult(new DeliverySecretRotationResult(RegistrationTokenStatus.InvalidTelegramId)) :
-        store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
+        store.ExecuteTransactionAsync(async (_, snapshot, ct) =>
         {
-            if (snapshot.Bot is null || !snapshot.Bot.ChatAssociations.TryGetValue(telegramUserId, out var userId))
-                return (new DeliverySecretRotationResult(RegistrationTokenStatus.NotLinked), false);
-            var approval = await db.TelegramApprovals.AsNoTracking().SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, ct);
-            if (approval is null || approval.UserId != userId) return (new DeliverySecretRotationResult(RegistrationTokenStatus.Unapproved), false);
-            if (!snapshot.Users.TryGetUserById(userId, out var user)) return (new DeliverySecretRotationResult(RegistrationTokenStatus.UserNotFound), false);
+            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
+            if (status != ManagementTokenStatus.Success) return (new DeliverySecretRotationResult(RegistrationTokenStatus.NotLinked), false);
+            if (!snapshot.Users.TryGetUserById(userId!.Value, out var user)) return (new DeliverySecretRotationResult(RegistrationTokenStatus.UserNotFound), false);
             var secret = snapshot.Users.RotateDeliverySecret(user.Key);
             return (new DeliverySecretRotationResult(RegistrationTokenStatus.Success, secret), true);
         }, cancellationToken);
 
-    /// <summary>Consumes a registration token and creates a user and management credential atomically. An optional Telegram chat is linked and approved in the same transaction.</summary>
+    /// <summary>Consumes a registration token and creates a user and management credential atomically. An optional Telegram chat is linked in the same transaction.</summary>
     public Task<RegistrationTokenResult> RedeemRegistrationAsync(string token, string username, long? telegramUserId = null, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(username))
@@ -122,16 +120,13 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             {
                 var bot = snapshot.Bot ??= new BotData();
                 bot.ChatAssociations.Add(telegramId, user.Id);
-                var approval = await db.TelegramApprovals.SingleOrDefaultAsync(x => x.TelegramUserId == telegramId, ct);
-                if (approval is null) db.TelegramApprovals.Add(new TelegramApprovalRecord { TelegramUserId = telegramId, UserId = user.Id });
-                else approval.UserId = user.Id;
             }
             await DeleteAsync(db, hash!, ct);
             return (new RegistrationTokenResult(RegistrationTokenStatus.Success, user.Id, managementToken), true);
         }, cancellationToken);
     }
 
-    /// <summary>Consumes a link token and atomically creates an approved Telegram association.</summary>
+    /// <summary>Consumes a link token and atomically creates a live Telegram association.</summary>
     public Task<RegistrationTokenResult> RedeemBotLinkAsync(string token, long telegramUserId, CancellationToken cancellationToken = default) =>
         telegramUserId <= 0 ? Task.FromResult(new RegistrationTokenResult(RegistrationTokenStatus.InvalidTelegramId)) :
         store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
@@ -141,15 +136,15 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             if (snapshot.Bot is { AllowChatAssociation: false }) return (new RegistrationTokenResult(RegistrationTokenStatus.Disabled), false);
             if (ownerId is not int id || !snapshot.Users.TryGetUserById(id, out _)) return (new RegistrationTokenResult(RegistrationTokenStatus.UserNotFound), false);
             var bot = snapshot.Bot ?? new BotData();
-            bool alreadyAssociated = bot.ChatAssociations.TryGetValue(telegramUserId, out var linkedId);
-            if (alreadyAssociated && linkedId != id) return (new RegistrationTokenResult(RegistrationTokenStatus.ChatAlreadyLinked), false);
+            if (bot.ChatAssociations.TryGetValue(telegramUserId, out var linkedId))
+            {
+                if (linkedId != id) return (new RegistrationTokenResult(RegistrationTokenStatus.ChatAlreadyLinked), false);
+                await DeleteAsync(db, hash!, ct);
+                return (new RegistrationTokenResult(RegistrationTokenStatus.Success, id), true);
+            }
             if (bot.ChatAssociations.Any(x => x.Key != telegramUserId && x.Value == id)) return (new RegistrationTokenResult(RegistrationTokenStatus.UserAlreadyLinked), false);
-            var existingApproval = await db.TelegramApprovals.SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, ct);
-            if (alreadyAssociated && existingApproval?.UserId == id) return (new RegistrationTokenResult(RegistrationTokenStatus.ChatAlreadyLinked), false);
             snapshot.Bot = bot;
-            if (!alreadyAssociated) bot.ChatAssociations.Add(telegramUserId, id);
-            if (existingApproval is null) db.TelegramApprovals.Add(new TelegramApprovalRecord { TelegramUserId = telegramUserId, UserId = id });
-            else existingApproval.UserId = id;
+            bot.ChatAssociations.Add(telegramUserId, id);
             await DeleteAsync(db, hash!, ct);
             return (new RegistrationTokenResult(RegistrationTokenStatus.Success, id), true);
         }, cancellationToken);

@@ -19,7 +19,23 @@ public sealed record OwnedNodeDetails(
     string? PluginArguments,
     bool Deactivated,
     IReadOnlyList<string> Tags,
-    IReadOnlyList<string> IdentityPsks);
+    IReadOnlyList<string> IdentityPsks,
+    string? Uuid = null,
+    int? OwnerId = null);
+
+/// <summary>Describes a partial node update. Null keeps the current value; an empty string or list clears it.</summary>
+public sealed record OwnedNodePatch(
+    string? Host = null,
+    int? Port = null,
+    string? Plugin = null,
+    string? PluginVersion = null,
+    string? PluginOptions = null,
+    string? PluginArguments = null,
+    bool? Deactivated = null,
+    IReadOnlyList<string>? Tags = null,
+    IReadOnlyList<string>? IdentityPsks = null);
+
+public sealed record Ssmv1ServerDetails(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 
 /// <summary>
 /// Applies ownership rules to a coherent users-and-nodes snapshot. Callers must authenticate
@@ -108,6 +124,58 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
     public OwnedResourceResult UpdateNode(string secret, string group, string node, OwnedNodeDetails details) =>
         TryResolveDeliverySecret(secret, out int id) ? UpdateNode(id, group, node, details) : OwnedResourceResult.UserNotFound;
 
+    /// <summary>Applies a partial update to an owned node.</summary>
+    public OwnedResourceResult UpdateNode(int userId, string groupName, string nodeName, OwnedNodePatch patch)
+    {
+        ArgumentNullException.ThrowIfNull(patch);
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedNode(userId, groupName, nodeName, out var node);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        var current = GetDetails(node!);
+        var details = new OwnedNodeDetails(
+            patch.Host ?? current.Host,
+            patch.Port ?? current.Port,
+            patch.Plugin is null ? current.Plugin : EmptyToNull(patch.Plugin),
+            patch.PluginVersion is null ? current.PluginVersion : EmptyToNull(patch.PluginVersion),
+            patch.PluginOptions is null ? current.PluginOptions : EmptyToNull(patch.PluginOptions),
+            patch.PluginArguments is null ? current.PluginArguments : EmptyToNull(patch.PluginArguments),
+            patch.Deactivated ?? current.Deactivated,
+            patch.Tags ?? current.Tags,
+            patch.IdentityPsks ?? current.IdentityPsks);
+        if (!IsValidDetails(details))
+            return OwnedResourceResult.InvalidInput;
+        ApplyDetails(node!, details);
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult UpdateNode(string secret, string group, string node, OwnedNodePatch patch) =>
+        TryResolveDeliverySecret(secret, out int id) ? UpdateNode(id, group, node, patch) : OwnedResourceResult.UserNotFound;
+
+    /// <summary>Reads the full details of an owned node.</summary>
+    public OwnedResourceResult GetNode(int userId, string groupName, string nodeName, out OwnedNodeDetails? details)
+    {
+        details = null;
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedNode(userId, groupName, nodeName, out var node);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        details = GetDetails(node!);
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult GetNode(string deliverySecret, string groupName, string nodeName, out OwnedNodeDetails? details)
+    {
+        if (!TryResolveDeliverySecret(deliverySecret, out int userId))
+        {
+            details = null;
+            return OwnedResourceResult.UserNotFound;
+        }
+        return GetNode(userId, groupName, nodeName, out details);
+    }
+
     public OwnedResourceResult RenameNode(int userId, string groupName, string nodeName, string newName)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !IsValidName(newName))
@@ -182,6 +250,30 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Reads the group's SSMv1 association, if any.</summary>
+    public OwnedResourceResult GetSsmv1Server(int userId, string groupName, out Ssmv1ServerDetails? details)
+    {
+        details = null;
+        if (string.IsNullOrEmpty(groupName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        if (group!.SSMv1Server is { } server)
+            details = new Ssmv1ServerDetails(server.BaseUri.ToString(), server.ServerMethod, server.ServerInfo?.Server, server.ServerInfo?.ApiVersion);
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult GetSsmv1Server(string deliverySecret, string groupName, out Ssmv1ServerDetails? details)
+    {
+        if (!TryResolveDeliverySecret(deliverySecret, out int userId))
+        {
+            details = null;
+            return OwnedResourceResult.UserNotFound;
+        }
+        return GetSsmv1Server(userId, groupName, out details);
+    }
+
     /// <summary>Removes the group's SSMv1 association and clears its stored statistics.</summary>
     public OwnedResourceResult RemoveSsmv1Server(int userId, string groupName)
     {
@@ -193,6 +285,12 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         group!.RemoveSSMv1Server(groupName, users);
         return OwnedResourceResult.Success;
     }
+
+    public OwnedResourceResult SetSsmv1Server(string deliverySecret, string groupName, string? baseUri, string? serverMethod) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? SetSsmv1Server(id, groupName, baseUri, serverMethod) : OwnedResourceResult.UserNotFound;
+
+    public OwnedResourceResult RemoveSsmv1Server(string deliverySecret, string groupName) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? RemoveSsmv1Server(id, groupName) : OwnedResourceResult.UserNotFound;
 
     private OwnedResourceResult GetOwnedGroup(int userId, string groupName, out Group? group)
     {
@@ -260,6 +358,11 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         ApplyDetails(node, details);
         return node;
     }
+
+    private static OwnedNodeDetails GetDetails(Node node) =>
+        new(node.Host, node.Port, node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments, node.Deactivated, [.. node.Tags], [.. node.IdentityPSKs], node.Uuid, node.OwnerId);
+
+    private static string? EmptyToNull(string value) => value.Length == 0 ? null : value;
 
     private static void ApplyDetails(Node node, OwnedNodeDetails details)
     {

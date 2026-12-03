@@ -99,52 +99,7 @@ public static class ListCommands
 
                 foreach (var (group, nodeName, node) in filteredNodes)
                 {
-                    replyBuilder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(group)}*");
-                    replyBuilder.AppendLine($"Node: *{ChatHelper.EscapeMarkdownV2Plaintext(nodeName)}*");
-                    replyBuilder.AppendLine($"UUID: {ChatHelper.EscapeMarkdownV2Plaintext(node.Uuid)}");
-                    replyBuilder.AppendLine($"Status: {(node.Deactivated ? "🛑" : "✅")}");
-                    replyBuilder.AppendLine($"Host: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Host)}`");
-                    replyBuilder.AppendLine($"Port: {node.Port}");
-
-                    if (node.Plugin is not null)
-                    {
-                        replyBuilder.AppendLine($"Plugin: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Plugin)}`");
-                    }
-
-                    if (node.PluginVersion is not null)
-                    {
-                        replyBuilder.AppendLine($"Plugin Version: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginVersion)}`");
-                    }
-
-                    if (node.PluginOpts is not null)
-                    {
-                        replyBuilder.AppendLine($"Plugin Options: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginOpts)}`");
-                    }
-
-                    if (node.PluginArguments is not null)
-                    {
-                        replyBuilder.AppendLine($"Plugin Arguments: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginArguments)}`");
-                    }
-
-                    if (node.OwnerId is int nodeOwnerId && dataService.UsersData.TryGetUserById(nodeOwnerId, out var ownerEntry))
-                    {
-                        replyBuilder.AppendLine($"Owner: {ChatHelper.EscapeMarkdownV2Plaintext(ownerEntry.Key)}");
-                    }
-
-                    replyBuilder.AppendLine($"Tags: {node.Tags.Count}");
-
-                    foreach (var tag in node.Tags)
-                    {
-                        replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"- {tag}"));
-                    }
-
-                    replyBuilder.AppendLine($"iPSKs: {node.IdentityPSKs.Count}");
-
-                    foreach (var iPSK in node.IdentityPSKs)
-                    {
-                        replyBuilder.AppendLine($"\\- `{ChatHelper.EscapeMarkdownV2CodeBlock(iPSK)}`");
-                    }
-
+                    NodeFormatting.AppendNode(replyBuilder, group, nodeName, node, dataService.UsersData);
                     replyBuilder.AppendLine();
                 }
             }

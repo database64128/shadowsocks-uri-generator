@@ -4,7 +4,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public enum ManagementTokenStatus
 {
-    Success, UserNotFound, AmbiguousUser, NotLinked, Unapproved, TokenNotFound, DuplicateName, DuplicateHash
+    Success, UserNotFound, AmbiguousUser, NotLinked, TokenNotFound, DuplicateName, DuplicateHash
 }
 
 public sealed record ManagementTokenResult<T>(ManagementTokenStatus Status, T? Value = default);
@@ -37,40 +37,13 @@ public sealed class ManagementTokenStore(SnapshotStore store)
         return status;
     }
 
-    internal static async Task<(ManagementTokenStatus Status, int? UserId)> ResolveTelegramAsync(StorageContext db, StorageSnapshot snapshot, long telegramUserId, CancellationToken token)
+    /// <summary>Resolves a Telegram chat directly through its live association. There is no separate approval step.</summary>
+    internal static (ManagementTokenStatus Status, int? UserId) ResolveTelegram(StorageSnapshot snapshot, long telegramUserId)
     {
-        if (snapshot.Bot is null || !snapshot.Bot.ChatAssociations.TryGetValue(telegramUserId, out var userId))
+        if (telegramUserId <= 0 || snapshot.Bot is null || !snapshot.Bot.ChatAssociations.TryGetValue(telegramUserId, out var userId))
             return (ManagementTokenStatus.NotLinked, null);
         var status = ResolveUser(snapshot, userId, out _);
-        if (status != ManagementTokenStatus.Success) return (status, null);
-        var approval = await db.TelegramApprovals.AsNoTracking().SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, token);
-        return approval is not null && approval.UserId == userId ? (ManagementTokenStatus.Success, userId) : (ManagementTokenStatus.Unapproved, null);
-    }
-
-    /// <summary>Administrator binds approval to the current association and explicitly named user.</summary>
-    public Task<ManagementTokenStatus> SetTelegramApprovalAsync(long telegramUserId, string userName, bool approved, CancellationToken cancellationToken = default)
-    {
-        ValidateName(userName);
-        return store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
-        {
-            var status = ResolveName(snapshot, userName, out var userId);
-            if (status != ManagementTokenStatus.Success) return (status, false);
-            if (snapshot.Bot is null || !snapshot.Bot.ChatAssociations.TryGetValue(telegramUserId, out var linked) || linked != userId)
-                return (ManagementTokenStatus.NotLinked, false);
-            var existing = await db.TelegramApprovals.SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, ct);
-            if (approved)
-            {
-                if (existing is not null && existing.UserId == linked) return (ManagementTokenStatus.Success, false);
-                if (existing is null) db.TelegramApprovals.Add(new TelegramApprovalRecord { TelegramUserId = telegramUserId, UserId = linked });
-                else existing.UserId = linked;
-            }
-            else
-            {
-                if (existing is null) return (ManagementTokenStatus.Success, false);
-                db.TelegramApprovals.Remove(existing);
-            }
-            return (ManagementTokenStatus.Success, true);
-        }, cancellationToken);
+        return status == ManagementTokenStatus.Success ? (status, userId) : (status, null);
     }
 
     public Task<ManagementTokenStatus> CreateAsync(string userName, string name, string hash, CancellationToken cancellationToken = default)
@@ -108,7 +81,7 @@ public sealed class ManagementTokenStore(SnapshotStore store)
         ValidateName(name); ValidateHash(hash);
         return store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
         {
-            var (status, userId) = await ResolveTelegramAsync(db, snapshot, telegramUserId, ct);
+            var (status, userId) = ResolveTelegram(snapshot, telegramUserId);
             return status != ManagementTokenStatus.Success ? (status, false) : await CreateCoreAsync(db, userId!.Value, name, hash, ct);
         }, cancellationToken);
     }
@@ -118,7 +91,7 @@ public sealed class ManagementTokenStore(SnapshotStore store)
         ValidateName(name);
         return store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
         {
-            var (status, userId) = await ResolveTelegramAsync(db, snapshot, telegramUserId, ct);
+            var (status, userId) = ResolveTelegram(snapshot, telegramUserId);
             return status != ManagementTokenStatus.Success ? (status, false) : await RevokeCoreAsync(db, userId!.Value, name, ct);
         }, cancellationToken);
     }
@@ -126,7 +99,7 @@ public sealed class ManagementTokenStore(SnapshotStore store)
     public Task<ManagementTokenResult<IReadOnlyList<string>>> ListForTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default) =>
         store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
         {
-            var (status, userId) = await ResolveTelegramAsync(db, snapshot, telegramUserId, ct);
+            var (status, userId) = ResolveTelegram(snapshot, telegramUserId);
             return (new ManagementTokenResult<IReadOnlyList<string>>(status, status == ManagementTokenStatus.Success ? await ListCoreAsync(db, userId!.Value, ct) : null), false);
         }, cancellationToken);
 
