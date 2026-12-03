@@ -7,17 +7,13 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Utils
     {
         public static bool TryLocateUserFromUuid(string userUuid, Users users, [NotNullWhen(true)] out KeyValuePair<string, User>? userEntry)
         {
-            var userSearchResult = users.UserDict.Where(x => string.Equals(x.Value.Uuid, userUuid, StringComparison.OrdinalIgnoreCase));
-            if (userSearchResult.Any())
+            if (users.TryGetUserByDeliverySecret(userUuid, out var user))
             {
-                userEntry = userSearchResult.First();
+                userEntry = user;
                 return true;
             }
-            else
-            {
-                userEntry = null;
-                return false;
-            }
+            userEntry = null;
+            return false;
         }
     }
 }

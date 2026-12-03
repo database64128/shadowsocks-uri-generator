@@ -1,4 +1,6 @@
-﻿using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Data
@@ -11,9 +13,34 @@ namespace ShadowsocksUriGenerator.Data
         private ulong _bytesUsed;
 
         /// <summary>
-        /// Gets or sets the UUID of the user.
+        /// Gets or sets the stable numeric identity of the user.
         /// </summary>
-        public string Uuid { get; set; } = Guid.NewGuid().ToString();
+        public int Id { get; set; }
+
+        /// <summary>
+        /// Gets or sets the secret used to access this user's delivery URLs.
+        /// The JSON name remains Uuid for legacy document compatibility.
+        /// </summary>
+        [JsonPropertyName("Uuid")]
+        public string DeliverySecret { get; set; } = GenerateDeliverySecret();
+
+        /// <summary>Legacy alias for <see cref="DeliverySecret"/>.</summary>
+        [JsonIgnore]
+
+        public string Uuid
+        {
+            get => DeliverySecret;
+            set => DeliverySecret = value;
+        }
+
+        public static string GenerateDeliverySecret()
+        {
+            Span<byte> bytes = stackalloc byte[32];
+            RandomNumberGenerator.Fill(bytes);
+            return Base64Url.EncodeToString(bytes);
+        }
+
+        public string RotateDeliverySecret() => DeliverySecret = GenerateDeliverySecret();
 
         /// <summary>
         /// Gets or sets the global data limit of the user in bytes.
@@ -214,7 +241,7 @@ namespace ShadowsocksUriGenerator.Data
         /// <param name="groupOwnerIds">If not empty, only include servers from groups owned by these users.</param>
         /// <param name="nodeOwnerIds">If not empty, only include servers owned by these users.</param>
         /// <returns>The user's Shadowsocks server configurations.</returns>
-        public IEnumerable<ShadowsocksServerConfig> GetShadowsocksServers(Users users, Nodes nodes, string[] groups, string[] tags, string[] groupOwnerIds, string[] nodeOwnerIds)
+        public IEnumerable<ShadowsocksServerConfig> GetShadowsocksServers(Users users, Nodes nodes, string[] groups, string[] tags, int[] groupOwnerIds, int[] nodeOwnerIds)
         {
             foreach (var membership in Memberships)
             {
@@ -226,7 +253,7 @@ namespace ShadowsocksUriGenerator.Data
                 if (!membership.Value.HasCredential ||
                     groups.Length > 0 && !groups.Contains(membership.Key) ||
                     !nodes.Groups.TryGetValue(membership.Key, out var group) ||
-                    groupOwnerIds.Length > 0 && !groupOwnerIds.Contains(group.OwnerUuid))
+                    groupOwnerIds.Length > 0 && !groupOwnerIds.Contains(group.OwnerId ?? 0))
                     continue;
 
                 foreach (var nodeEntry in group.NodeDict)
@@ -237,15 +264,12 @@ namespace ShadowsocksUriGenerator.Data
                     // - Only want servers owned by specified owners, not including this one.
                     // - Only want servers with specified tags. This one does not have all wanted tags.
                     if (node.Deactivated ||
-                        nodeOwnerIds.Length > 0 && !nodeOwnerIds.Contains(node.OwnerUuid) ||
+                        nodeOwnerIds.Length > 0 && !nodeOwnerIds.Contains(node.OwnerId ?? 0) ||
                         tags.Length > 0 && tags.Any(x => !node.Tags.Exists(y => string.Equals(x, y, StringComparison.OrdinalIgnoreCase))))
                         continue;
 
-                    var owner = node.OwnerUuid is null
-                        ? null
-                        : users.TryGetUserById(node.OwnerUuid, out var ownerEntry)
-                        ? ownerEntry.Key
-                        : null;
+                    var ownerId = node.OwnerId;
+                    var owner = ownerId is int id && users.TryGetUserById(id, out var ownerEntry) ? ownerEntry.Key : null;
 
                     yield return new ShadowsocksServerConfig()
                     {

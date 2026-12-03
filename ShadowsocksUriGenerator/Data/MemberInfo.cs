@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
@@ -78,7 +79,7 @@ public sealed class MemberInfo : IEquatable<MemberInfo>
         };
         Span<byte> key = stackalloc byte[keySize];
         RandomNumberGenerator.Fill(key);
-        Password = Convert.ToBase64String(key);
+        Password = Base64.EncodeToString(key);
     }
 
     /// <summary>

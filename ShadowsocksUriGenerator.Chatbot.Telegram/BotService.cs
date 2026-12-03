@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using System.Threading.Channels;
 using Telegram.Bot;
 using Telegram.Bot.Exceptions;
@@ -10,16 +10,16 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public abstract partial class BotService : IHostedService
 {
-    private readonly DataService _dataService;
     private readonly ILogger<BotService> _logger;
     private readonly HttpClient _httpClient;
+    private readonly SnapshotStore _store;
     private readonly ChannelReader<Update> _updateReader;
 
-    public BotService(DataService dataService, ILogger<BotService> logger, HttpClient httpClient)
+    public BotService(ILogger<BotService> logger, HttpClient httpClient, SnapshotStore store)
     {
-        _dataService = dataService;
         _logger = logger;
         _httpClient = httpClient;
+        _store = store;
         Channel<Update> updateChannel = Channel.CreateBounded<Update>(new BoundedChannelOptions(64)
         {
             SingleReader = true,
@@ -41,19 +41,19 @@ public abstract partial class BotService : IHostedService
 
         try
         {
-            config = await BotConfig.LoadAsync(cancellationToken);
+            using var snapshot = await _store.LoadAsync(cancellationToken);
+            config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
         }
         catch (Exception ex)
         {
             throw new Exception("Failed to load config", ex);
         }
 
-        // Priority: commandline option > environment variable > config file
         var botToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
         if (string.IsNullOrEmpty(botToken))
             botToken = config.BotToken;
         if (string.IsNullOrEmpty(botToken))
-            throw new Exception("Please provide a bot token with environment variable `TELEGRAM_BOT_TOKEN`, or in the config file.");
+            throw new Exception("Please provide a bot token with environment variable `TELEGRAM_BOT_TOKEN`, or in the database.");
 
         TelegramBotClientOptions options = new(botToken)
         {
@@ -79,7 +79,7 @@ public abstract partial class BotService : IHostedService
         if (string.IsNullOrEmpty(me.Username))
             throw new Exception("Bot username is null or empty.");
 
-        UpdateHandler updateHandler = new(me.Username, config, _dataService, _logger, bot);
+        UpdateHandler updateHandler = new(me.Username, _logger, bot, _store);
 
         while (true)
         {
@@ -100,9 +100,7 @@ public abstract partial class BotService : IHostedService
         {
             try
             {
-                BotCommand[] privateChatCommands = new BotCommand[UpdateHandler.BotCommandsPrivate.Length + UpdateHandler.BotCommandsPublic.Length];
-                UpdateHandler.BotCommandsPrivate.CopyTo(privateChatCommands, 0);
-                UpdateHandler.BotCommandsPublic.CopyTo(privateChatCommands, UpdateHandler.BotCommandsPrivate.Length);
+                BotCommand[] privateChatCommands = [.. UpdateHandler.BotCommandsPrivate, .. UpdateHandler.BotCommandsPublic, .. UpdateHandler.BotCommandsSqlitePrivate];
                 await bot.SetMyCommands(privateChatCommands, BotCommandScope.AllPrivateChats(), cancellationToken: cancellationToken);
                 LogRegisteredCommandsPrivateChats(privateChatCommands.Length);
                 break;

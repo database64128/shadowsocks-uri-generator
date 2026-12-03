@@ -1,5 +1,4 @@
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.OnlineConfig;
 
 namespace ShadowsocksUriGenerator.Tests
 {
@@ -61,6 +60,15 @@ namespace ShadowsocksUriGenerator.Tests
                 var currentName = result == 0 ? newName : oldName;
                 await Assert.That(nodes.Groups[currentName]).IsEqualTo(targetGroup);
             }
+        }
+
+        [Test]
+        public async Task GroupNamesAreNotRestrictedByStaticFileComponents()
+        {
+            using var nodes = new Nodes();
+            await Assert.That(nodes.AddGroup("../nested")).IsEqualTo(0);
+            await Assert.That(nodes.RenameGroup("../nested", "bad\u202ename")).IsEqualTo(0);
+            await Assert.That(nodes.Groups.ContainsKey("bad\u202ename")).IsTrue();
         }
 
         [Test]
@@ -153,9 +161,8 @@ namespace ShadowsocksUriGenerator.Tests
         }
 
         [Test]
-        public async Task Activate_Deactivate_Nodes_OnlineConfig_SSLinks()
+        public async Task Activate_Deactivate_Nodes_SSLinks()
         {
-            var settings = new Settings();
             using var nodes = new Nodes();
             nodes.AddGroup("MyGroup");
             nodes.AddGroup("MyGroupWithPlugin");
@@ -168,27 +175,21 @@ namespace ShadowsocksUriGenerator.Tests
             var user = users.UserDict.First();
 
             // Initial status: all activated
-            var userOnlineConfigDict = SIP008StaticGen.GenerateForUser(user, users, nodes, settings);
             var userSsLinks = user.Value.GetSSUris(users, nodes);
 
-            await Assert.That(userOnlineConfigDict.First().Value.Servers.Count()).IsEqualTo(2);
             await Assert.That(userSsLinks.Count()).IsEqualTo(2);
 
             // Deactivate first node
             nodes.Groups["MyGroup"].NodeDict["MyNode"].Deactivated = true;
-            userOnlineConfigDict = SIP008StaticGen.GenerateForUser(user, users, nodes, settings);
             userSsLinks = user.Value.GetSSUris(users, nodes);
 
-            await Assert.That(userOnlineConfigDict.First().Value.Servers).HasSingleItem();
             await Assert.That(userSsLinks).HasSingleItem();
 
             // Reactivate first node and deactivate second node
             nodes.Groups["MyGroup"].NodeDict["MyNode"].Deactivated = false;
             nodes.Groups["MyGroupWithPlugin"].NodeDict["MyNodeWithPlugin"].Deactivated = true;
-            userOnlineConfigDict = SIP008StaticGen.GenerateForUser(user, users, nodes, settings);
             userSsLinks = user.Value.GetSSUris(users, nodes);
 
-            await Assert.That(userOnlineConfigDict.First().Value.Servers).HasSingleItem();
             await Assert.That(userSsLinks).HasSingleItem();
         }
     }

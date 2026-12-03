@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.Utils;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -39,7 +39,7 @@ namespace ShadowsocksUriGenerator.Data
         /// Adds a new node group to the group dictionary.
         /// </summary>
         /// <param name="groupName">The group to add.</param>
-        /// <param name="ownerUuid">Optional. User UUID of the group owner.</param>
+        /// <param name="ownerId">Optional. Numeric identity of the group owner.</param>
         /// <param name="ssmv1BaseUri">Optional. SSMv1 API base URI.</param>
         /// <param name="ssmv1ServerMethod">Optional. SSMv1 server method.</param>
         /// <returns>
@@ -48,7 +48,7 @@ namespace ShadowsocksUriGenerator.Data
         /// </returns>
         public int AddGroup(
             string groupName,
-            string? ownerUuid = null,
+            int? ownerId = null,
             Uri? ssmv1BaseUri = null,
             string? ssmv1ServerMethod = null)
         {
@@ -56,7 +56,7 @@ namespace ShadowsocksUriGenerator.Data
             {
                 Group group = new()
                 {
-                    OwnerUuid = ownerUuid,
+                    OwnerId = ownerId,
                 };
 
                 if (ssmv1BaseUri is not null)
@@ -79,6 +79,14 @@ namespace ShadowsocksUriGenerator.Data
             {
                 return 1;
             }
+        }
+
+        public int AddGroup(string groupName, string? ownerUuid, Uri? ssmv1BaseUri = null, string? ssmv1ServerMethod = null)
+        {
+            int result = AddGroup(groupName, (int?)null, ssmv1BaseUri, ssmv1ServerMethod);
+            if (result == 0)
+                Groups[groupName].OwnerUuid = ownerUuid;
+            return result;
         }
 
         /// <summary>
@@ -122,7 +130,7 @@ namespace ShadowsocksUriGenerator.Data
         /// <param name="pluginVersion">Optional. Required plugin version.</param>
         /// <param name="pluginOpts">Optional. Plugin options.</param>
         /// <param name="pluginArguments">Optional. Plugin startup arguments.</param>
-        /// <param name="ownerUuid">Optional. Node owner's user UUID.</param>
+        /// <param name="ownerId">Optional. Numeric identity of the node owner.</param>
         /// <param name="tags">Node's tags.</param>
         /// <param name="iPSKs">Node's identity PSKs.</param>
         /// <returns>
@@ -130,16 +138,18 @@ namespace ShadowsocksUriGenerator.Data
         /// -1 if a node with the same name already exists.
         /// -2 if the group doesn't exist.
         /// </returns>
+        public int AddNodeToGroupByOwnerId(string group, string node, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, int? ownerId, string[] tags, string[] iPSKs)
+        {
+            if (Groups.TryGetValue(group, out var targetGroup))
+                return targetGroup.AddNodeByOwnerId(node, host, port, plugin, pluginVersion, pluginOpts, pluginArguments, ownerId, tags, iPSKs);
+            return -2;
+        }
+
         public int AddNodeToGroup(string group, string node, string host, int port, string? plugin, string? pluginVersion, string? pluginOpts, string? pluginArguments, string? ownerUuid, string[] tags, string[] iPSKs)
         {
             if (Groups.TryGetValue(group, out var targetGroup))
-            {
                 return targetGroup.AddNode(node, host, port, plugin, pluginVersion, pluginOpts, pluginArguments, ownerUuid, tags, iPSKs);
-            }
-            else
-            {
-                return -2;
-            }
+            return -2;
         }
 
         /// <summary>
@@ -540,6 +550,11 @@ namespace ShadowsocksUriGenerator.Data
                 groups = groupArray;
             }
 
+            if (groups.Count == 0)
+                return;
+            if (settings.ApiRequestConcurrency <= 0)
+                throw new ArgumentOutOfRangeException(nameof(settings), "API request concurrency must be greater than zero.");
+
             int concurrency = Math.Min(settings.ApiRequestConcurrency, groups.Count);
 
             Channel<KeyValuePair<string, Group>> channel = Channel.CreateBounded<KeyValuePair<string, Group>>(new BoundedChannelOptions(concurrency)
@@ -566,7 +581,15 @@ namespace ShadowsocksUriGenerator.Data
                 channel.Writer.Complete();
             }
 
-            await Task.WhenAll(tasks);
+            Task allTasks = Task.WhenAll(tasks);
+            try
+            {
+                await allTasks;
+            }
+            catch when (allTasks.Exception is not null)
+            {
+                throw allTasks.Exception.Flatten();
+            }
         }
 
         private static async Task DoPullDeployJobAsync(
@@ -575,6 +598,7 @@ namespace ShadowsocksUriGenerator.Data
             Users users,
             CancellationToken cancellationToken = default)
         {
+            var errors = new List<Exception>();
             await foreach (KeyValuePair<string, Group> groupEntry in reader.ReadAllAsync(cancellationToken))
             {
                 try
@@ -585,17 +609,28 @@ namespace ShadowsocksUriGenerator.Data
                         {
                             await task;
                         }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
                         catch (Exception ex)
                         {
-                            Console.WriteLine(ex);
+                            errors.Add(ex);
                         }
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
-                    Console.WriteLine(ex);
+                    errors.Add(ex);
                 }
             }
+
+            if (errors.Count != 0)
+                throw new AggregateException("One or more server operations failed.", errors);
         }
 
         /// <summary>
@@ -635,6 +670,8 @@ namespace ShadowsocksUriGenerator.Data
         public static async Task<(Nodes nodes, string? errMsg)> LoadNodesAsync(CancellationToken cancellationToken = default)
         {
             var (nodes, errMsg) = await FileHelper.LoadJsonAsync("Nodes.json", DataJsonSerializerContext.Default.Nodes, cancellationToken);
+            if (errMsg is null && (nodes.Version < 0 || nodes.Version > DefaultVersion))
+                return (nodes, $"Error: unsupported Nodes.json version {nodes.Version}; supported versions are 0 through {DefaultVersion}.");
             if (errMsg is null && nodes.Version != DefaultVersion)
             {
                 nodes.UpdateNodes();
@@ -660,6 +697,9 @@ namespace ShadowsocksUriGenerator.Data
         /// </summary>
         public void UpdateNodes()
         {
+            if (Version < 0 || Version > DefaultVersion)
+                throw new InvalidDataException($"Unsupported nodes version {Version}; supported versions are 0 through {DefaultVersion}.");
+
             switch (Version)
             {
                 case 0: // generate UUID for each node
