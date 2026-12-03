@@ -1,4 +1,6 @@
 using System.Threading.Channels;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Telegram.Bot.Types;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -12,7 +14,8 @@ public sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication
             logger.LogWarning("Rejected unauthenticated Telegram webhook request from {RemoteAddress}.", context.Connection.RemoteIpAddress);
             return Results.Unauthorized();
         }
-        var update = await context.Request.ReadFromJsonAsync<Update>(cancellationToken);
+        var jsonOptions = context.RequestServices.GetRequiredService<IOptions<TelegramWebhookJsonOptions>>().Value;
+        var update = await context.Request.ReadFromJsonAsync<Update>(jsonOptions.SerializerOptions, cancellationToken);
         if (update is null)
             return Results.BadRequest();
         if (!writer.TryWrite(update))
