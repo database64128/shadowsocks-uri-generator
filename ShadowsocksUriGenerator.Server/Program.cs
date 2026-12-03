@@ -52,7 +52,7 @@ if (scheduledTasksEnabled)
 if (enableBotWebhook)
 {
     builder.Services.Configure<TelegramBotWebhookOptions>(botWebhookSection);
-    builder.Services.ConfigureTelegramBot<JsonOptions>(opt => opt.SerializerOptions);
+    builder.Services.AddTelegramWebhookJsonOptions();
     builder.Services.AddSingleton<TelegramBotWebhookService>();
     builder.Services.AddHostedService(p => p.GetRequiredService<TelegramBotWebhookService>());
 }

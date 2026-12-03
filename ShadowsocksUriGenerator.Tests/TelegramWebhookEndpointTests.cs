@@ -1,7 +1,6 @@
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Server;
@@ -16,7 +15,7 @@ public class TelegramWebhookEndpointTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.ConfigureTelegramBot<JsonOptions>(options => options.SerializerOptions);
+        services.AddTelegramWebhookJsonOptions();
         using var provider = services.BuildServiceProvider();
         var secret = new string('a', 32);
         var queue = Channel.CreateBounded<Update>(1);
