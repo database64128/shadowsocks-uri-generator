@@ -50,7 +50,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return result;
         if (GroupNameExists(newName))
             return OwnedResourceResult.Conflict;
-        if (IsExternallyManaged(group!) || group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)))
+        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)))
             return OwnedResourceResult.Conflict;
         nodes.RenameGroup(groupName, newName);
         users.UpdateCredentialGroupsForAllUsers(groupName, newName);
@@ -64,7 +64,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)) || IsExternallyManaged(group))
+        if (group!.NodeDict.Values.Any(node => !SameUser(node.OwnerId, userId)))
             return OwnedResourceResult.Conflict;
         users.RemoveAllUsersFromGroups([groupName]);
         nodes.RemoveGroup(groupName);
@@ -82,7 +82,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedGroup(userId, groupName, out var group);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (IsExternallyManaged(group!) || group!.NodeDict.ContainsKey(nodeName))
+        if (group!.NodeDict.ContainsKey(nodeName))
             return OwnedResourceResult.Conflict;
         group.NodeDict.Add(nodeName, CreateNodeValue(userId, details));
         return OwnedResourceResult.Success;
@@ -101,8 +101,6 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedNode(userId, groupName, nodeName, out var node);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (IsExternallyManaged(nodes.Groups[groupName]))
-            return OwnedResourceResult.Conflict;
         ApplyDetails(node!, details);
         return OwnedResourceResult.Success;
     }
@@ -117,8 +115,6 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         var result = GetOwnedNode(userId, groupName, nodeName, out _);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (IsExternallyManaged(nodes.Groups[groupName]))
-            return OwnedResourceResult.Conflict;
         return nodes.RenameNodeInGroup(groupName, nodeName, newName) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
     }
 
@@ -138,6 +134,65 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult DeleteNode(string secret, string group, string node) =>
         TryResolveDeliverySecret(secret, out int id) ? DeleteNode(id, group, node) : OwnedResourceResult.UserNotFound;
+
+    /// <summary>
+    /// Associates the group with an SSMv1 server or updates the existing association.
+    /// A null <paramref name="baseUri"/> keeps the current base URI, which allows updating
+    /// only the server method. A changed base URI points the group at the new server but keeps
+    /// the server method and stored traffic statistics, so per-user accounting is not reset.
+    /// Server information is refreshed by the next pull.
+    /// </summary>
+    public OwnedResourceResult SetSsmv1Server(int userId, string groupName, string? baseUri, string? serverMethod)
+    {
+        if (string.IsNullOrEmpty(groupName) || (baseUri is null && serverMethod is null))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        Uri? uri = null;
+        if (baseUri is not null && !TryParseSsmv1BaseUri(baseUri, out uri))
+            return OwnedResourceResult.InvalidInput;
+        if (serverMethod is not null && !IsValidServerMethod(serverMethod))
+            return OwnedResourceResult.InvalidInput;
+        if (baseUri is not null)
+        {
+            if (group!.SSMv1Server is not { } current)
+            {
+                group.SSMv1Server = new SSMv1Server { BaseUri = uri! };
+            }
+            else if (current.BaseUri != uri)
+            {
+                // Traffic is accounted against the group, so keep the statistics when the
+                // group is pointed at a different server.
+                group.SSMv1Server = new SSMv1Server
+                {
+                    BaseUri = uri!,
+                    ServerMethod = current.ServerMethod,
+                    CurrentStats = current.CurrentStats,
+                    HistoricalStats = current.HistoricalStats,
+                };
+            }
+        }
+        else if (group!.SSMv1Server is null)
+        {
+            return OwnedResourceResult.InvalidInput;
+        }
+        if (serverMethod is not null)
+            group!.SSMv1Server!.ServerMethod = serverMethod;
+        return OwnedResourceResult.Success;
+    }
+
+    /// <summary>Removes the group's SSMv1 association and clears its stored statistics.</summary>
+    public OwnedResourceResult RemoveSsmv1Server(int userId, string groupName)
+    {
+        if (string.IsNullOrEmpty(groupName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        group!.RemoveSSMv1Server(groupName, users);
+        return OwnedResourceResult.Success;
+    }
 
     private OwnedResourceResult GetOwnedGroup(int userId, string groupName, out Group? group)
     {
@@ -172,12 +227,22 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         userId = default;
         return false;
     }
-    private static bool IsExternallyManaged(Group group) => group.OutlineApiKey is not null || group.SSMv1Server is not null;
     private bool GroupNameExists(string name) => nodes.Groups.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) ||
         users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
     private static bool SameUser(int? left, int right) => left == right;
 
     private static bool IsValidName(string? name) => ResourceNames.IsValidName(name);
+
+    private static bool TryParseSsmv1BaseUri(string value, out Uri? uri)
+    {
+        uri = null;
+        return value.Length <= 2048 &&
+            Uri.TryCreate(value, UriKind.Absolute, out uri) &&
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+    }
+
+    private static bool IsValidServerMethod(string value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
 
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
         !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512 && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&

@@ -10,6 +10,8 @@ namespace ShadowsocksUriGenerator.Server;
 
 public sealed record RenameResourceRequest(string Name);
 public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNodeDetails Details);
+public sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
+public sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 
 public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
@@ -54,6 +56,24 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
     public Task<IResult> DeleteNode(HttpContext context, string group, string node, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.DeleteNode(userId, group, node), cancellationToken);
 
+    public Task<IResult> GetSsmv1Server(HttpContext context, string group) =>
+        Read(context, (snapshot, userId) =>
+        {
+            if (!snapshot.Nodes.Groups.TryGetValue(group, out var targetGroup))
+                return Results.NotFound();
+            if (!SameUser(targetGroup.OwnerId, userId))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (targetGroup.SSMv1Server is not { } server)
+                return Results.NotFound();
+            return Results.Ok(new Ssmv1ServerView(server.BaseUri.OriginalString, server.ServerMethod, server.ServerInfo?.Server, server.ServerInfo?.ApiVersion));
+        });
+
+    public Task<IResult> SetSsmv1Server(HttpContext context, string group, Ssmv1ServerRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.SetSsmv1Server(userId, group, request.BaseUri, request.ServerMethod), cancellationToken);
+
+    public Task<IResult> RemoveSsmv1Server(HttpContext context, string group, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.RemoveSsmv1Server(userId, group), cancellationToken);
+
     private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, int, OwnedResourceResult> operation, CancellationToken cancellationToken)
     {
         var hash = credentials.GetTokenHash(context);
@@ -81,7 +101,7 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
             return result switch
             {
                 OwnedResourceResult.Success => Results.NoContent(),
-                OwnedResourceResult.InvalidInput => Results.BadRequest("Invalid resource name or node details."),
+                OwnedResourceResult.InvalidInput => Results.BadRequest("Invalid resource name, node details, or SSMv1 configuration."),
                 OwnedResourceResult.UserNotFound => Results.Unauthorized(),
                 OwnedResourceResult.NotFound => Results.NotFound(),
                 OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),

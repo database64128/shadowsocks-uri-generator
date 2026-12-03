@@ -153,6 +153,9 @@ app.MapPost("/registration/v1/users", registration.Register).WithTags("Registrat
     management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapDelete("/groups/{group}", owned.DeleteGroup).WithSummary("Delete an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapGet("/groups/{group}/ssmv1", owned.GetSsmv1Server).WithSummary("Get the SSMv1 server configuration of an owned group").Produces<Ssmv1ServerView>().Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapPut("/groups/{group}/ssmv1", owned.SetSsmv1Server).WithSummary("Associate or update the SSMv1 server of an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapDelete("/groups/{group}/ssmv1", owned.RemoveSsmv1Server).WithSummary("Remove the SSMv1 server association from an owned group").Produces(204).Produces(401).Produces(403).Produces(404).Produces(503);
     management.MapGet("/nodes", (Delegate)owned.ListNodes).WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401).Produces(503);
     management.MapPost("/groups/{group}/nodes/{node}", owned.CreateNode).WithSummary("Create a node in an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapPut("/groups/{group}/nodes/{node}", owned.UpdateNode).WithSummary("Update an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);

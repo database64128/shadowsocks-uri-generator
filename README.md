@@ -311,6 +311,11 @@ and ReDoc):
   `/manage/v1/groups/{group}` create, rename, and delete an owned group.
 - `GET /manage/v1/nodes` lists owned nodes; `POST`, `PUT`, `PATCH`, and `DELETE`
   `/manage/v1/groups/{group}/nodes/{node}` create, update, rename, and delete a node.
+- `GET`, `PUT`, and `DELETE /manage/v1/groups/{group}/ssmv1` read, set, and remove
+  the SSMv1 server of an owned group. Set requests supply `baseUri` and/or
+  `serverMethod`. A changed `baseUri` points the group at the new server but keeps
+  the server method and stored traffic statistics; address-specific server info is
+  refreshed by the next pull.
 - `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
 
@@ -324,10 +329,12 @@ requests supply `host`, `port`, optional `plugin`, `pluginVersion`,
 provide arrays for the last two fields. Host, plugin and version are limited to
 512 characters; options and arguments to 65,536 characters; tags and identity
 PSKs to 64 entries of at most 512 characters each. A group owner can create nodes
-in their group; only the node owner can update or delete a node. Creating or
-updating nodes in externally managed groups is rejected; existing owned nodes can
-still be deleted. Group rename/delete is rejected if it would affect another
-owner's nodes, or if the group is externally managed. A successful mutation returns 204, invalid input 400,
+in their group; only the node owner can update or delete a node. Groups linked to
+Outline or an SSMv1 server accept the same node and group operations as unlinked
+groups; group rename/delete is rejected only if it would affect another owner's
+nodes. Note that nodes added to an externally managed group can collide with
+credentials synchronized from that server, so review such changes before relying
+on per-user traffic accounting. A successful mutation returns 204, invalid input 400,
 unauthenticated requests 401, unauthorized ownership 403, missing resources
 404, and conflicts 409. Keep older JSON-based writers stopped and maintain
 independent backups.

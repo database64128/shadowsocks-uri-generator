@@ -103,6 +103,21 @@ public class OwnedApiIntegrationTests
                     await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
                 using (var forbidden = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha", bobToken, true, null, timeout.Token))
                     await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var ssmv1 = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/ssmv1", aliceToken, true, new { baseUri = "https://ssm.example.com/", serverMethod = "2022-blake3-aes-128-gcm" }, timeout.Token))
+                    await Assert.That(ssmv1.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var ssmv1 = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/ssmv1", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(ssmv1.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await ssmv1.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("baseUri").GetString()).IsEqualTo("https://ssm.example.com/");
+                    await Assert.That(json.RootElement.GetProperty("serverMethod").GetString()).IsEqualTo("2022-blake3-aes-128-gcm");
+                }
+                using (var managedNode = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/managed-node", aliceToken, true, details, timeout.Token))
+                    await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var managedNode = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/nodes/managed-node", aliceToken, true, details with { Port = 8443 }, timeout.Token))
+                    await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var managedNode = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/nodes/managed-node", aliceToken, true, null, timeout.Token))
+                    await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", aliceToken, true, null, timeout.Token))
                 {
                     using var json = JsonDocument.Parse(await nodes.Content.ReadAsStringAsync(timeout.Token));

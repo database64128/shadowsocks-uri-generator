@@ -84,7 +84,7 @@ public class OwnedResourceManagerTests
     }
 
     [Test]
-    public async Task ManagedGroupsRejectOwnerNodeWrites()
+    public async Task ManagedGroupsAllowOwnerNodeWrites()
     {
         var users = new Users();
         users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
@@ -94,16 +94,55 @@ public class OwnedResourceManagerTests
         manager.CreateNode(1, "group", "existing", ValidDetails);
         var group = nodes.Groups["group"];
         group.OutlineApiKey = new(new Uri("https://example.com/api"), "certificate");
-        await Assert.That(manager.CreateNode(1, "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(manager.UpdateNode(1, "group", "existing", ValidDetails with { Host = "other.example.com" })).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(manager.RenameNode(1, "group", "existing", "other")).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(manager.RenameGroup(1, "group", "other")).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(group.NodeDict["existing"].Host).IsEqualTo("example.com");
+        await Assert.That(manager.CreateNode(1, "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.UpdateNode(1, "group", "existing", ValidDetails with { Host = "other.example.com" })).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.RenameNode(1, "group", "existing", "other")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(group.NodeDict["other"].Host).IsEqualTo("other.example.com");
+        await Assert.That(manager.RenameGroup(1, "group", "renamed")).IsEqualTo(OwnedResourceResult.Success);
         group.OutlineApiKey = null;
         group.SSMv1Server = new() { BaseUri = new Uri("https://example.com/") };
-        await Assert.That(manager.CreateNode(1, "group", "new", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(manager.UpdateNode(1, "group", "existing", ValidDetails)).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(manager.DeleteNode(1, "group", "existing")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.CreateNode(1, "renamed", "ssm-node", ValidDetails)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.UpdateNode(1, "renamed", "ssm-node", ValidDetails with { Port = 443 })).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.DeleteNode(1, "renamed", "ssm-node")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.DeleteGroup(1, "renamed")).IsEqualTo(OwnedResourceResult.Success);
+    }
+
+    [Test]
+    public async Task Ssmv1ServerCanBeManagedThroughOwnedApi()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
+        users.UserDict.Add("bob", new User { Id = 2, DeliverySecret = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.CreateGroup(1, "group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.SetSsmv1Server(2, "group", "https://ssm.example.com/", null)).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.SetSsmv1Server(1, "group", "ftp://ssm.example.com/", null)).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetSsmv1Server(1, "group", "not a uri", null)).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetSsmv1Server(1, "group", null, "2022-blake3-aes-128-gcm")).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetSsmv1Server(1, "group", "https://ssm.example.com/", "2022-blake3-aes-128-gcm")).IsEqualTo(OwnedResourceResult.Success);
+        var server = nodes.Groups["group"].SSMv1Server;
+        await Assert.That(server).IsNotNull();
+        await Assert.That(server!.BaseUri).IsEqualTo(new Uri("https://ssm.example.com/"));
+        await Assert.That(server.ServerMethod).IsEqualTo("2022-blake3-aes-128-gcm");
+        await Assert.That(manager.SetSsmv1Server(1, "group", null, "2022-blake3-aes-256-gcm")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(server.ServerMethod).IsEqualTo("2022-blake3-aes-256-gcm");
+        server.CurrentStats.GroupStats.DownlinkBytes = 42;
+        var stats = server.CurrentStats;
+        await Assert.That(manager.SetSsmv1Server(1, "group", "https://ssm.example.com/", null)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(ReferenceEquals(server, nodes.Groups["group"].SSMv1Server)).IsTrue();
+        await Assert.That(manager.SetSsmv1Server(1, "group", "https://other.example.com/", null)).IsEqualTo(OwnedResourceResult.Success);
+        var replacement = nodes.Groups["group"].SSMv1Server;
+        await Assert.That(ReferenceEquals(server, replacement)).IsFalse();
+        await Assert.That(replacement!.BaseUri).IsEqualTo(new Uri("https://other.example.com/"));
+        await Assert.That(replacement.ServerMethod).IsEqualTo("2022-blake3-aes-256-gcm");
+        await Assert.That(ReferenceEquals(stats, replacement.CurrentStats)).IsTrue();
+        await Assert.That(replacement.CurrentStats.GroupStats.DownlinkBytes).IsEqualTo(42UL);
+        await Assert.That(manager.RemoveSsmv1Server(2, "group")).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.RemoveSsmv1Server(1, "group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups["group"].SSMv1Server).IsNull();
+        await Assert.That(manager.RemoveSsmv1Server(1, "group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.SetSsmv1Server(1, "missing", "https://ssm.example.com/", null)).IsEqualTo(OwnedResourceResult.NotFound);
     }
 
     [Test]
@@ -158,7 +197,7 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.DeleteGroup(1, "group")).IsEqualTo(OwnedResourceResult.Conflict);
         nodes.Groups["group"].NodeDict.Clear();
         nodes.Groups["group"].OutlineApiKey = new(new Uri("https://example.com/api"), "certificate");
-        await Assert.That(manager.DeleteGroup(1, "group")).IsEqualTo(OwnedResourceResult.Conflict);
-        await Assert.That(nodes.Groups.ContainsKey("group")).IsTrue();
+        await Assert.That(manager.DeleteGroup(1, "group")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups.ContainsKey("group")).IsFalse();
     }
 }
