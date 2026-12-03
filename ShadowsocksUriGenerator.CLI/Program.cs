@@ -1403,6 +1403,21 @@ internal class Program
         });
 
         Console.OutputEncoding = Encoding.UTF8;
+        if (!Console.IsInputRedirected)
+        {
+            try
+            {
+                Console.InputEncoding = Encoding.UTF8;
+            }
+            catch (IOException)
+            {
+                // No console input handle is available; keep the default encoding.
+            }
+            catch (PlatformNotSupportedException)
+            {
+                // The platform does not allow changing the console input encoding.
+            }
+        }
         return InvokeChecked(rootCommand.Parse(args));
 
         static Task<SnapshotStore> SelectedStore(ParseResult _, CancellationToken cancellationToken) =>
