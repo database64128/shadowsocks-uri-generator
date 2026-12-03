@@ -65,7 +65,7 @@ public class OwnedResourceManagerTests
     }
 
     [Test]
-    public async Task GroupNamesAvoidStaticFileCollisions()
+    public async Task GroupNamesAreValidatedForOwnedApiOperations()
     {
         var users = new Users();
         users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
@@ -76,9 +76,11 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.CreateGroup(1, "alpha")).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(manager.CreateGroup(1, "ORPHAN")).IsEqualTo(OwnedResourceResult.Conflict);
         await Assert.That(manager.RenameGroup(1, "Alpha", "ALPHA")).IsEqualTo(OwnedResourceResult.Conflict);
-        foreach (var name in new[] { "CON", "con.json", "NUL", "AUX", "COM1", "LPT9.txt", "bad.", "bad " })
+        foreach (var name in new[] { "CON", "con.json", "NUL", "AUX", "COM1", "LPT9.txt", "name.", "name ", "name:other" })
+            await Assert.That(manager.CreateGroup(1, name)).IsEqualTo(OwnedResourceResult.Success);
+        foreach (var name in new[] { ".", "..", "bad/name", "bad\\name", "bad\nname", new string('a', 129) })
             await Assert.That(manager.CreateGroup(1, name)).IsEqualTo(OwnedResourceResult.InvalidInput);
-        await Assert.That(nodes.Groups.Keys).IsEquivalentTo(["Alpha"]);
+        await Assert.That(nodes.Groups.Count).IsEqualTo(10);
     }
 
     [Test]

@@ -75,36 +75,18 @@ public static class CredCommands
             var replyBuilder = new StringBuilder();
 
             var printApiLinks = !string.IsNullOrEmpty(settings.ApiServerBaseUrl) && !string.IsNullOrEmpty(settings.ApiServerSecretPath);
-            var printStaticLinks = !string.IsNullOrEmpty(settings.OnlineConfigDeliveryRootUri);
 
             if (printApiLinks)
             {
-                OOCv1ApiToken oocv1ApiToken = new(1, settings.ApiServerBaseUrl, settings.ApiServerSecretPath, user.Uuid, null);
+                OOCv1ApiToken oocv1ApiToken = new(1, settings.ApiServerBaseUrl, settings.ApiServerSecretPath, user.DeliverySecret, null);
                 string oocv1ApiTokenString = JsonSerializer.Serialize(oocv1ApiToken, OnlineConfigCamelCaseJsonSerializerContext.Default.OOCv1ApiToken);
 
                 replyBuilder.AppendLine($"OOCv1 API Token: `{ChatHelper.EscapeMarkdownV2CodeBlock(oocv1ApiTokenString)}`");
-                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"OOCv1 API URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/ooc/v1/{user.Uuid}"));
-                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Shadowsocks Go Client Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/shadowsocks-go/clients/{user.Uuid}"));
-                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Sing Box Outbound Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sing-box/outbounds/{user.Uuid}"));
-                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"SIP008 Delivery URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sip008/{user.Uuid}"));
+                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"OOCv1 API URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/ooc/v1/{user.DeliverySecret}"));
+                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Shadowsocks Go Client Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/shadowsocks-go/clients/{user.DeliverySecret}"));
+                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Sing Box Outbound Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sing-box/outbounds/{user.DeliverySecret}"));
+                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"SIP008 Delivery URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sip008/{user.DeliverySecret}"));
                 replyBuilder.AppendLine();
-            }
-
-            if (printStaticLinks)
-            {
-                replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Legacy SIP008 Static File Delivery URL (All Servers): {settings.OnlineConfigDeliveryRootUri}/{user.Uuid}.json"));
-
-                if (settings.OnlineConfigDeliverByGroup)
-                {
-                    replyBuilder.AppendLine();
-                    replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext("Legacy SIP008 Static File Delivery URLs (By Group):"));
-                    replyBuilder.AppendLine();
-
-                    foreach (var group in user.Memberships.Keys)
-                    {
-                        replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"{settings.OnlineConfigDeliveryRootUri}/{user.Uuid}/{Uri.EscapeDataString(group)}.json"));
-                    }
-                }
             }
 
             replyBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Swagger UI URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/swagger/"));

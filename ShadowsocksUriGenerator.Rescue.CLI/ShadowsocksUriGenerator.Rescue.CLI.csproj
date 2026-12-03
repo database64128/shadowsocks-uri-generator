@@ -9,7 +9,7 @@
     <Version>5.2.0</Version>
     <Authors>database64128</Authors>
     <Product>Shadowsocks URI Generator Rescue CLI</Product>
-    <Description>A rescue tool CLI for restoring ss-uri-gen config from generated online config directory.</Description>
+    <Description>A rescue tool CLI for importing legacy JSON config into SQLite.</Description>
     <Copyright>© 2023 database64128</Copyright>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageProjectUrl>https://github.com/database64128/shadowsocks-uri-generator</PackageProjectUrl>
@@ -24,7 +24,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\ShadowsocksUriGenerator.Rescue\ShadowsocksUriGenerator.Rescue.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Chatbot.Telegram\ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   </ItemGroup>

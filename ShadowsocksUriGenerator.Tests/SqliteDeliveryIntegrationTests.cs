@@ -99,7 +99,7 @@ public class SqliteDeliveryIntegrationTests
     }
 
     [Test]
-    public async Task ServerRunsScheduledGenerationFromSqlite()
+    public async Task ServerRunsScheduledTasksFromSqlite()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-worker-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -110,9 +110,8 @@ public class SqliteDeliveryIntegrationTests
             {
                 snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
                 snapshot.Settings.ServicePullFromServers = false;
-                snapshot.Settings.ServiceGenerateOnlineConfig = true;
+                snapshot.Settings.ServiceDeployToServers = false;
                 snapshot.Settings.ServiceRunIntervalSecs = 3600;
-                snapshot.Settings.OnlineConfigOutputDirectory = "generated";
                 await store.SaveAsync(snapshot);
             }
             var port = GetPort();
@@ -123,7 +122,6 @@ public class SqliteDeliveryIntegrationTests
             try
             {
                 await WaitForServer(process, client, stderr, timeout.Token);
-                var output = Path.Combine(directory, "generated", "alice-id.json");
                 while (true)
                 {
                     if (process.HasExited)
@@ -133,8 +131,6 @@ public class SqliteDeliveryIntegrationTests
                         break;
                     await Task.Delay(100, timeout.Token);
                 }
-                using var json = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
-                await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
                 using var response = await client.GetAsync("/sip008/alice-id", timeout.Token);
                 await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();

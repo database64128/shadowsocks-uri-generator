@@ -80,22 +80,18 @@ internal static class SnapshotMapper
     public static SettingsRecord ToRecord(Settings x) => new()
     {
         Id = 1, UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
-        OnlineConfigSortByName = x.OnlineConfigSortByName, OnlineConfigDeliverByGroup = x.OnlineConfigDeliverByGroup, OnlineConfigCleanOnUserRemoval = x.OnlineConfigCleanOnUserRemoval,
-        OnlineConfigOutputDirectory = x.OnlineConfigOutputDirectory, OnlineConfigDeliveryRootUri = x.OnlineConfigDeliveryRootUri,
         OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation, OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
         OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser, ApiRequestConcurrency = x.ApiRequestConcurrency, ApiServerBaseUrl = x.ApiServerBaseUrl,
         ApiServerSecretPath = x.ApiServerSecretPath, ServiceRunIntervalSecs = x.ServiceRunIntervalSecs, ServicePullFromServers = x.ServicePullFromServers,
-        ServiceDeployToServers = x.ServiceDeployToServers, ServiceGenerateOnlineConfig = x.ServiceGenerateOnlineConfig, ServiceRegenerateOnlineConfig = x.ServiceRegenerateOnlineConfig,
+        ServiceDeployToServers = x.ServiceDeployToServers,
     };
 
     public static Settings ToSettings(SettingsRecord x) => new()
     {
         UserDataUsageDefaultSortBy = x.UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy = x.GroupDataUsageDefaultSortBy,
-        OnlineConfigSortByName = x.OnlineConfigSortByName, OnlineConfigDeliverByGroup = x.OnlineConfigDeliverByGroup, OnlineConfigCleanOnUserRemoval = x.OnlineConfigCleanOnUserRemoval,
-        OnlineConfigOutputDirectory = x.OnlineConfigOutputDirectory, OnlineConfigDeliveryRootUri = x.OnlineConfigDeliveryRootUri,
         OutlineServerApplyDefaultUserOnAssociation = x.OutlineServerApplyDefaultUserOnAssociation, OutlineServerApplyDataLimitOnAssociation = x.OutlineServerApplyDataLimitOnAssociation,
         OutlineServerGlobalDefaultUser = x.OutlineServerGlobalDefaultUser, ApiRequestConcurrency = x.ApiRequestConcurrency, ApiServerBaseUrl = x.ApiServerBaseUrl,
         ApiServerSecretPath = x.ApiServerSecretPath, ServiceRunIntervalSecs = x.ServiceRunIntervalSecs, ServicePullFromServers = x.ServicePullFromServers,
-        ServiceDeployToServers = x.ServiceDeployToServers, ServiceGenerateOnlineConfig = x.ServiceGenerateOnlineConfig, ServiceRegenerateOnlineConfig = x.ServiceRegenerateOnlineConfig,
+        ServiceDeployToServers = x.ServiceDeployToServers,
     };
 }

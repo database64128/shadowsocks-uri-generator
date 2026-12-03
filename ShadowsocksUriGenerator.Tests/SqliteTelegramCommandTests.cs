@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot;
@@ -16,6 +17,20 @@ namespace ShadowsocksUriGenerator.Tests;
 
 public class SqliteTelegramCommandTests
 {
+    [Test]
+    public async Task BotLookupDistinguishesCaseSensitiveDeliverySecrets()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "secretA" });
+        users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "secreta" });
+
+        await Assert.That(DataHelper.TryLocateUserFromUuid("secretA", users, out var alice)).IsTrue();
+        await Assert.That(alice!.Value.Key).IsEqualTo("alice");
+        await Assert.That(DataHelper.TryLocateUserFromUuid("secreta", users, out var bob)).IsTrue();
+        await Assert.That(bob!.Value.Key).IsEqualTo("bob");
+        await Assert.That(DataHelper.TryLocateUserFromUuid("SECRETA", users, out _)).IsFalse();
+    }
+
     [Test]
     public async Task PrivateCommandsUseCurrentDatabaseAssociationsAndEnforceOwnership()
     {

@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -27,16 +27,28 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             await UpgradeAsync(cancellationToken);
     }
 
-    /// <summary>Upgrades an existing database under a serialized transaction.</summary>
+    /// <summary>Upgrades an existing database, taking a writer lock only when changes are needed.</summary>
     public async Task UpgradeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.OpenConnectionAsync(cancellationToken);
-        var versions = await ReadRowsAsync(db, "SELECT SchemaVersion FROM Revisions WHERE Id = 1", reader => reader.GetInt32(0), cancellationToken);
-        if (versions.Count != 1)
-            throw new InvalidDataException("The SQLite database is missing its storage revision.");
-        int schemaVersion = versions[0];
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using (var readTransaction = connection.BeginTransaction(deferred: true))
+        await using (var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
+        {
+            var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
+            if (version == CurrentSchemaVersion && hasBearerTable)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return;
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        // The schema may have changed after releasing the read snapshot and before acquiring this lock.
+        await using var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
         if (schemaVersion == 1)
         {
             await db.Database.ExecuteSqlRawAsync("""
@@ -50,13 +62,48 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         if (schemaVersion == 2)
         {
             await UpgradeV2ToV3Async(db, cancellationToken);
-            await db.Database.ExecuteSqlAsync($"UPDATE Revisions SET SchemaVersion = {CurrentSchemaVersion} WHERE Id = 1", cancellationToken);
+            schemaVersion = 3;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 3 WHERE Id = 1", cancellationToken);
         }
-        else
-            ValidateSchema(schemaVersion);
-        await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        if (schemaVersion == 3)
+        {
+            await UpgradeV3ToV4Async(db, cancellationToken);
+            schemaVersion = 4;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 4 WHERE Id = 1", cancellationToken);
+        }
+        ValidateSchema(schemaVersion);
+        if (!hasBearerTableAfterLock)
+            await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
+        await writeTransaction.CommitAsync(cancellationToken);
     }
+
+    private static async Task<(int Version, bool HasBearerTable)> ReadSchemaAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        var versions = await ReadRowsAsync(db, "SELECT SchemaVersion FROM Revisions WHERE Id = 1", reader => reader.GetInt32(0), cancellationToken);
+        if (versions.Count != 1)
+            throw new InvalidDataException("The SQLite database is missing its storage revision.");
+        int version = versions[0];
+        if (version != 1 && version != 2 && version != 3)
+            ValidateSchema(version);
+
+        var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens' COLLATE NOCASE", reader => reader.GetString(0), cancellationToken);
+        if (objects.Count != 0 && (objects.Count != 1 || objects[0] != "table"))
+            throw new InvalidDataException("The SQLite bearer token schema is invalid.");
+        if (objects.Count == 1)
+            await ReadRowsAsync(db, "SELECT token_hash, purpose, owner_user_id, expires_at FROM bearer_tokens LIMIT 0", reader => 0, cancellationToken);
+        return (version, objects.Count == 1);
+    }
+
+    private static Task<int> UpgradeV3ToV4Async(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE Settings DROP COLUMN OnlineConfigSortByName;
+            ALTER TABLE Settings DROP COLUMN OnlineConfigDeliverByGroup;
+            ALTER TABLE Settings DROP COLUMN OnlineConfigCleanOnUserRemoval;
+            ALTER TABLE Settings DROP COLUMN OnlineConfigOutputDirectory;
+            ALTER TABLE Settings DROP COLUMN OnlineConfigDeliveryRootUri;
+            ALTER TABLE Settings DROP COLUMN ServiceGenerateOnlineConfig;
+            ALTER TABLE Settings DROP COLUMN ServiceRegenerateOnlineConfig;
+            """, cancellationToken);
 
     private sealed record LegacyUser(string Name, string Secret, int Id);
 
@@ -314,11 +361,11 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         return revision;
     }
 
-    /// <summary>Rotates a delivery secret and removes static files addressed by its previous value.</summary>
+    /// <summary>Rotates a delivery secret.</summary>
     public Task<string?> RotateUserDeliverySecretAsync(string username, CancellationToken cancellationToken = default) =>
         ExecuteTransactionAsync((_, snapshot, _) =>
         {
-            var secret = snapshot.Users.RotateDeliverySecret(username, snapshot.Settings);
+            var secret = snapshot.Users.RotateDeliverySecret(username);
             return Task.FromResult((secret, secret is not null));
         }, cancellationToken);
 

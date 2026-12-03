@@ -130,11 +130,6 @@ public sealed class SettingsRecord
     public int Id { get; set; }
     public SortBy UserDataUsageDefaultSortBy { get; set; }
     public SortBy GroupDataUsageDefaultSortBy { get; set; }
-    public bool OnlineConfigSortByName { get; set; }
-    public bool OnlineConfigDeliverByGroup { get; set; }
-    public bool OnlineConfigCleanOnUserRemoval { get; set; }
-    public string OnlineConfigOutputDirectory { get; set; } = "";
-    public string OnlineConfigDeliveryRootUri { get; set; } = "";
     public bool OutlineServerApplyDefaultUserOnAssociation { get; set; }
     public bool OutlineServerApplyDataLimitOnAssociation { get; set; }
     public string OutlineServerGlobalDefaultUser { get; set; } = "";
@@ -144,8 +139,6 @@ public sealed class SettingsRecord
     public int ServiceRunIntervalSecs { get; set; }
     public bool ServicePullFromServers { get; set; }
     public bool ServiceDeployToServers { get; set; }
-    public bool ServiceGenerateOnlineConfig { get; set; }
-    public bool ServiceRegenerateOnlineConfig { get; set; }
 }
 
 public sealed class BotSettingsRecord

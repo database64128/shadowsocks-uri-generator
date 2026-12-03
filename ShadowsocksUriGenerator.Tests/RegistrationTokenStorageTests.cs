@@ -61,6 +61,19 @@ public class RegistrationTokenStorageTests
     }
 
     [Test]
+    public async Task RegistrationAcceptsNamesPreviouslyReservedForStaticFiles()
+    {
+        await using var db = new Database();
+        await db.InitializeAsync();
+        var tokens = new RegistrationTokenStore(db.Store);
+        var issued = await tokens.IssueRegistrationAsync();
+        var result = await tokens.RedeemRegistrationAsync(issued.Token, "CON");
+        await Assert.That(result.Status).IsEqualTo(RegistrationTokenStatus.Success);
+        using var snapshot = await db.Store.LoadAsync();
+        await Assert.That(snapshot.Users.UserDict.ContainsKey("CON")).IsTrue();
+    }
+
+    [Test]
     public async Task PurposeExpiryAndConflictsDoNotConsumeValidTokens()
     {
         await using var db = new Database();
@@ -174,22 +187,16 @@ public class RegistrationTokenStorageTests
         await db.InitializeAsync();
         var tokens = new RegistrationTokenStore(db.Store);
         var registered = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice", 42);
-        var output = Path.Combine(db.DirectoryPath, "output");
-        Directory.CreateDirectory(output);
-        var oldSecret = await db.Store.ExecuteWriteAsync((snapshot, _) =>
-        {
-            snapshot.Settings.OnlineConfigOutputDirectory = output;
-            return Task.FromResult(snapshot.Users.UserDict["alice"].DeliverySecret);
-        });
-        var oldFile = Path.Combine(output, oldSecret + ".json");
-        await File.WriteAllTextAsync(oldFile, "obsolete");
+        string oldSecret;
+        using (var beforeRotation = await db.Store.LoadAsync())
+            oldSecret = beforeRotation.Users.UserDict["alice"].DeliverySecret;
         await Assert.That((await tokens.RotateDeliverySecretAuthorizedAsync("invalid")).Status).IsEqualTo(RegistrationTokenStatus.InvalidToken);
         await Assert.That((await tokens.RotateDeliverySecretForTelegramAsync(43)).Status).IsEqualTo(RegistrationTokenStatus.NotLinked);
-        await Assert.That(File.Exists(oldFile)).IsTrue();
+        using (var unchanged = await db.Store.LoadAsync())
+            await Assert.That(unchanged.Users.UserDict["alice"].DeliverySecret).IsEqualTo(oldSecret);
         var firstRotation = await tokens.RotateDeliverySecretAuthorizedAsync(registered.ManagementToken!);
         await Assert.That(firstRotation.Status).IsEqualTo(RegistrationTokenStatus.Success);
         await Assert.That(firstRotation.DeliverySecret).IsNotEqualTo(oldSecret);
-        await Assert.That(File.Exists(oldFile)).IsFalse();
         var secondRotation = await tokens.RotateDeliverySecretForTelegramAsync(42);
         await Assert.That(secondRotation.Status).IsEqualTo(RegistrationTokenStatus.Success);
         await Assert.That(secondRotation.DeliverySecret).IsNotEqualTo(firstRotation.DeliverySecret);

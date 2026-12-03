@@ -5,8 +5,6 @@ using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
-using System.Diagnostics;
-using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -48,39 +46,27 @@ public class ScheduledTaskTests
     [Test]
     public async Task IterationUsesTheSuppliedDatabaseSnapshot()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-iteration-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
-        {
-            await using var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync();
-            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
-            await store.InitializeAsync();
-            using var initial = await store.LoadAsync();
-            initial.Users.AddUser("alice");
-            var id = initial.Users.UserDict["alice"].Uuid;
-            initial.Settings.ServicePullFromServers = false;
-            initial.Settings.ServiceGenerateOnlineConfig = true;
-            initial.Settings.OnlineConfigOutputDirectory = directory;
-            await store.SaveAsync(initial);
-            var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
-            await Assert.That(succeeded).IsTrue();
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, $"{id}.json")));
-            await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
-            using var saved = await store.LoadAsync();
-            await Assert.That(saved.Revision).IsEqualTo(2);
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        using var initial = await store.LoadAsync();
+        initial.Users.AddUser("alice");
+        initial.Settings.ServicePullFromServers = false;
+        initial.Settings.ServiceDeployToServers = false;
+        await store.SaveAsync(initial);
+        var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
+        await Assert.That(succeeded).IsTrue();
+        using var saved = await store.LoadAsync();
+        await Assert.That(saved.Revision).IsEqualTo(2);
+        await Assert.That(saved.Users.UserDict.ContainsKey("alice")).IsTrue();
     }
 
     [Test]
-    public async Task IterationRejectsInvalidIntervalBeforeGeneratingFiles()
+    public async Task IterationRejectsInvalidIntervalBeforeServerWork()
     {
         using var nodes = new Nodes();
-        var settings = new Settings { ServiceRunIntervalSecs = 0, ServiceGenerateOnlineConfig = true };
+        var settings = new Settings { ServiceRunIntervalSecs = 0 };
         await Assert.That(await ServiceCommand.RunIterationAsync(new Users(), nodes, settings)).IsFalse();
     }
 
@@ -124,8 +110,6 @@ public class ScheduledTaskTests
                 snapshot.Settings.ServiceRunIntervalSecs = int.MaxValue;
                 snapshot.Settings.ServicePullFromServers = false;
                 snapshot.Settings.ServiceDeployToServers = false;
-                snapshot.Settings.ServiceGenerateOnlineConfig = false;
-                snapshot.Settings.ServiceRegenerateOnlineConfig = false;
                 return Task.FromResult(true);
             });
             var logger = new WorkerLogger();
@@ -169,57 +153,4 @@ public class ScheduledTaskTests
         }
     }
 
-    [Test]
-    public async Task ServerRunsScheduledGenerationWhenEnabled()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-worker-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        var store = await ApplicationDatabase.OpenAsync(directory);
-        string uuid;
-        using (var snapshot = await store.LoadAsync())
-        {
-            snapshot.Users.AddUser("alice");
-            uuid = snapshot.Users.UserDict["alice"].Uuid;
-            snapshot.Settings.ServicePullFromServers = false;
-            snapshot.Settings.ServiceGenerateOnlineConfig = true;
-            snapshot.Settings.ServiceRunIntervalSecs = 3600;
-            snapshot.Settings.OnlineConfigOutputDirectory = "generated";
-            await store.SaveAsync(snapshot);
-        }
-        var info = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        info.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
-        info.ArgumentList.Add("--urls");
-        info.ArgumentList.Add("http://127.0.0.1:0");
-        info.ArgumentList.Add("--ScheduledTasks:Enabled=true");
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start API server.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        try
-        {
-            var output = Path.Combine(directory, "generated", $"{uuid}.json");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (true)
-            {
-                if (process.HasExited)
-                    throw new InvalidOperationException($"Server exited with code {process.ExitCode} before generating config.");
-                using var current = await store.LoadAsync(timeout.Token);
-                if (current.Revision >= 2)
-                    break;
-                await Task.Delay(100, timeout.Token);
-            }
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(output, timeout.Token));
-            await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
-            await Assert.That(json.RootElement.GetProperty("id").GetString()).IsEqualTo(uuid);
-            await Assert.That(process.HasExited).IsFalse();
-        }
-        finally
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync();
-            await Task.WhenAll(stdout, stderr);
-            process.Dispose();
-            Directory.Delete(directory, recursive: true);
-        }
-    }
 }

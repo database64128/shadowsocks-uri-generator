@@ -80,12 +80,9 @@ namespace ShadowsocksUriGenerator.Data
                 NextUserId = checked(maxId + 1);
         }
 
-        /// <summary>Rotates a user's delivery secret after removing static files addressed by the old secret.</summary>
-        public string? RotateDeliverySecret(string username, Settings settings)
-        {
-            ArgumentNullException.ThrowIfNull(settings);
-            return UserDict.TryGetValue(username, out var user) ? user.RotateDeliverySecret(settings.OnlineConfigOutputDirectory) : null;
-        }
+        /// <summary>Rotates a user's delivery secret.</summary>
+        public string? RotateDeliverySecret(string username) =>
+            UserDict.TryGetValue(username, out var user) ? user.RotateDeliverySecret() : null;
 
         /// <summary>
         /// Renames an existing user with a new name.

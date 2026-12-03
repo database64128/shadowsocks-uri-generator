@@ -96,7 +96,7 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Remove(string[] usernames, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveUsers(snapshot.Users, snapshot.Nodes, snapshot.Settings, usernames, snapshot.Bot)), cancellationToken);
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveUsers(snapshot.Users, snapshot.Nodes, usernames, snapshot.Bot)), cancellationToken);
 
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
@@ -113,14 +113,7 @@ namespace ShadowsocksUriGenerator.CLI
             }
             using var nodes = loadedNodes;
 
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
-            var commandResult = RemoveUsers(users, nodes, settings, usernames, null);
+            var commandResult = RemoveUsers(users, nodes, usernames, null);
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
             if (saveUsersErrMsg is not null)
             {
@@ -130,13 +123,10 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        private static int RemoveUsers(Users users, Nodes nodes, Settings settings, string[] usernames, BotData? bot)
+        private static int RemoveUsers(Users users, Nodes nodes, string[] usernames, BotData? bot)
         {
             users.MigrateLegacyOwnerReferences(nodes);
             var commandResult = 0;
-            // Removing online config requires reading user entry.
-            if (settings.OnlineConfigCleanOnUserRemoval)
-                SIP008StaticGen.Remove(users, settings, usernames);
 
             // Remove user entry.
             foreach (var username in usernames)

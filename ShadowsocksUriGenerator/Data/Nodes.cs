@@ -45,7 +45,6 @@ namespace ShadowsocksUriGenerator.Data
         /// <returns>
         /// 0 for success.
         /// 1 when a group with the same name already exists.
-        /// 2 when the group name is unsafe for static output.
         /// </returns>
         public int AddGroup(
             string groupName,
@@ -53,8 +52,6 @@ namespace ShadowsocksUriGenerator.Data
             Uri? ssmv1BaseUri = null,
             string? ssmv1ServerMethod = null)
         {
-            if (!ResourceNames.IsSafeFileComponent(groupName))
-                return 2;
             if (!Groups.ContainsKey(groupName))
             {
                 Group group = new()
@@ -101,12 +98,9 @@ namespace ShadowsocksUriGenerator.Data
         /// 0 when success.
         /// -1 when the old group is not found.
         /// -2 when a group with the same name already exists.
-        /// -3 when the new group name is unsafe for static output.
         /// </returns>
         public int RenameGroup(string oldName, string newName)
         {
-            if (!ResourceNames.IsSafeFileComponent(newName))
-                return -3;
             if (Groups.ContainsKey(newName))
                 return -2;
             if (!Groups.Remove(oldName, out var group))

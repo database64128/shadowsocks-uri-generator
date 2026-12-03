@@ -14,16 +14,19 @@ public class JsonMigrationIntegrationTests
         var usersJson = """{"Version":2,"Users":{"alice":{"Uuid":"user-id","Credentials":{"alpha":{"Method":"aes-256-gcm","Password":"test-password","BytesUsed":18446744073709551615}}}}}""";
         var nodesJson = """{"Version":1,"Groups":{"alpha":{"OwnerUuid":"user-id","Nodes":{"node":{"Uuid":"node-id","Host":"example.com","Port":8388,"Plugin":"","PluginOpts":""}}}}}""";
         var botJson = """{"Version":1,"BotToken":"test-token","ChatAssociations":{"123":"user-id"}}""";
+        var settingsJson = """{"Version":1,"OnlineConfigSortByName":false,"OnlineConfigDeliverByGroup":true,"OnlineConfigCleanOnUserRemoval":false,"OnlineConfigOutputDirectory":"legacy-output","OnlineConfigDeliveryRootUri":"https://legacy.example","ServiceRunIntervalSecs":123,"ServiceGenerateOnlineConfig":true,"ServiceRegenerateOnlineConfig":true,"ApiServerBaseUrl":"https://api.example"}""";
         var database = Path.Combine(directory, "data.db");
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), usersJson);
             await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), nodesJson);
+            await File.WriteAllTextAsync(Path.Combine(directory, "Settings.json"), settingsJson);
             await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), botJson);
             var (exitCode, output) = await RunMigration(directory, database);
             await Assert.That(exitCode).IsEqualTo(0);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Users.json"))).IsEqualTo(usersJson);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Nodes.json"))).IsEqualTo(nodesJson);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Settings.json"))).IsEqualTo(settingsJson);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"))).IsEqualTo(botJson);
 
             var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
@@ -37,6 +40,8 @@ public class JsonMigrationIntegrationTests
                 await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
                 await Assert.That(snapshot.Bot!.BotToken).IsEqualTo("test-token");
                 await Assert.That(snapshot.Bot.ChatAssociations[123]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
+                await Assert.That(snapshot.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
+                await Assert.That(snapshot.Settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
             }
             await using (var context = new StorageContext(options))
             {

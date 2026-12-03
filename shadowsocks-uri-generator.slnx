@@ -31,7 +31,6 @@
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram/ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   <Project Path="ShadowsocksUriGenerator.CLI/ShadowsocksUriGenerator.CLI.csproj" />
   <Project Path="ShadowsocksUriGenerator.Rescue.CLI/ShadowsocksUriGenerator.Rescue.CLI.csproj" />
-  <Project Path="ShadowsocksUriGenerator.Rescue/ShadowsocksUriGenerator.Rescue.csproj" />
   <Project Path="ShadowsocksUriGenerator.Server/ShadowsocksUriGenerator.Server.csproj" />
   <Project Path="ShadowsocksUriGenerator.Services/ShadowsocksUriGenerator.Services.csproj" />
   <Project Path="ShadowsocksUriGenerator.Storage/ShadowsocksUriGenerator.Storage.csproj" />
