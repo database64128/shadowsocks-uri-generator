@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using System.Buffers.Text;
 using System.Security.Cryptography;
@@ -41,11 +40,7 @@ namespace ShadowsocksUriGenerator.Data
             return Base64Url.EncodeToString(bytes);
         }
 
-        public string RotateDeliverySecret(string staticOutputDirectory)
-        {
-            SIP008StaticGen.Remove(staticOutputDirectory, DeliverySecret);
-            return DeliverySecret = GenerateDeliverySecret();
-        }
+        public string RotateDeliverySecret() => DeliverySecret = GenerateDeliverySecret();
 
         /// <summary>
         /// Gets or sets the global data limit of the user in bytes.

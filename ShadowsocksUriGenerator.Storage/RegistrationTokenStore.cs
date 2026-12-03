@@ -68,7 +68,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
         }, cancellationToken);
     }
 
-    /// <summary>Rotates the delivery secret after authenticating the management bearer within the write transaction. Static-file cleanup cannot be rolled back if the database commit fails.</summary>
+    /// <summary>Rotates the delivery secret after authenticating the management bearer within the write transaction.</summary>
     public Task<DeliverySecretRotationResult> RotateDeliverySecretAuthorizedAsync(string managementBearer, CancellationToken cancellationToken = default)
     {
         var hash = managementBearer is null ? null : ManagementToken.HashBearer(managementBearer);
@@ -78,12 +78,12 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             var token = await db.ManagementTokens.AsNoTracking().SingleOrDefaultAsync(x => x.Hash == hash, ct);
             if (token is null) return (new DeliverySecretRotationResult(RegistrationTokenStatus.InvalidToken), false);
             if (!snapshot.Users.TryGetUserById(token.UserId, out var user)) return (new DeliverySecretRotationResult(RegistrationTokenStatus.UserNotFound), false);
-            var secret = snapshot.Users.RotateDeliverySecret(user.Key, snapshot.Settings);
+            var secret = snapshot.Users.RotateDeliverySecret(user.Key);
             return (new DeliverySecretRotationResult(RegistrationTokenStatus.Success, secret), true);
         }, cancellationToken);
     }
 
-    /// <summary>Rotates the delivery secret of a currently approved Telegram association. Static-file cleanup cannot be rolled back if the database commit fails.</summary>
+    /// <summary>Rotates the delivery secret of a currently approved Telegram association.</summary>
     public Task<DeliverySecretRotationResult> RotateDeliverySecretForTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default) =>
         telegramUserId <= 0 ? Task.FromResult(new DeliverySecretRotationResult(RegistrationTokenStatus.InvalidTelegramId)) :
         store.ExecuteTransactionAsync(async (db, snapshot, ct) =>
@@ -93,14 +93,14 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             var approval = await db.TelegramApprovals.AsNoTracking().SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, ct);
             if (approval is null || approval.UserId != userId) return (new DeliverySecretRotationResult(RegistrationTokenStatus.Unapproved), false);
             if (!snapshot.Users.TryGetUserById(userId, out var user)) return (new DeliverySecretRotationResult(RegistrationTokenStatus.UserNotFound), false);
-            var secret = snapshot.Users.RotateDeliverySecret(user.Key, snapshot.Settings);
+            var secret = snapshot.Users.RotateDeliverySecret(user.Key);
             return (new DeliverySecretRotationResult(RegistrationTokenStatus.Success, secret), true);
         }, cancellationToken);
 
     /// <summary>Consumes a registration token and creates a user and management credential atomically. An optional Telegram chat is linked and approved in the same transaction.</summary>
     public Task<RegistrationTokenResult> RedeemRegistrationAsync(string token, string username, long? telegramUserId = null, CancellationToken cancellationToken = default)
     {
-        if (!ResourceNames.IsSafeFileComponent(username))
+        if (!ResourceNames.IsValidName(username))
             return Task.FromResult(new RegistrationTokenResult(RegistrationTokenStatus.InvalidUsername));
         if (telegramUserId is <= 0)
             return Task.FromResult(new RegistrationTokenResult(RegistrationTokenStatus.InvalidTelegramId));

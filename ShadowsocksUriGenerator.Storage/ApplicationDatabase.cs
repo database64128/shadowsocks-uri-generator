@@ -25,26 +25,27 @@ public static class ApplicationDatabase
             Pooling = false,
         }.ToString();
         var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
-        if (File.Exists(databasePath))
+        if (!File.Exists(databasePath))
         {
-            await store.UpgradeAsync(cancellationToken);
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
-            return store;
+            var legacy = s_legacyFiles.Where(name => File.Exists(Path.Combine(root, name))).ToArray();
+            if (legacy.Length != 0)
+            {
+                if (!File.Exists(databasePath))
+                    throw new InvalidOperationException($"Legacy data files found in {root}: {string.Join(", ", legacy)}. Run the rescue migrate-json command before starting the application.");
+            }
+            else
+            {
+                try
+                {
+                    await NewDatabase.CreateAsync(databasePath, static (_, _) => Task.CompletedTask, cancellationToken);
+                }
+                catch (IOException) when (File.Exists(databasePath))
+                {
+                    // Another process may have completed initialization first.
+                }
+            }
         }
-
-        var legacy = s_legacyFiles.Where(name => File.Exists(Path.Combine(root, name))).ToArray();
-        if (legacy.Length != 0)
-            throw new InvalidOperationException($"Legacy data files found in {root}: {string.Join(", ", legacy)}. Run the rescue migrate-json command before starting the application.");
-
-        try
-        {
-            await NewDatabase.CreateAsync(databasePath, static (_, _) => Task.CompletedTask, cancellationToken);
-        }
-        catch (IOException) when (File.Exists(databasePath))
-        {
-            // Another process may have completed initialization first. Validate its database below.
-        }
+        await store.UpgradeAsync(cancellationToken);
         using var createdSnapshot = await store.LoadAsync(cancellationToken);
         await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
         return store;

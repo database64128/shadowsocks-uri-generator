@@ -177,7 +177,7 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
         users.UserDict.Values.Any(user => user.Memberships.Keys.Any(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)));
     private static bool SameUser(int? left, int right) => left == right;
 
-    private static bool IsValidName(string? name) => ResourceNames.IsSafeFileComponent(name);
+    private static bool IsValidName(string? name) => ResourceNames.IsValidName(name);
 
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
         !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512 && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&

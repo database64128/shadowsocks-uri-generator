@@ -14,6 +14,28 @@ public class IdentityMigrationTests
         command.CommandText = """
             CREATE TABLE Revisions (Id INTEGER PRIMARY KEY, SchemaVersion INTEGER NOT NULL, Revision INTEGER NOT NULL);
             INSERT INTO Revisions VALUES (1, 2, 0);
+            CREATE TABLE Settings (
+                Id INTEGER NOT NULL PRIMARY KEY,
+                UserDataUsageDefaultSortBy INTEGER NOT NULL,
+                GroupDataUsageDefaultSortBy INTEGER NOT NULL,
+                OnlineConfigSortByName INTEGER NOT NULL,
+                OnlineConfigDeliverByGroup INTEGER NOT NULL,
+                OnlineConfigCleanOnUserRemoval INTEGER NOT NULL,
+                OnlineConfigOutputDirectory TEXT NOT NULL,
+                OnlineConfigDeliveryRootUri TEXT NOT NULL,
+                OutlineServerApplyDefaultUserOnAssociation INTEGER NOT NULL,
+                OutlineServerApplyDataLimitOnAssociation INTEGER NOT NULL,
+                OutlineServerGlobalDefaultUser TEXT NOT NULL,
+                ApiRequestConcurrency INTEGER NOT NULL,
+                ApiServerBaseUrl TEXT NOT NULL,
+                ApiServerSecretPath TEXT NOT NULL,
+                ServiceRunIntervalSecs INTEGER NOT NULL,
+                ServicePullFromServers INTEGER NOT NULL,
+                ServiceDeployToServers INTEGER NOT NULL,
+                ServiceGenerateOnlineConfig INTEGER NOT NULL,
+                ServiceRegenerateOnlineConfig INTEGER NOT NULL
+            );
+            INSERT INTO Settings VALUES (1, 0, 0, 0, 1, 1, 'legacy-static', 'https://legacy.example', 1, 1, '', 32, 'https://api.example', 'secret', 900, 1, 0, 1, 0);
             CREATE TABLE Users (Name TEXT PRIMARY KEY NOT NULL, Uuid TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, PerGroupDataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL);
             CREATE INDEX IX_Users_Uuid ON Users(Uuid);
             INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
@@ -48,6 +70,28 @@ public class IdentityMigrationTests
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         command.CommandText = "SELECT OwnerUserId FROM Nodes WHERE Name='node'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
+        command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(4);
+        command.CommandText = "SELECT ServiceRunIntervalSecs, ApiServerBaseUrl FROM Settings WHERE Id=1";
+        await using (var settings = await command.ExecuteReaderAsync())
+        {
+            await settings.ReadAsync();
+            await Assert.That(settings.GetInt32(0)).IsEqualTo(900);
+            await Assert.That(settings.GetString(1)).IsEqualTo("https://api.example");
+        }
+        foreach (var column in new[]
+        {
+            "OnlineConfigSortByName", "OnlineConfigDeliverByGroup", "OnlineConfigCleanOnUserRemoval", "OnlineConfigOutputDirectory",
+            "OnlineConfigDeliveryRootUri", "ServiceGenerateOnlineConfig", "ServiceRegenerateOnlineConfig",
+        })
+        {
+            command.CommandText = "PRAGMA table_info(Settings)";
+            await using var columns = await command.ExecuteReaderAsync();
+            bool found = false;
+            while (await columns.ReadAsync())
+                found |= string.Equals(columns.GetString(1), column, StringComparison.OrdinalIgnoreCase);
+            await Assert.That(found).IsFalse();
+        }
         foreach (var table in new[] { "BotAssociations", "TelegramApprovals", "ManagementTokens" })
         {
             command.CommandText = $"SELECT UserId FROM {table}";
@@ -136,48 +180,34 @@ public class IdentityMigrationTests
     }
 
     [Test]
-    public async Task RotationRemovesStaticOutputsWithoutChangingOwnership()
+    public async Task RotationInvalidatesOldSecretWithoutChangingOwnership()
     {
-        var directory = Path.Combine(Environment.CurrentDirectory, $"identity-rotation-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.ExecuteWriteAsync((snapshot, _) =>
         {
-            await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
-            await connection.OpenAsync();
-            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
-            await store.InitializeAsync();
-            await store.ExecuteWriteAsync((snapshot, _) =>
-            {
-                snapshot.Users.AddUser("alice");
-                snapshot.Settings.OnlineConfigOutputDirectory = directory;
-                snapshot.Nodes.AddGroup("alpha", snapshot.Users.UserDict["alice"].Id);
-                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
-                return Task.FromResult(true);
-            });
-            using var before = await store.LoadAsync();
-            var oldSecret = before.Users.UserDict["alice"].DeliverySecret;
-            var oldId = before.Users.UserDict["alice"].Id;
-            await File.WriteAllTextAsync(Path.Combine(directory, oldSecret + ".json"), "{}");
-            Directory.CreateDirectory(Path.Combine(directory, oldSecret));
-            await File.WriteAllTextAsync(Path.Combine(directory, oldSecret, "alpha.json"), "{}");
-            var replacement = await store.RotateUserDeliverySecretAsync("alice");
-            await Assert.That(replacement).IsNotEqualTo(oldSecret);
-            await Assert.That(File.Exists(Path.Combine(directory, oldSecret + ".json"))).IsFalse();
-            await Assert.That(Directory.Exists(Path.Combine(directory, oldSecret))).IsFalse();
-            using var after = await store.LoadAsync();
-            await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(oldId);
-            await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(replacement);
-            await Assert.That(after.Nodes.Groups["alpha"].OwnerId).IsEqualTo(oldId);
-            await Assert.That(after.Bot!.ChatAssociations[42]).IsEqualTo(oldId);
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+            snapshot.Users.AddUser("alice");
+            snapshot.Nodes.AddGroup("alpha", snapshot.Users.UserDict["alice"].Id);
+            snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
+            return Task.FromResult(true);
+        });
+        using var before = await store.LoadAsync();
+        var oldSecret = before.Users.UserDict["alice"].DeliverySecret;
+        var oldId = before.Users.UserDict["alice"].Id;
+        var replacement = await store.RotateUserDeliverySecretAsync("alice");
+        await Assert.That(replacement).IsNotEqualTo(oldSecret);
+        using var after = await store.LoadAsync();
+        await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(oldId);
+        await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(replacement);
+        await Assert.That(after.Users.TryGetUserByDeliverySecret(oldSecret, out _)).IsFalse();
+        await Assert.That(after.Nodes.Groups["alpha"].OwnerId).IsEqualTo(oldId);
+        await Assert.That(after.Bot!.ChatAssociations[42]).IsEqualTo(oldId);
     }
 
     [Test]
-    public async Task VersionOneUpgradesThroughVersionTwo()
+    public async Task VersionOneUpgradesThroughCurrentSchema()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
@@ -191,7 +221,7 @@ public class IdentityMigrationTests
         await store.UpgradeAsync();
         await using var read = connection.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(3);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(4);
         read.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
         await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(1);
     }

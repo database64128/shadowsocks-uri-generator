@@ -21,7 +21,7 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 - Manage data usage limit on users and groups. Enforce data limit on Outline servers.
 - Generate [SIP002](https://shadowsocks.org/en/spec/SIP002-URI-Scheme.html) `ss://` URLs for users.
 - Support for [SIP003](https://shadowsocks.org/en/spec/Plugin.html) plugins.
-- Online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), and V2Ray outbound files.
+- Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), and V2Ray outbound files.
 - Run as a service to execute scheduled tasks.
 - Easy user interactions via [Telegram bots](https://core.telegram.org/bots).
 
@@ -118,7 +118,7 @@ $ # Enter interactive mode (REPL).
 $ ss-uri-gen interactive
 
 $ # Configure the scheduled worker; enable it in the server configuration.
-$ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-servers true --service-generate-online-config true
+$ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-servers true
 
 $ # Add users.
 $ ss-uri-gen user add MyUserA MyUserB
@@ -156,10 +156,7 @@ $ ss-uri-gen user get-data-usage MyUserA
 $ # Get a group's data usage metrics.
 $ ss-uri-gen group get-data-usage MyGroupA
 
-$ # Generate Open Online Config (OOC) v1 files.
-$ ss-uri-gen online-config generate
-
-$ # Print all users' Open Online Config (OOC) v1 delivery URLs.
+$ # Print all users' online config API URLs and tokens.
 $ ss-uri-gen online-config get-links
 
 $ # Associate a group with an Outline server.
@@ -180,11 +177,6 @@ $ ss-uri-gen report --csv-outdir .
 $ # Set default user for Outline server's access key id 0.
 $ ss-uri-gen settings set --outline-server-global-default-user MyUserA
 
-$ # Settings: change the online configuration generation output directory to 'sip008'.
-$ ss-uri-gen settings set --online-config-output-directory sip008
-
-$ # Rescue tool: reconstruct JSON files from generated online config.
-$ ss-uri-gen-rescue --online-config-dir /path/to/online/config --output-dir /path/to/output
 ```
 
 ### SQLite migration
@@ -195,17 +187,15 @@ files. It refuses to overwrite an existing destination:
 
 ```console
 $ ss-uri-gen-rescue migrate-json --source-dir /path/to/legacy/data --database /path/to/new/data.db
-$ # Alternatively, recover the available user and node data from static online config.
-$ ss-uri-gen-rescue restore-db --online-config-dir /path/to/online/config --database /path/to/new/data.db
 ```
 
-Recovery from online config is incomplete: settings and Telegram configuration are
-not included, and some server metadata and ownership information cannot be recovered.
-Both commands refuse to overwrite a database. Keep independent backups. Imported
-legacy names remain available for repair. Static file generation skips unsafe
-or case-colliding paths and reports an error while generating other files; rename
-affected groups or repair unsafe legacy delivery secrets to restore the skipped
-outputs. New group names must be safe file components.
+The migration command refuses to overwrite a database. Keep independent backups.
+Imported legacy names remain available for repair.
+
+Static SIP008 file generation and reconstruction have been removed. Existing
+published static files and backups are not deleted automatically; remove or
+restrict access to them manually because they may contain credentials. Use the
+dynamic SIP008 endpoint for delivery instead.
 
 The database contains passwords and bot credentials; protect it like the JSON
 files. SQLite uses WAL mode; store the database on a local filesystem, and use
@@ -325,11 +315,8 @@ and ReDoc):
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
 
 Refreshing the delivery secret invalidates old dynamic URLs. Refresh clients' URLs
-using `/get_online_config_links` or the CLI. Static generated files are external
-to the database: remove any independently deployed copies and backups of old
-files, and regenerate and redeploy new files. A filesystem error or database
-failure can leave static files and database state out of sync; check both before
-retrying. The bot can refresh the secret with `/rotate_delivery` in private chat.
+using `/get_online_config_links` or the CLI. The bot can refresh the secret with
+`/rotate_delivery` in private chat.
 
 Rename requests have JSON body `{ "name": "new-name" }`. Node create/update
 requests supply `host`, `port`, optional `plugin`, `pluginVersion`,

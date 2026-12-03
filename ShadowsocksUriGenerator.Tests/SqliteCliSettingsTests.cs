@@ -187,13 +187,8 @@ public class SqliteCliSettingsTests
             var links = await Run(directory, ["online-config", "get-links", "alice"]);
             await Assert.That(links.ExitCode).IsEqualTo(0);
             await Assert.That(links.Output).Contains("https://example.com/private/sip008/");
+            await Assert.That((await Run(directory, ["online-config", "generate", "alice"])).ExitCode).IsNotEqualTo(0);
             using var snapshot = await store.LoadAsync();
-            var configPath = Path.Combine(directory, snapshot.Settings.OnlineConfigOutputDirectory, snapshot.Users.UserDict["alice"].DeliverySecret + ".json");
-            await Assert.That((await Run(directory, ["online-config", "generate", "alice"])).ExitCode).IsEqualTo(0);
-            await Assert.That(File.Exists(configPath)).IsTrue();
-            await Assert.That(await File.ReadAllTextAsync(configPath)).Contains("new.example.com");
-            await Assert.That((await Run(directory, ["online-config", "clean", "alice"])).ExitCode).IsEqualTo(0);
-            await Assert.That(File.Exists(configPath)).IsFalse();
             await Assert.That(snapshot.Users.UserDict.Count).IsEqualTo(2);
             await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("password");
             await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(snapshot.Users.UserDict["alice"].Id);

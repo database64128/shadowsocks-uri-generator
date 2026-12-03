@@ -4,7 +4,7 @@ using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public sealed class SqliteV2ToV3MigrationIntegrationTests
+public sealed class SqliteV2ToV4MigrationIntegrationTests
 {
     private const string AliceSecret = "legacy-alice-delivery-secret";
     private const string BobSecret = "legacy-bob-delivery-secret";
@@ -14,6 +14,7 @@ public sealed class SqliteV2ToV3MigrationIntegrationTests
     {
         await using var database = await V2Database.CreateAsync();
         var store = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        await AssertV4DroppedStaticSettingsAsync(database.DatabasePath);
 
         using (var snapshot = await store.LoadAsync())
         {
@@ -94,6 +95,28 @@ public sealed class SqliteV2ToV3MigrationIntegrationTests
         return result.UserId!.Value;
     }
 
+    private static async Task AssertV4DroppedStaticSettingsAsync(string databasePath)
+    {
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            ForeignKeys = true,
+            Pooling = false,
+        }.ToString());
+        await connection.OpenAsync();
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
+            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo(4L);
+        }
+        foreach (var column in new[]
+        {
+            "OnlineConfigSortByName", "OnlineConfigDeliverByGroup", "OnlineConfigCleanOnUserRemoval", "OnlineConfigOutputDirectory",
+            "OnlineConfigDeliveryRootUri", "ServiceGenerateOnlineConfig", "ServiceRegenerateOnlineConfig",
+        })
+            await Assert.That(await HasColumnAsync(connection, "Settings", column)).IsFalse();
+    }
+
     private static async Task AssertV2DatabaseUnchanged(string databasePath)
     {
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -162,7 +185,7 @@ public sealed class SqliteV2ToV3MigrationIntegrationTests
             string bobSecret = BobSecret,
             string? groupOwnerSecret = null)
         {
-            var directory = Path.Combine(Environment.CurrentDirectory, $"sqlite-v2-v3-{Guid.NewGuid():N}");
+            var directory = Path.Combine(Environment.CurrentDirectory, $"sqlite-v2-v4-{Guid.NewGuid():N}");
             Directory.CreateDirectory(directory);
             var (managementBearer, managementTokenHash) = ManagementToken.Generate();
             var database = new V2Database(directory, managementBearer, managementTokenHash);
@@ -196,7 +219,7 @@ public sealed class SqliteV2ToV3MigrationIntegrationTests
         }
 
         // This is the committed v2 StorageContext/DatabaseRecords layout, including the v1-to-v2 token tables;
-        // it intentionally avoids EnsureCreated so the fixture cannot accidentally use the v3 model.
+        // it intentionally avoids EnsureCreated so the fixture cannot accidentally use the current model.
         private const string V2Schema = """
             CREATE TABLE Revisions (
                 Id INTEGER NOT NULL CONSTRAINT PK_Revisions PRIMARY KEY,

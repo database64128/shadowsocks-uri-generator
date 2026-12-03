@@ -131,15 +131,11 @@ internal class Program
             groupDeployCommand,
         };
 
-        var onlineConfigGenerateCommand = new Command("generate", "[Legacy] Generate static SIP008 delivery JSON files for specified or all users.");
         var onlineConfigGetLinksCommand = new Command("get-links", "Get online config API URLs and tokens for specified or all users.");
-        var onlineConfigCleanCommand = new Command("clean", "[Legacy] Clean static SIP008 delivery files for specified or all users.");
 
-        var onlineConfigCommand = new Command("online-config", "Manage online config.")
+        var onlineConfigCommand = new Command("online-config", "Manage online config API links.")
         {
-            onlineConfigGenerateCommand,
             onlineConfigGetLinksCommand,
-            onlineConfigCleanCommand,
         };
 
         var outlineServerAddCommand = new Command("add", "Associate an Outline server with a group.");
@@ -486,26 +482,6 @@ internal class Program
         {
             Description = "The default sort rule for group data usage report.",
         };
-        var settingsOnlineConfigSortByNameOption = new Option<bool?>("--online-config-sort-by-name")
-        {
-            Description = "Whether online config should sort servers by name.",
-        };
-        var settingsOnlineConfigDeliverByGroupOption = new Option<bool?>("--online-config-deliver-by-group")
-        {
-            Description = "Whether the legacy SIP008 online config static file generator should generate per-group SIP008 delivery JSON in addition to the single JSON that contains all associated servers of the user.",
-        };
-        var settingsOnlineConfigCleanOnUserRemovalOption = new Option<bool?>("--online-config-clean-on-user-removal")
-        {
-            Description = "Whether the user's generated static online config files should be removed when the user is being removed.",
-        };
-        var settingsOnlineConfigOutputDirectoryOption = new Option<string?>("--online-config-output-directory")
-        {
-            Description = "Legacy SIP008 online config static file generator output directory. No trailing slashes allowed.",
-        };
-        var settingsOnlineConfigDeliveryRootUriOption = new Option<string?>("--online-config-delivery-root-uri")
-        {
-            Description = "URL base for the SIP008 static file delivery links. No trailing slashes allowed.",
-        };
         var settingsOutlineServerApplyDefaultUserOnAssociationOption = new Option<bool?>("--outline-server-apply-default-user-on-association")
         {
             Description = "Whether to apply the global default user when associating with Outline servers.",
@@ -541,14 +517,6 @@ internal class Program
         var settingsServiceDeployToServersOption = new Option<bool?>("--service-deploy-to-servers")
         {
             Description = "Whether the service should deploy local configurations to servers.",
-        };
-        var settingsServiceGenerateOnlineConfigOption = new Option<bool?>("--service-generate-online-config")
-        {
-            Description = "Whether the service should generate online config static files.",
-        };
-        var settingsServiceRegenerateOnlineConfigOption = new Option<bool?>("--service-regenerate-online-config")
-        {
-            Description = "Whether the service should clean and regenerate online config static files.",
         };
 
         Action<CommandResult> enforceZeroUsernamesArgumentWhenAll = Validators.EnforceZeroUsernamesArgumentWhenAll(usernamesArgumentZeroOrMore, allUsersOption);
@@ -1279,15 +1247,6 @@ internal class Program
             return await GroupCommand.DeployAsync(groups, await SelectedStore(parseResult, cancellationToken), cancellationToken);
         });
 
-        onlineConfigGenerateCommand.Aliases.Add("g");
-        onlineConfigGenerateCommand.Aliases.Add("gen");
-        onlineConfigGenerateCommand.Arguments.Add(usernamesArgumentZeroOrMore);
-        onlineConfigGenerateCommand.SetAction(async (parseResult, cancellationToken) =>
-        {
-            var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
-            return await OnlineConfigCommand.Generate(usernames, await SelectedStore(parseResult, cancellationToken), cancellationToken);
-        });
-
         onlineConfigGetLinksCommand.Aliases.Add("l");
         onlineConfigGetLinksCommand.Aliases.Add("link");
         onlineConfigGetLinksCommand.Aliases.Add("links");
@@ -1300,18 +1259,6 @@ internal class Program
         {
             var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
             return await OnlineConfigCommand.GetLinks(usernames, await SelectedStore(parseResult, cancellationToken), cancellationToken);
-        });
-
-        onlineConfigCleanCommand.Aliases.Add("c");
-        onlineConfigCleanCommand.Aliases.Add("clear");
-        onlineConfigCleanCommand.Arguments.Add(usernamesArgumentZeroOrMore);
-        onlineConfigCleanCommand.Options.Add(allUsersOption);
-        onlineConfigCleanCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
-        onlineConfigCleanCommand.SetAction(async (parseResult, cancellationToken) =>
-        {
-            var usernames = parseResult.GetValue(usernamesArgumentZeroOrMore)!;
-            var allUsers = parseResult.GetValue(allUsersOption);
-            return await OnlineConfigCommand.Clean(usernames, allUsers, await SelectedStore(parseResult, cancellationToken), cancellationToken);
         });
 
         outlineServerAddCommand.Aliases.Add("a");
@@ -1391,11 +1338,6 @@ internal class Program
 
         settingsSetCommand.Options.Add(settingsUserDataUsageDefaultSortByOption);
         settingsSetCommand.Options.Add(settingsGroupDataUsageDefaultSortByOption);
-        settingsSetCommand.Options.Add(settingsOnlineConfigSortByNameOption);
-        settingsSetCommand.Options.Add(settingsOnlineConfigDeliverByGroupOption);
-        settingsSetCommand.Options.Add(settingsOnlineConfigCleanOnUserRemovalOption);
-        settingsSetCommand.Options.Add(settingsOnlineConfigOutputDirectoryOption);
-        settingsSetCommand.Options.Add(settingsOnlineConfigDeliveryRootUriOption);
         settingsSetCommand.Options.Add(settingsOutlineServerApplyDefaultUserOnAssociationOption);
         settingsSetCommand.Options.Add(settingsOutlineServerApplyDataLimitOnAssociationOption);
         settingsSetCommand.Options.Add(settingsOutlineServerGlobalDefaultUserOption);
@@ -1405,18 +1347,11 @@ internal class Program
         settingsSetCommand.Options.Add(settingsServiceRunIntervalSecsOption);
         settingsSetCommand.Options.Add(settingsServicePullFromServersOption);
         settingsSetCommand.Options.Add(settingsServiceDeployToServersOption);
-        settingsSetCommand.Options.Add(settingsServiceGenerateOnlineConfigOption);
-        settingsSetCommand.Options.Add(settingsServiceRegenerateOnlineConfigOption);
         settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
             var userDataUsageDefaultSortBy = parseResult.GetValue(settingsUserDataUsageDefaultSortByOption);
             var groupDataUsageDefaultSortBy = parseResult.GetValue(settingsGroupDataUsageDefaultSortByOption);
-            var onlineConfigSortByName = parseResult.GetValue(settingsOnlineConfigSortByNameOption);
-            var onlineConfigDeliverByGroup = parseResult.GetValue(settingsOnlineConfigDeliverByGroupOption);
-            var onlineConfigCleanOnUserRemoval = parseResult.GetValue(settingsOnlineConfigCleanOnUserRemovalOption);
-            var onlineConfigOutputDirectory = parseResult.GetValue(settingsOnlineConfigOutputDirectoryOption);
-            var onlineConfigDeliveryRootUri = parseResult.GetValue(settingsOnlineConfigDeliveryRootUriOption);
             var outlineServerApplyDefaultUserOnAssociation = parseResult.GetValue(settingsOutlineServerApplyDefaultUserOnAssociationOption);
             var outlineServerApplyDataLimitOnAssociation = parseResult.GetValue(settingsOutlineServerApplyDataLimitOnAssociationOption);
             var outlineServerGlobalDefaultUser = parseResult.GetValue(settingsOutlineServerGlobalDefaultUserOption);
@@ -1426,16 +1361,9 @@ internal class Program
             var serviceRunIntervalSecs = parseResult.GetValue(settingsServiceRunIntervalSecsOption);
             var servicePullFromServers = parseResult.GetValue(settingsServicePullFromServersOption);
             var serviceDeployToServers = parseResult.GetValue(settingsServiceDeployToServersOption);
-            var serviceGenerateOnlineConfig = parseResult.GetValue(settingsServiceGenerateOnlineConfigOption);
-            var serviceRegenerateOnlineConfig = parseResult.GetValue(settingsServiceRegenerateOnlineConfigOption);
             return await SettingsCommand.Set(
                 userDataUsageDefaultSortBy,
                 groupDataUsageDefaultSortBy,
-                onlineConfigSortByName,
-                onlineConfigDeliverByGroup,
-                onlineConfigCleanOnUserRemoval,
-                onlineConfigOutputDirectory,
-                onlineConfigDeliveryRootUri,
                 outlineServerApplyDefaultUserOnAssociation,
                 outlineServerApplyDataLimitOnAssociation,
                 outlineServerGlobalDefaultUser,
@@ -1445,8 +1373,6 @@ internal class Program
                 serviceRunIntervalSecs,
                 servicePullFromServers,
                 serviceDeployToServers,
-                serviceGenerateOnlineConfig,
-                serviceRegenerateOnlineConfig,
                 store,
                 cancellationToken);
         });
