@@ -83,16 +83,15 @@ public sealed class BotConfig
     public bool UsersCanSeeGroupDataLimit { get; set; }
 
     /// <summary>
-    /// Gets or sets whether users may request or remove a Telegram association.
-    /// A UUID does not authenticate the association; administrator approval is required.
+    /// Gets or sets whether users may create or remove a Telegram association.
+    /// Linking requires a one-time registration or bot-link token.
     /// Defaults to true.
     /// </summary>
     public bool AllowChatAssociation { get; set; } = true;
 
     /// <summary>
     /// Gets or sets the dictionary to store chat association data.
-    /// Key is Telegram user ID.
-    /// Value is user UUID.
+    /// Key is Telegram user ID. Values are legacy delivery secrets; the database stores numeric user IDs.
     /// </summary>
     public Dictionary<long, string> ChatAssociations { get; set; } = [];
 

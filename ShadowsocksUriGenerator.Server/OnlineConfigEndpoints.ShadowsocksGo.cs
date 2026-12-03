@@ -7,12 +7,12 @@ public sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>
-    /// Gets online config by user ID in shadowsocks-go client config format.
+    /// Gets online config using a delivery secret in shadowsocks-go client config format.
     /// </summary>
     /// <remarks>
     /// Returns the online config document.
     ///
-    ///     GET /[secret]/shadowsocks-go/clients/[user_id]
+    ///     GET /[secret]/shadowsocks-go/clients/[delivery_secret]
     ///     {
     ///         "clients": [
     ///             {
@@ -36,7 +36,7 @@ public sealed partial class OnlineConfigEndpoints
     ///
     /// </remarks>
     /// <param name="httpContext">The current HTTP request context.</param>
-    /// <param name="id">User ID.</param>
+    /// <param name="id">The user's delivery secret, not the numeric user ID.</param>
     /// <param name="tag">Select nodes that contain all tags in this array.</param>
     /// <param name="group">Select nodes from groups in this array.</param>
     /// <param name="groupOwner">Select nodes from groups that belong to users in this array.</param>
@@ -56,14 +56,14 @@ public sealed partial class OnlineConfigEndpoints
     /// <returns>The online config document in shadowsocks-go client config format.</returns>
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
-    /// <response code="404">The provided user ID doesn't exist.</response>
+    /// <response code="404">The delivery secret was not found.</response>
     public IResult GetShadowsocksGo(
         HttpContext httpContext,
         string id,
-        [FromQuery] string[] tag,
-        [FromQuery] string[] group,
-        [FromQuery] string[] groupOwner,
-        [FromQuery] string[] nodeOwner,
+        [FromQuery] string[]? tag,
+        [FromQuery] string[]? group,
+        [FromQuery] string[]? groupOwner,
+        [FromQuery] string[]? nodeOwner,
         [FromQuery] string? paddingPolicy,
         [FromQuery] bool noDirect = false,
         [FromQuery] bool disableTCP = false,
@@ -74,6 +74,10 @@ public sealed partial class OnlineConfigEndpoints
         [FromQuery] int mtu = 1492,
         [FromQuery] bool sortByName = false)
     {
+        tag ??= [];
+        group ??= [];
+        groupOwner ??= [];
+        nodeOwner ??= [];
         if (!TryGetUserEntry(httpContext, id, group, groupOwner, nodeOwner, out var username, out var user, out var targetGroupOwnerIds, out var targetNodeOwnerIds, out var objectResult))
             return objectResult;
 

@@ -74,13 +74,18 @@ public class MinimalApiIntegrationTests
                     await Assert.That(operation.GetProperty("summary").GetString()).IsNotNullOrEmpty();
                     await Assert.That(operation.GetProperty("description").GetString()).IsNotNullOrEmpty();
                     await Assert.That(operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()).IsNotNullOrEmpty();
-                    var sortParameter = operation.GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "sortByName");
-                    await Assert.That(sortParameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
+                    var parameters = operation.GetProperty("parameters").EnumerateArray().ToArray();
+                    var pathParameter = parameters.Single(p => p.GetProperty("name").GetString() == "id");
+                    await Assert.That(pathParameter.GetProperty("description").GetString()).Contains("delivery secret");
+                    foreach (var parameter in parameters.Where(p => p.GetProperty("in").GetString() == "query"))
+                        await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
+                    foreach (var name in new[] { "tag", "group", "groupOwner", "nodeOwner", "sortByName" })
+                        await Assert.That(parameters.Count(p => p.GetProperty("name").GetString() == name)).IsEqualTo(1);
                 }
                 foreach (var (route, parameters) in new[]
                 {
-                    ("/shadowsocks-go/clients/{id}", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
-                    ("/sing-box/outbounds/{id}", ["noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment"])
+                    ("/shadowsocks-go/clients/{id}", new[] { "paddingPolicy", "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
+                    ("/sing-box/outbounds/{id}", ["selectorTag", "selectorDefault", "network", "multiplexProtocol", "detour", "bindInterface", "inet4BindAddress", "inet6BindAddress", "connectTimeout", "domainStrategy", "fallbackDelay", "noSelector", "uot", "multiplex", "multiplexMaxConnections", "multiplexMinStreams", "multiplexMaxStreams", "routingMark", "reuseAddr", "tcpFastOpen", "udpFragment"])
                 })
                 {
                     var documented = swagger.RootElement.GetProperty("paths").GetProperty(route).GetProperty("get").GetProperty("parameters");
@@ -181,6 +186,10 @@ public class MinimalApiIntegrationTests
                 using var invalid = await client.GetAsync($"/{route}/{user.Uuid}?sortByName=invalid", timeout.Token);
                 await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
             }
+            using var filtered = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{user.DeliverySecret}?group=alpha", timeout.Token));
+            await Assert.That(filtered.RootElement.GetProperty("shadowsocks").GetArrayLength()).IsEqualTo(1);
+            using var repeatedFilters = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{user.DeliverySecret}?group=alpha&group=beta", timeout.Token));
+            await Assert.That(repeatedFilters.RootElement.GetProperty("shadowsocks").GetArrayLength()).IsEqualTo(2);
             using var missing = await client.GetAsync("/sip008/missing", timeout.Token);
             await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
             await Assert.That(await missing.Content.ReadAsStringAsync(timeout.Token)).IsEqualTo("The delivery credential was not found.");
