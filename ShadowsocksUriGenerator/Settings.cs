@@ -29,42 +29,6 @@ namespace ShadowsocksUriGenerator
         public SortBy GroupDataUsageDefaultSortBy { get; set; } = SortBy.DataUsedDescending;
 
         /// <summary>
-        /// Gets or sets whether online config should sort servers by name.
-        /// Defaults to true.
-        /// </summary>
-        public bool OnlineConfigSortByName { get; set; } = true;
-
-        /// <summary>
-        /// Gets or sets whether the legacy SIP008 online config static file generator
-        /// should generate per-group SIP008 delivery JSON in addition to the single JSON
-        /// that contains all associated servers of the user.
-        /// Defaults to false.
-        /// </summary>
-        public bool OnlineConfigDeliverByGroup { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether the user's generated static online config files
-        /// should be removed when the user is being removed.
-        /// Defaults to true.
-        /// </summary>
-        public bool OnlineConfigCleanOnUserRemoval { get; set; } = true;
-
-        /// <summary>
-        /// Gets or sets the output directory of the
-        /// legacy SIP008 online config static file generator
-        /// MUST NOT end with '/' or '\'.
-        /// Defaults to a randomly generated UUID.
-        /// </summary>
-        public string OnlineConfigOutputDirectory { get; set; } = Guid.NewGuid().ToString();
-
-        /// <summary>
-        /// Gets or sets the base access URL of the SIP008 static file delivery links.
-        /// Must NOT end with '/'.
-        /// Defaults to an empty string.
-        /// </summary>
-        public string OnlineConfigDeliveryRootUri { get; set; } = "";
-
-        /// <summary>
         /// Gets or sets whether to apply the global default user
         /// when associating with Outline servers.
         /// Defaults to true.
@@ -99,10 +63,10 @@ namespace ShadowsocksUriGenerator
         public string ApiServerBaseUrl { get; set; } = "";
 
         /// <summary>
-        /// Gets or sets the secret path to the API endpoint.
-        /// This is required to conceal the presence of the API.
+        /// Gets or sets the secret path included in generated API URLs.
+        /// The server does not enforce this path; a reverse proxy must strip it before forwarding requests.
         /// The secret MAY contain zero or more forward slashes (/) to allow flexible path hierarchy.
-        /// But it's recommended to put non-secret part of the path in the base URL.
+        /// A secret path is not a substitute for authentication or transport security.
         /// Defaults to an empty string.
         /// </summary>
         public string ApiServerSecretPath { get; set; } = "";
@@ -127,18 +91,6 @@ namespace ShadowsocksUriGenerator
         public bool ServiceDeployToServers { get; set; }
 
         /// <summary>
-        /// Gets or sets whether the service should generate online config static files.
-        /// Defaults to <c>false</c>.
-        /// </summary>
-        public bool ServiceGenerateOnlineConfig { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether the service should clean and regenerate online config static files.
-        /// Defaults to <c>false</c>.
-        /// </summary>
-        public bool ServiceRegenerateOnlineConfig { get; set; }
-
-        /// <summary>
         /// Loads settings from Settings.json.
         /// </summary>
         /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
@@ -148,6 +100,8 @@ namespace ShadowsocksUriGenerator
         public static async Task<(Settings settings, string? errMsg)> LoadSettingsAsync(CancellationToken cancellationToken = default)
         {
             var (settings, errMsg) = await FileHelper.LoadJsonAsync("Settings.json", SettingsJsonSerializerContext.Default.Settings, cancellationToken);
+            if (errMsg is null && (settings.Version < 0 || settings.Version > DefaultVersion))
+                return (settings, $"Error: unsupported Settings.json version {settings.Version}; supported versions are 0 through {DefaultVersion}.");
             if (errMsg is null && settings.Version != DefaultVersion)
             {
                 settings.UpdateSettings();
@@ -173,6 +127,9 @@ namespace ShadowsocksUriGenerator
         /// </summary>
         public void UpdateSettings()
         {
+            if (Version < 0 || Version > DefaultVersion)
+                throw new InvalidDataException($"Unsupported settings version {Version}; supported versions are 0 through {DefaultVersion}.");
+
             switch (Version)
             {
                 case 0: // nothing to do

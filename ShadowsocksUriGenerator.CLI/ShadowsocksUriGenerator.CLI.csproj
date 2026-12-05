@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible>false</IsAotCompatible>
     <AssemblyName>ss-uri-gen</AssemblyName>
     <ApplicationIcon>ss-uri-gen.ico</ApplicationIcon>
     <PackageId>ShadowsocksUriGenerator.CLI</PackageId>
@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ShadowsocksUriGenerator\ShadowsocksUriGenerator.csproj" />
+    <ProjectReference Include="..\ShadowsocksUriGenerator.Services\ShadowsocksUriGenerator.Services.csproj" />
+    <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
   </ItemGroup>
 
   <ItemGroup>

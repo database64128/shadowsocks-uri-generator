@@ -1,12 +1,18 @@
 ﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.CLI
 {
     public static class ReportCommand
     {
-        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken = default)
+        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
+            if (store is not null)
+            {
+                using var snapshot = await store.LoadAsync(cancellationToken);
+                return await PrintReport(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
+            }
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -28,7 +34,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadSettingsErrMsg);
                 return 1;
             }
+            return await PrintReport(users, nodes, settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
+        }
 
+        private static async Task<int> PrintReport(Users users, Nodes nodes, Settings settings, SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken)
+        {
             // collect data
             var totalBytesUsed = nodes.Groups.Select(x => x.Value.BytesUsed).Aggregate(0UL, (x, y) => x + y);
             var totalBytesRemaining = nodes.Groups.All(x => x.Value.DataLimitInBytes > 0UL)
@@ -199,9 +209,14 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Written to {csvOutdir}/data-usage-by-group.csv");
                     Console.WriteLine($"Written to {csvOutdir}/data-usage-by-user.csv");
                 }
-                catch (Exception ex)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     Console.WriteLine($"Error when saving CSV: {ex.Message}");
+                    return 1;
                 }
             }
 

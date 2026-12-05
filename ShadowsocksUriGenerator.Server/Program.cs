@@ -1,44 +1,62 @@
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Server.Utils;
+using ShadowsocksUriGenerator.Storage;
+using Swashbuckle.AspNetCore.SwaggerGen;
+using System.Diagnostics;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Serialization;
-using Telegram.Bot.Types;
 
 var builder = WebApplication.CreateBuilder(args);
-
+// Hosting request-start logs include paths, which contain delivery bearer secrets.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
+var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
 builder.Services.AddHttpClient();
-builder.Services.AddSingleton<DataService>();
-builder.Services.AddHostedService(provider => provider.GetRequiredService<DataService>());
-builder.Services.AddControllers()
-                .AddJsonOptions(options =>
-                {
-                    options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
-                    options.JsonSerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
-                    options.JsonSerializerOptions.IgnoreReadOnlyProperties = true;
-
-                    // STJ source generation only works with minimal API.
-                    // So the following lines effectively do nothing right now.
-                    options.JsonSerializerOptions.TypeInfoResolverChain.Add(OnlineConfigCamelCaseJsonSerializerContext.Default);
-                    options.JsonSerializerOptions.TypeInfoResolverChain.Add(OnlineConfigSnakeCaseJsonSerializerContext.Default);
-                });
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.Configure<JsonOptions>(options =>
+{
+    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
+    options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+    options.SerializerOptions.IgnoreReadOnlyProperties = true;
+    // Generated metadata must precede ASP.NET Core's reflection fallback.
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
+});
+builder.Services.AddSingleton(sp =>
+{
+    var options = new JsonSerializerOptions(sp.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+    return new OnlineConfigSnakeCaseJsonSerializerContext(options);
+});
 
 TelegramBotWebhookOptions botWebhookOptions = new();
 var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
 botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
+var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
+
+var sqliteStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
+builder.Services.AddSingleton(sqliteStore);
+if (scheduledTasksEnabled)
+    builder.Services.AddHostedService<SqliteScheduledTaskService>();
 
 if (enableBotWebhook)
 {
     builder.Services.Configure<TelegramBotWebhookOptions>(botWebhookSection);
-    builder.Services.ConfigureTelegramBot<JsonOptions>(opt => opt.SerializerOptions);
+    builder.Services.AddTelegramWebhookJsonOptions();
     builder.Services.AddSingleton<TelegramBotWebhookService>();
     builder.Services.AddHostedService(p => p.GetRequiredService<TelegramBotWebhookService>());
 }
 
+builder.Services.AddSingleton<ISerializerDataContractResolver, OnlineConfigDataContractResolver>();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
@@ -47,6 +65,13 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Shadowsocks URI Generator API Specifications",
         Version = "v1",
     });
+    c.AddSecurityDefinition("ManagementBearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        Description = "Owner-management token; distinct from the user ID and delivery links.",
+    });
+    c.DocumentFilter<ManagementSecurityDocumentFilter>();
 
     var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
 
@@ -75,21 +100,79 @@ app.UseSwaggerUI();
 
 app.UseReDoc();
 
-app.UseForwardedHeaders();
-
-app.UseAuthorization();
-
-app.MapControllers();
-
-if (enableBotWebhook)
+app.Use(async (context, next) =>
 {
-    app.MapPost(botWebhookOptions.RoutePattern, HandleUpdateAsync);
+    context.Features.Set(new OriginalTransport(context.Request.IsHttps, context.Connection.RemoteIpAddress));
+    await next(context);
+});
+app.UseForwardedHeaders();
+app.UseRouting();
+app.Use(async (context, next) =>
+{
+    var started = Stopwatch.GetTimestamp();
+    var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+    if (route is null)
+        route = "<unmatched>";
+    else if (enableBotWebhook && string.Equals(route, botWebhookOptions.RoutePattern, StringComparison.OrdinalIgnoreCase))
+        route = "<telegram-webhook>";
+    var status = StatusCodes.Status500InternalServerError;
+    try
+    {
+        await next(context);
+        status = context.Response.StatusCode;
+    }
+    finally
+    {
+        if (app.Logger.IsEnabled(LogLevel.Information))
+            app.Logger.LogInformation("HTTP {Method} {Route} returned {StatusCode} in {ElapsedMs} ms.", context.Request.Method, route, status, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+    }
+});
+app.UseMiddleware<DatabaseBusyMiddleware>();
+
+var onlineConfig = new OnlineConfigEndpoints(app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
+app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+
+var registration = new RegistrationEndpoints(sqliteStore, managementCredentials);
+app.MapPost("/registration/v1/users", registration.Register).WithTags("Registration")
+    .WithSummary("Register a user with a single-use registration token")
+    .WithDescription("Requires HTTPS. The response contains a newly generated management token shown only once.")
+    .Produces<RegisteredUserResponse>().Produces(400).Produces(401).Produces(409).Produces(503);
+
+{
+    var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
+    var management = app.MapGroup("/manage/v1").WithTags("Owner management")
+        .WithDescription("Requires HTTPS and a management bearer token. User IDs and delivery secrets are not management credentials.");
+    management.MapPost("/bot-link", registration.CreateBotLink).WithSummary("Create a single-use Telegram linking token")
+        .WithDescription("Returns a token shown once and valid for one hour. Send it only to the intended Telegram bot.").Produces<IssuedBotLinkResponse>().Produces(401).Produces(503);
+    management.MapPost("/delivery-secret/rotate", registration.RotateDeliverySecret).WithSummary("Replace the online config delivery secret")
+        .WithDescription("Invalidates existing online config links; the new secret is shown once.").Produces<DeliverySecretResponse>().Produces(401).Produces(503);
+    management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<string[]>().Produces(401).Produces(503);
+    management.MapPost("/groups/{group}", owned.CreateGroup).WithSummary("Create an owned group").Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
+    management.MapPatch("/groups/{group}", owned.RenameGroup).WithSummary("Rename an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapDelete("/groups/{group}", owned.DeleteGroup).WithSummary("Delete an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapGet("/groups/{group}/ssmv1", owned.GetSsmv1Server).WithSummary("Get the SSMv1 server configuration of an owned group").Produces<Ssmv1ServerView>().Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapPut("/groups/{group}/ssmv1", owned.SetSsmv1Server).WithSummary("Associate or update the SSMv1 server of an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapDelete("/groups/{group}/ssmv1", owned.RemoveSsmv1Server).WithSummary("Remove the SSMv1 server association from an owned group").Produces(204).Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapGet("/groups/{group}/members", owned.GetGroupMembers).WithSummary("List members of an owned group").Produces<GroupMembersView>().Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapPost("/groups/{group}/members", owned.AddGroupMembers).WithSummary("Add users to an owned private group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapDelete("/groups/{group}/members/{user}", owned.RemoveGroupMember).WithSummary("Remove a user from an owned private group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapPut("/groups/{group}/type", owned.SetGroupType).WithSummary("Set an owned group to public or private").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapPost("/pull", owned.PullGroups).WithSummary("Pull server information for owned groups").WithDescription("If no groups are specified, pulls every group owned by the authenticated user.").Produces<GroupSyncView>().Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapPost("/deploy", owned.DeployGroups).WithSummary("Deploy local configurations to owned groups").WithDescription("If no groups are specified, deploys every group owned by the authenticated user.").Produces<GroupSyncView>().Produces(401).Produces(403).Produces(404).Produces(503);
+    management.MapGet("/nodes", (Delegate)owned.ListNodes).WithSummary("List nodes owned by the authenticated user").Produces<OwnedNodeView[]>().Produces(401).Produces(503);
+    management.MapPost("/groups/{group}/nodes/{node}", owned.CreateNode).WithSummary("Create a node in an owned group").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapPut("/groups/{group}/nodes/{node}", owned.UpdateNode).WithSummary("Update an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapPatch("/groups/{group}/nodes/{node}", owned.RenameNode).WithSummary("Rename an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+    management.MapDelete("/groups/{group}/nodes/{node}", owned.DeleteNode).WithSummary("Delete an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
+}
+
+if (webhookAuthentication is not null)
+{
+    app.MapPost(botWebhookOptions.RoutePattern, (HttpContext context, TelegramBotWebhookService botService, CancellationToken cancellationToken) =>
+        new TelegramWebhookEndpoint(webhookAuthentication, botService.UpdateWriter, app.Logger).HandleAsync(context, cancellationToken));
 }
 
 app.Run();
-
-static async Task<IResult> HandleUpdateAsync(Update update, TelegramBotWebhookService botService, CancellationToken cancellationToken = default)
-{
-    await botService.UpdateWriter.WriteAsync(update, cancellationToken);
-    return TypedResults.Ok();
-}

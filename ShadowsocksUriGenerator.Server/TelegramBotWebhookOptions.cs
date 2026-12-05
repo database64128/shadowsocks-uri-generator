@@ -16,7 +16,7 @@ public sealed class TelegramBotWebhookOptions
     public string? Url { get; set; }
 
     /// <summary>
-    /// Gets or sets an optional secret token for the webhook.
+    /// Gets or sets the secret token required when the webhook is enabled.
     /// </summary>
     public string? SecretToken { get; set; }
 }

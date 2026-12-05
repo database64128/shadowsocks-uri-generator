@@ -17,6 +17,14 @@ public sealed partial class DataService(ILogger<DataService> logger) : IHostedSe
 
     public Settings SettingsData { get; private set; } = new();
 
+    public DataService(ILogger<DataService> logger, Users users, Nodes nodes, Settings settings) : this(logger)
+    {
+        UsersData = users;
+        NodesData.Dispose();
+        NodesData = nodes;
+        SettingsData = settings;
+    }
+
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         Channel<FileSystemEventArgs> usersChannel = CreateChannel();

@@ -1,18 +1,18 @@
-﻿using ShadowsocksUriGenerator.Utils;
+﻿using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.CLI;
 
 public static class ConfigCommand
 {
-    public static async Task<int> Get(CancellationToken cancellationToken = default)
+    public static async Task<int> Get(SnapshotStore store, CancellationToken cancellationToken = default)
     {
-        var (botConfig, loadBotConfigErrMsg) = await BotConfig.LoadBotConfigAsync(cancellationToken);
-        if (loadBotConfigErrMsg is not null)
-        {
-            Console.WriteLine(loadBotConfigErrMsg);
-            return 1;
-        }
+        using var snapshot = await store.LoadAsync(cancellationToken);
+        return Print(BotConfig.FromDatabase(snapshot.Bot));
+    }
 
+    private static int Print(BotConfig botConfig)
+    {
         ConsoleHelper.PrintTableBorder(28, 50);
         Console.WriteLine($"|{"Key",-28}|{"Value",50}|");
         ConsoleHelper.PrintTableBorder(28, 50);
@@ -31,37 +31,33 @@ public static class ConfigCommand
         return 0;
     }
 
-    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, CancellationToken cancellationToken = default)
+    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, SnapshotStore store, CancellationToken cancellationToken = default)
     {
-        var (botConfig, loadBotConfigErrMsg) = await BotConfig.LoadBotConfigAsync(cancellationToken);
-        if (loadBotConfigErrMsg is not null)
+        return await store.ExecuteWriteAsync((snapshot, _) =>
         {
-            Console.WriteLine(loadBotConfigErrMsg);
-            return 1;
-        }
+            var data = snapshot.Bot ??= new BotData();
+            var config = BotConfig.FromDatabase(data);
+            Apply(config);
+            config.UpdateDatabase(data);
+            return Task.FromResult(0);
+        }, cancellationToken);
 
-        if (!string.IsNullOrEmpty(botToken))
-            botConfig.BotToken = botToken;
-        if (!string.IsNullOrEmpty(serviceName))
-            botConfig.ServiceName = serviceName;
-        if (usersCanSeeAllUsers is bool canSeeUsers)
-            botConfig.UsersCanSeeAllUsers = canSeeUsers;
-        if (usersCanSeeAllGroups is bool canSeeGroups)
-            botConfig.UsersCanSeeAllGroups = canSeeGroups;
-        if (usersCanSeeGroupDataUsage is bool canSeeGroupDataUsage)
-            botConfig.UsersCanSeeGroupDataUsage = canSeeGroupDataUsage;
-        if (usersCanSeeGroupDataLimit is bool canSeeGroupDataLimit)
-            botConfig.UsersCanSeeGroupDataLimit = canSeeGroupDataLimit;
-        if (allowChatAssociation is bool allowLinking)
-            botConfig.AllowChatAssociation = allowLinking;
-
-        var saveBotConfigErrMsg = await BotConfig.SaveBotConfigAsync(botConfig, cancellationToken);
-        if (saveBotConfigErrMsg is not null)
+        void Apply(BotConfig botConfig)
         {
-            Console.WriteLine(saveBotConfigErrMsg);
-            return 1;
+            if (!string.IsNullOrEmpty(botToken))
+                botConfig.BotToken = botToken;
+            if (!string.IsNullOrEmpty(serviceName))
+                botConfig.ServiceName = serviceName;
+            if (usersCanSeeAllUsers is bool canSeeUsers)
+                botConfig.UsersCanSeeAllUsers = canSeeUsers;
+            if (usersCanSeeAllGroups is bool canSeeGroups)
+                botConfig.UsersCanSeeAllGroups = canSeeGroups;
+            if (usersCanSeeGroupDataUsage is bool canSeeGroupDataUsage)
+                botConfig.UsersCanSeeGroupDataUsage = canSeeGroupDataUsage;
+            if (usersCanSeeGroupDataLimit is bool canSeeGroupDataLimit)
+                botConfig.UsersCanSeeGroupDataLimit = canSeeGroupDataLimit;
+            if (allowChatAssociation is bool allowLinking)
+                botConfig.AllowChatAssociation = allowLinking;
         }
-
-        return 0;
     }
 }
