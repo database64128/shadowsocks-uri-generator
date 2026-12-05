@@ -257,6 +257,57 @@ public class OwnedResourceManagerTests
     }
 
     [Test]
+    public async Task GroupOwnersCanReadSetAndClearMemberCredentials()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
+        users.UserDict.Add("bob", new User { Id = 2, DeliverySecret = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.CreateGroup(1, "private")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.AddGroupMembers(1, "private", ["bob"])).IsEqualTo(OwnedResourceResult.Success);
+
+        await Assert.That(manager.SetGroupMemberCredential(2, "private", "bob", "aes-256-gcm", "password")).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.SetGroupMemberCredential(1, "private", "bob", "not-a-method", "password")).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetGroupMemberCredential(1, "private", "bob", "aes-256-gcm", "")).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetGroupMemberCredential(1, "private", "bob", "aes-256-gcm", new string('x', ShadowsocksMethods.MaxPasswordLength + 1))).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(manager.SetGroupMemberCredential(1, "private", "missing", "aes-256-gcm", "password")).IsEqualTo(OwnedResourceResult.NotFound);
+        await Assert.That(manager.SetGroupMemberCredential(1, "missing", "bob", "aes-256-gcm", "password")).IsEqualTo(OwnedResourceResult.NotFound);
+        await Assert.That(manager.SetGroupMemberCredential(1, "private", "bob", "AEAD_AES_256_GCM", "password")).IsEqualTo(OwnedResourceResult.Success);
+
+        await Assert.That(manager.GetGroupMembers(1, "private", out var details)).IsEqualTo(OwnedResourceResult.Success);
+        var bob = details!.Members.Single(member => member.UserName == "bob");
+        await Assert.That(bob.HasCredential).IsTrue();
+        await Assert.That(bob.Method).IsEqualTo("aes-256-gcm");
+        await Assert.That(bob.Password).IsEqualTo("password");
+
+        await Assert.That(manager.RemoveGroupMemberCredential(2, "private", "bob")).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.RemoveGroupMemberCredential(1, "private", "missing")).IsEqualTo(OwnedResourceResult.NotFound);
+        await Assert.That(manager.RemoveGroupMemberCredential(1, "private", "bob")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["bob"].Memberships["private"].HasCredential).IsFalse();
+        await Assert.That(users.UserDict["bob"].Memberships.ContainsKey("private")).IsTrue();
+    }
+
+    [Test]
+    public async Task PublicGroupCredentialsCanBeSetForEveryUser()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
+        users.UserDict.Add("bob", new User { Id = 2, DeliverySecret = "bob-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+        await Assert.That(manager.CreateGroup(1, "public", isPublic: true)).IsEqualTo(OwnedResourceResult.Success);
+        users.UserDict["bob"].Memberships.Remove("public");
+
+        await Assert.That(manager.SetGroupMemberCredential(1, "public", "bob", "chacha20-poly1305", "public-password")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["bob"].Memberships["public"].Method).IsEqualTo("chacha20-ietf-poly1305");
+        await Assert.That(users.UserDict["bob"].Memberships["public"].Password).IsEqualTo("public-password");
+
+        await Assert.That(manager.RemoveGroupMemberCredential(1, "public", "bob")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["bob"].Memberships["public"].HasCredential).IsFalse();
+    }
+
+    [Test]
     public async Task LegacyVisibilityInferenceRequiresAllUsersToBeMembers()
     {
         var users = new Users();

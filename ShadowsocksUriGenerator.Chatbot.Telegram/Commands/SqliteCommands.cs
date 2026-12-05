@@ -69,6 +69,9 @@ public static class SqliteCommands
             "set_ssmv1" => SetSsmv1Async(tokens, telegramUserId, store, cancellationToken),
             "remove_ssmv1" => RemoveSsmv1Async(tokens, telegramUserId, store, cancellationToken),
             "group_members" => GetGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
+            "group_credentials" => GetGroupCredentialsAsync(tokens, telegramUserId, store, cancellationToken),
+            "set_group_credential" => SetGroupCredentialAsync(tokens, telegramUserId, store, cancellationToken),
+            "remove_group_credential" => RemoveGroupCredentialAsync(tokens, telegramUserId, store, cancellationToken),
             "add_group_members" => AddGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
             "remove_group_members" => RemoveGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
             "set_group_type" => SetGroupTypeAsync(tokens, telegramUserId, store, cancellationToken),
@@ -337,6 +340,67 @@ public static class SqliteCommands
         return (FormatGroupMembers("Group members", group, details!), "success");
     }
 
+    private static async Task<(string Reply, string Result)> GetGroupCredentialsAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 1)
+            return Usage("group_credentials", "<group>");
+        var group = tokens[0];
+
+        OwnedGroupMembers? details = null;
+        var authorization = await store.ReadOwnedAsync(telegramUserId, (manager, userId) =>
+        {
+            var outcome = manager.GetGroupMembers(userId, group, out details);
+            return outcome;
+        }, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        if (outcome != OwnedResourceResult.Success)
+            return ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        return (FormatGroupCredentials(group, details!), "success");
+    }
+
+    private static async Task<(string Reply, string Result)> SetGroupCredentialAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 4)
+            return Usage("set_group_credential", "<group> <user> <method> <password>");
+        var (group, userName, method, password) = (tokens[0], tokens[1], tokens[2], tokens[3]);
+
+        OwnedGroupMembers? details = null;
+        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, deliverySecret) =>
+        {
+            var outcome = manager.SetGroupMemberCredential(deliverySecret, group, userName, method, password);
+            if (outcome == OwnedResourceResult.Success)
+                manager.GetGroupMembers(deliverySecret, group, out details);
+            return outcome;
+        }, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        if (outcome != OwnedResourceResult.Success)
+            return ResourceFailure(outcome, "Invalid method or password.", "Group or user not found.", "The credential cannot be set.");
+
+        var saved = details!.Members.Single(member => member.UserName == userName);
+        return ($"*Credential saved*\n\nGroup: {Bold(group)}\nUser: {Bold(userName)}\nMethod: {Bold(saved.Method ?? string.Empty)}\nPassword: {Bold(saved.Password ?? string.Empty)}", "success");
+    }
+
+    private static async Task<(string Reply, string Result)> RemoveGroupCredentialAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 2)
+            return Usage("remove_group_credential", "<group> <user>");
+        var (group, userName) = (tokens[0], tokens[1]);
+
+        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, deliverySecret) => manager.RemoveGroupMemberCredential(deliverySecret, group, userName), cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => ($"*Credential removed*\n\nGroup: {Bold(group)}\nUser: {Bold(userName)}", "success"),
+            _ => ResourceFailure(outcome, "Invalid group or user name.", "Group or user not found.", "The credential cannot be removed."),
+        };
+    }
+
     private static async Task<(string Reply, string Result)> AddGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 2)
@@ -451,6 +515,28 @@ public static class SqliteCommands
             foreach (var member in details.Members)
                 builder.AppendLine(Plain($"- {member.UserName}{(member.HasCredential ? " (credential)" : "")}"));
         }
+        return builder.ToString();
+    }
+
+    private static string FormatGroupCredentials(string group, OwnedGroupMembers details)
+    {
+        var credentials = details.Members.Where(member => member.HasCredential).ToArray();
+        var builder = new StringBuilder();
+        builder.AppendLine("*Group credentials*");
+        builder.AppendLine();
+        builder.AppendLine($"Group: {Bold(group)}");
+        builder.AppendLine($"Type: {Bold(details.IsPublic ? "public" : "private")}");
+        builder.AppendLine($"Credentials: {Bold(credentials.Length.ToString(CultureInfo.InvariantCulture))}");
+        if (credentials.Length == 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine(Plain("No member credentials are configured."));
+            return builder.ToString();
+        }
+
+        builder.AppendLine();
+        foreach (var member in credentials)
+            builder.AppendLine(Plain($"- {member.UserName}: {member.Method} {member.Password}"));
         return builder.ToString();
     }
 
