@@ -60,6 +60,9 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         new() { Command = "set_ssmv1", Description = "Set a group's SSMv1 server: <group> [base_uri] [method=...]" },
         new() { Command = "remove_ssmv1", Description = "Remove a group's SSMv1 server: <group>" },
         new() { Command = "group_members", Description = "List members of an owned group: <group>" },
+        new() { Command = "group_credentials", Description = "List member credentials of an owned group: <group>" },
+        new() { Command = "set_group_credential", Description = "Set a member credential in an owned group: <group> <user> <method> <password>" },
+        new() { Command = "remove_group_credential", Description = "Remove a member credential from an owned group: <group> <user>" },
         new() { Command = "add_group_members", Description = "Add users to an owned private group: <group> <user> [user...]" },
         new() { Command = "remove_group_members", Description = "Remove users from an owned private group: <group> <user> [user...]" },
         new() { Command = "set_group_type", Description = "Set an owned group to public or private: <group> public|private" },
@@ -90,11 +93,12 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
     private async Task HandleCommandAsync(ITelegramBotClient botClient, Message message, CancellationToken cancellationToken = default)
     {
         var (command, argument) = ChatHelper.ParseMessageIntoCommandAndArgument(message.Text, botUsername);
-        bool tokenCommand = message.Text?.StartsWith("/token_", StringComparison.OrdinalIgnoreCase) == true
+        bool sensitiveCommand = message.Text?.StartsWith("/token_", StringComparison.OrdinalIgnoreCase) == true
             || message.Text?.StartsWith("/register", StringComparison.OrdinalIgnoreCase) == true
             || message.Text?.StartsWith("/link", StringComparison.OrdinalIgnoreCase) == true
-            || message.Text?.StartsWith("/rotate_delivery", StringComparison.OrdinalIgnoreCase) == true;
-        string? loggedText = tokenCommand ? "[sensitive command redacted]" : message.Text;
+            || message.Text?.StartsWith("/rotate_delivery", StringComparison.OrdinalIgnoreCase) == true
+            || message.Text?.StartsWith("/set_group_credential", StringComparison.OrdinalIgnoreCase) == true;
+        string? loggedText = sensitiveCommand ? "[sensitive command redacted]" : message.Text;
 
         try
         {
@@ -108,6 +112,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
                 "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node"
                     or "get_ssmv1" or "set_ssmv1" or "remove_ssmv1"
                     or "group_members" or "add_group_members" or "remove_group_members" or "set_group_type"
+                    or "group_credentials" or "set_group_credential" or "remove_group_credential"
                     or "pull_groups" or "deploy_groups" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
                 "token_add" or "token_generate" or "token_list" or "token_revoke" =>
@@ -139,7 +144,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         }
         catch (Exception ex)
         {
-            if (tokenCommand)
+            if (sensitiveCommand)
                 LogSensitiveCommandFailure(ex.GetType().FullName ?? ex.GetType().Name);
             else
                 LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, ex);
@@ -149,7 +154,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
             }
             catch (Exception replyException) when (replyException is not OperationCanceledException)
             {
-                if (tokenCommand)
+                if (sensitiveCommand)
                     LogSensitiveCommandFailure(replyException.GetType().FullName ?? replyException.GetType().Name);
                 else
                     LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, replyException);

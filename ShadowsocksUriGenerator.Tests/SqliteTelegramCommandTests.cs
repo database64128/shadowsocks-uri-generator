@@ -162,6 +162,55 @@ public class SqliteTelegramCommandTests
         await Assert.That(result.Users.UserDict["bob"].Memberships.ContainsKey("public")).IsFalse();
     }
 
+    [Test]
+    public async Task PrivateCommandsManageGroupMemberCredentials()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
+            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
+            await store.SaveAsync(snapshot);
+        }
+        var telegram = new TelegramStore(store);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(long sender, string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = sender, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
+        });
+        Add(1, "/create_group team");
+        Add(1, "/add_group_members team bob");
+        Add(1, "/set_group_credential team bob aes-256-gcm botpassword");
+        Add(1, "/group_credentials team");
+        Add(1, "/remove_group_credential team bob");
+        Add(1, "/group_credentials team");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(6);
+        await Assert.That(responses.Replies[0]).Contains("Group created");
+        await Assert.That(responses.Replies[1]).Contains("Group members updated");
+        await Assert.That(responses.Replies[2]).Contains("Credential saved");
+        await Assert.That(responses.Replies[2]).Contains("botpassword");
+        await Assert.That(responses.Replies[3]).Contains("Group credentials");
+        await Assert.That(responses.Replies[3]).Contains("bob");
+        await Assert.That(responses.Replies[3]).Contains("botpassword");
+        await Assert.That(responses.Replies[4]).Contains("Credential removed");
+        await Assert.That(responses.Replies[5]).Contains("No member credentials");
+
+        using var result = await store.LoadAsync();
+        await Assert.That(result.Users.UserDict["bob"].Memberships["team"].HasCredential).IsFalse();
+    }
+
     private sealed class ReplyHandler : HttpMessageHandler
     {
         public List<string> Replies { get; } = [];

@@ -327,10 +327,16 @@ and ReDoc):
 - `GET /manage/v1/groups` lists owned groups; `POST`, `PATCH`, and `DELETE`
   `/manage/v1/groups/{group}` create, rename, and delete an owned group.
 - `GET /manage/v1/groups/{group}/members` lists members of an owned group. Public
-  groups list every user. `POST /manage/v1/groups/{group}/members` with
+  groups list every user. Responses include each member's credential method and
+  password when one is configured. `POST /manage/v1/groups/{group}/members` with
   `{ "users": ["alice", "bob"] }` adds users to a private group, and
   `DELETE /manage/v1/groups/{group}/members/{user}` removes one. These member
   changes return 409 for a public group because every user is already a member.
+  `PUT /manage/v1/groups/{group}/members/{user}/credential` with
+  `{ "method": "aes-256-gcm", "password": "..." }` sets or replaces a member's
+  credential, and `DELETE` on the same path clears it without removing the
+  membership. This lets owners of manually configured servers provision the
+  per-user passwords required outside the SSMv1 and Outline deployment paths.
 - `PUT /manage/v1/groups/{group}/type` with `{ "type": "public" }` or
   `{ "type": "private" }` changes visibility. New groups are private until this
   request changes them. Switching to private keeps current members; switching to
@@ -413,6 +419,9 @@ in double quotes. For example:
 /get_ssmv1 "New group"
 /remove_ssmv1 "New group"
 /group_members "New group"
+/group_credentials "New group"
+/set_group_credential "New group" alice aes-256-gcm "correct horse battery staple"
+/remove_group_credential "New group" alice
 /set_group_type "New group" public
 /add_group_members "New group" alice bob
 /remove_group_members "New group" bob
@@ -424,7 +433,11 @@ in double quotes. For example:
 user; pass one or more group names to limit the operation. Public groups include
 all users, so `/add_group_members` and `/remove_group_members` only work on
 private groups. Switch a group with `/set_group_type` before changing its member
-list. The CLI `group pull` and `group deploy` commands keep their administrator
+list. `/group_credentials` shows the member passwords, and
+`/set_group_credential` stores a password from the command text. Telegram bot
+chats are not end-to-end encrypted; use the HTTP API instead if sending passwords
+through Telegram is not acceptable.
+The CLI `group pull` and `group deploy` commands keep their administrator
 behavior: without group names they operate on every group.
 `/set_ssmv1` accepts a base URI, a `method` field, or both; omit the base URI to
 change only the method of an existing association. `/remove_ssmv1` clears the
