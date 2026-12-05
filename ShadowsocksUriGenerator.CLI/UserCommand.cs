@@ -288,7 +288,7 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> LeaveGroups(string username, string[] groups, bool allGroups, SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(Leave(snapshot.Users, username, groups, allGroups)), cancellationToken);
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(Leave(snapshot.Users, snapshot.Nodes, username, groups, allGroups)), cancellationToken);
 
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
@@ -296,7 +296,14 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine(loadUsersErrMsg);
                 return 1;
             }
-            var commandResult = Leave(users, username, groups, allGroups);
+            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
+            if (loadNodesErrMsg is not null)
+            {
+                Console.WriteLine(loadNodesErrMsg);
+                return 1;
+            }
+            using var nodes = loadedNodes;
+            var commandResult = Leave(users, nodes, username, groups, allGroups);
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
             if (saveUsersErrMsg is not null)
             {
@@ -306,22 +313,23 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        private static int Leave(Users users, string username, string[] groups, bool allGroups)
+        private static int Leave(Users users, Nodes nodes, string username, string[] groups, bool allGroups)
         {
             var commandResult = 0;
             if (allGroups)
             {
-                var result = users.RemoveUserFromAllGroups(username);
-
-                if (result == -2)
-                {
-                    Console.WriteLine($"User not found: {username}");
-                    commandResult += result;
-                }
+                groups = [.. nodes.Groups.Where(entry => !entry.Value.IsPublic).Select(entry => entry.Key)];
             }
 
             foreach (var group in groups)
             {
+                if (nodes.Groups.TryGetValue(group, out var targetGroup) && targetGroup.IsPublic)
+                {
+                    Console.WriteLine($"Error: Group {group} is public; users cannot leave it. Switch it to private first.");
+                    commandResult--;
+                    continue;
+                }
+
                 var result = users.RemoveUserFromGroup(username, group);
 
                 if (result == 1)

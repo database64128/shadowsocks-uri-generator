@@ -57,6 +57,13 @@ namespace ShadowsocksUriGenerator.Data
         /// <summary>Gets or sets the group's stable numeric owner identity.</summary>
         public int? OwnerId { get; set; }
 
+        /// <summary>
+        /// Gets or sets whether every user is a member of this group.
+        /// Public memberships are materialized so existing credential and visibility
+        /// checks keep working for every user.
+        /// </summary>
+        public bool IsPublic { get; set; }
+
         /// <summary>Legacy delivery-secret owner reference, retained for older callers and JSON.</summary>
 
         public string? OwnerUuid { get; set; }

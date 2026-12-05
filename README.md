@@ -123,8 +123,18 @@ $ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-s
 $ # Add users.
 $ ss-uri-gen user add MyUserA MyUserB
 
-$ # Add groups.
+$ # Add groups. Groups are private by default.
 $ ss-uri-gen group add MyGroupA MyGroupB
+
+$ # Create a public group; every user is automatically a member.
+$ ss-uri-gen group add MyPublicGroup --type public
+
+$ # Change an existing group between public and private.
+$ ss-uri-gen group edit MyPublicGroup --type private
+
+$ # Pull server information or deploy local configuration for all groups.
+$ ss-uri-gen group pull
+$ ss-uri-gen group deploy
 
 $ # Add a new node.
 $ ss-uri-gen node add MyGroupA MyNodeA 1.1.1.1 853
@@ -190,7 +200,10 @@ $ ss-uri-gen-rescue migrate-json --source-dir /path/to/legacy/data --database /p
 ```
 
 The migration command refuses to overwrite a database. Keep independent backups.
-Imported legacy names remain available for repair.
+Imported legacy names remain available for repair. Legacy groups become public
+during import only when at least one user exists and every user was already a
+member; all other groups become private. The SQLite schema upgrade applies the
+same rule. Review the inferred types with `ss-uri-gen group list` after migration.
 
 Static SIP008 file generation and reconstruction have been removed. Existing
 published static files and backups are not deleted automatically; remove or
@@ -313,6 +326,22 @@ and ReDoc):
 
 - `GET /manage/v1/groups` lists owned groups; `POST`, `PATCH`, and `DELETE`
   `/manage/v1/groups/{group}` create, rename, and delete an owned group.
+- `GET /manage/v1/groups/{group}/members` lists members of an owned group. Public
+  groups list every user. `POST /manage/v1/groups/{group}/members` with
+  `{ "users": ["alice", "bob"] }` adds users to a private group, and
+  `DELETE /manage/v1/groups/{group}/members/{user}` removes one. These member
+  changes return 409 for a public group because every user is already a member.
+- `PUT /manage/v1/groups/{group}/type` with `{ "type": "public" }` or
+  `{ "type": "private" }` changes visibility. New groups are private until this
+  request changes them. Switching to private keeps current members; switching to
+  public adds every current user.
+- `POST /manage/v1/pull` and `POST /manage/v1/deploy` pull server information or
+  deploy local configuration for an owned group. The optional body
+  `{ "groups": ["group-a"] }` selects groups; an omitted or empty list targets
+  every group owned by the authenticated user. The response is
+  `{ "groups": [...], "failedGroups": [...] }`. Unknown groups return 404 and
+  groups owned by another user return 403; per-group remote failures are reported
+  in `failedGroups` with HTTP 200.
 - `GET /manage/v1/nodes` lists owned nodes; `POST`, `PUT`, `PATCH`, and `DELETE`
   `/manage/v1/groups/{group}/nodes/{node}` create, update, rename, and delete a node.
 - `GET`, `PUT`, and `DELETE /manage/v1/groups/{group}/ssmv1` read, set, and remove
@@ -383,8 +412,20 @@ in double quotes. For example:
 /set_ssmv1 "New group" https://ssm.example.com/ method=2022-blake3-aes-256-gcm
 /get_ssmv1 "New group"
 /remove_ssmv1 "New group"
+/group_members "New group"
+/set_group_type "New group" public
+/add_group_members "New group" alice bob
+/remove_group_members "New group" bob
+/pull_groups "New group"
+/deploy_groups
 ```
 
+`/pull_groups` and `/deploy_groups` default to every group owned by the linked
+user; pass one or more group names to limit the operation. Public groups include
+all users, so `/add_group_members` and `/remove_group_members` only work on
+private groups. Switch a group with `/set_group_type` before changing its member
+list. The CLI `group pull` and `group deploy` commands keep their administrator
+behavior: without group names they operate on every group.
 `/set_ssmv1` accepts a base URI, a `method` field, or both; omit the base URI to
 change only the method of an existing association. `/remove_ssmv1` clears the
 association and its stored statistics.

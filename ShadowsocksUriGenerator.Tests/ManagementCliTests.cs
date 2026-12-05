@@ -66,6 +66,57 @@ public class ManagementCliTests
         }
     }
 
+    [Test]
+    public async Task GroupTypeOptionPersistsAndPublicMembershipCannotBeRemoved()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"group-type-cli-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
+
+            var added = await Run(directory, "group", "add", "team", "--type", "public");
+            await Assert.That(added.ExitCode).IsEqualTo(0);
+            using (var snapshot = await store.LoadAsync())
+            {
+                await Assert.That(snapshot.Nodes.Groups["team"].IsPublic).IsTrue();
+                await Assert.That(snapshot.Users.UserDict["alice"].Memberships.ContainsKey("team")).IsTrue();
+                await Assert.That(snapshot.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsTrue();
+            }
+
+            var remove = await Run(directory, "group", "remove-users", "team", "alice");
+            await Assert.That(remove.ExitCode).IsNotEqualTo(0);
+            await Assert.That(remove.Output).Contains("public");
+            var leave = await Run(directory, "user", "leave", "alice", "team");
+            await Assert.That(leave.ExitCode).IsNotEqualTo(0);
+            await Assert.That(leave.Output).Contains("public");
+
+            var edited = await Run(directory, "group", "edit", "team", "--type", "private");
+            await Assert.That(edited.ExitCode).IsEqualTo(0);
+            await Assert.That(edited.Output).Contains("Set group team to private");
+            var removed = await Run(directory, "group", "remove-users", "team", "bob");
+            await Assert.That(removed.ExitCode).IsEqualTo(0);
+            using (var snapshot = await store.LoadAsync())
+            {
+                await Assert.That(snapshot.Nodes.Groups["team"].IsPublic).IsFalse();
+                await Assert.That(snapshot.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsFalse();
+            }
+
+            var get = await Run(directory, "group", "get", "team");
+            await Assert.That(get.ExitCode).IsEqualTo(0);
+            await Assert.That(get.Output).Contains("Type: private");
+            var list = await Run(directory, "group", "list");
+            await Assert.That(list.ExitCode).IsEqualTo(0);
+            await Assert.That(list.Output).Contains("Type");
+            await Assert.That(list.Output).Contains("private");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static async Task<(int ExitCode, string Output)> Run(string directory, params string[] arguments)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;

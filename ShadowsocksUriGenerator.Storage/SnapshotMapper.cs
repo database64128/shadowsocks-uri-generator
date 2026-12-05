@@ -24,6 +24,7 @@ internal static class SnapshotMapper
             {
                 Name = name,
                 OwnerUserId = ResolveOwnerId(users, group.OwnerId, group.OwnerUuid),
+                IsPublic = group.IsPublic,
                 DataLimitInBytes = group.DataLimitInBytes,
                 PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
                 BytesUsed = group.BytesUsed,

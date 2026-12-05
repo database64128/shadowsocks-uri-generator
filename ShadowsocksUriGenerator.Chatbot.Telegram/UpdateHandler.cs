@@ -59,6 +59,12 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
         new() { Command = "get_ssmv1", Description = "Show a group's SSMv1 server: <group>" },
         new() { Command = "set_ssmv1", Description = "Set a group's SSMv1 server: <group> [base_uri] [method=...]" },
         new() { Command = "remove_ssmv1", Description = "Remove a group's SSMv1 server: <group>" },
+        new() { Command = "group_members", Description = "List members of an owned group: <group>" },
+        new() { Command = "add_group_members", Description = "Add users to an owned private group: <group> <user> [user...]" },
+        new() { Command = "remove_group_members", Description = "Remove users from an owned private group: <group> <user> [user...]" },
+        new() { Command = "set_group_type", Description = "Set an owned group to public or private: <group> public|private" },
+        new() { Command = "pull_groups", Description = "Pull server information for owned groups: [group...]" },
+        new() { Command = "deploy_groups", Description = "Deploy local configurations to owned groups: [group...]" },
         new() { Command = "token_add", Description = "Add a management token hash" },
         new() { Command = "token_generate", Description = "Generate a management token" },
         new() { Command = "token_list", Description = "List management token names" },
@@ -100,7 +106,9 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
                 "register" or "link" or "rotate_delivery" =>
                     await RegistrationCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),
                 "unlink" or "create_group" or "rename_group" or "delete_group" or "create_node" or "update_node" or "rename_node" or "delete_node"
-                    or "get_ssmv1" or "set_ssmv1" or "remove_ssmv1" =>
+                    or "get_ssmv1" or "set_ssmv1" or "remove_ssmv1"
+                    or "group_members" or "add_group_members" or "remove_group_members" or "set_group_type"
+                    or "pull_groups" or "deploy_groups" =>
                     await SqliteCommands.HandleAsync(botClient, message, command, argument, new TelegramStore(store), cancellationToken),
                 "token_add" or "token_generate" or "token_list" or "token_revoke" =>
                     await ManagementTokenCommands.HandleAsync(botClient, message, command, argument, store, cancellationToken),

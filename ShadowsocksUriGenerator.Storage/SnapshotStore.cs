@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -78,6 +78,12 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             schemaVersion = 5;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 5 WHERE Id = 1", cancellationToken);
         }
+        if (schemaVersion == 5)
+        {
+            await UpgradeV5ToV6Async(db, cancellationToken);
+            schemaVersion = 6;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
+        }
         ValidateSchema(schemaVersion);
         if (!hasBearerTableAfterLock)
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
@@ -90,7 +96,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version != 1 && version != 2 && version != 3 && version != 4)
+        if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens' COLLATE NOCASE", reader => reader.GetString(0), cancellationToken);
@@ -110,6 +116,22 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
             ALTER TABLE Settings DROP COLUMN OnlineConfigDeliveryRootUri;
             ALTER TABLE Settings DROP COLUMN ServiceGenerateOnlineConfig;
             ALTER TABLE Settings DROP COLUMN ServiceRegenerateOnlineConfig;
+            """, cancellationToken);
+
+    private static Task<int> UpgradeV5ToV6Async(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE Groups ADD COLUMN IsPublic INTEGER NOT NULL DEFAULT 0;
+            UPDATE Groups
+            SET IsPublic = CASE
+                WHEN (SELECT COUNT(*) FROM Users) > 0
+                     AND NOT EXISTS (
+                         SELECT 1 FROM Users u
+                         WHERE NOT EXISTS (
+                             SELECT 1 FROM Memberships m
+                             WHERE m.GroupName = Groups.Name AND m.UserName = u.Name))
+                THEN 1
+                ELSE 0
+            END;
             """, cancellationToken);
 
     private sealed record LegacyUser(string Name, string Secret, int Id);
@@ -301,7 +323,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
         {
             foreach (var row in await db.Groups.AsNoTracking().ToListAsync(cancellationToken))
             {
-                var group = new Group { OwnerId = row.OwnerUserId, DataLimitInBytes = row.DataLimitInBytes, PerUserDataLimitInBytes = row.PerUserDataLimitInBytes, BytesUsed = row.BytesUsed };
+                var group = new Group { OwnerId = row.OwnerUserId, IsPublic = row.IsPublic, DataLimitInBytes = row.DataLimitInBytes, PerUserDataLimitInBytes = row.PerUserDataLimitInBytes, BytesUsed = row.BytesUsed };
                 if (row.OutlineApiUrl is not null)
                     group.OutlineApiKey = new(new Uri(row.OutlineApiUrl), row.OutlineCertSha256);
                 if (row.HasOutlineServerInfo)
@@ -412,6 +434,7 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
                 botData.ChatAssociations.Remove(telegramId);
         foreach (var token in await db.ManagementTokens.ToListAsync(cancellationToken))
             if (!userIds.Contains(token.UserId)) db.ManagementTokens.Remove(token);
+        GroupMembershipSynchronizer.EnsurePublicMemberships(snapshot.Users, snapshot.Nodes);
         SnapshotMapper.AddUsers(db, snapshot.Users);
         SnapshotMapper.AddNodes(db, snapshot.Nodes, snapshot.Users);
         db.Settings.Add(SnapshotMapper.ToRecord(snapshot.Settings));

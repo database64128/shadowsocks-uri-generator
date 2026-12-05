@@ -104,7 +104,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
-            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo(5L);
+            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo((long)SnapshotStore.CurrentSchemaVersion);
         }
         await Assert.That(await TableExistsAsync(connection, "TelegramApprovals")).IsFalse();
         foreach (var column in new[]

@@ -12,6 +12,12 @@ public sealed record RenameResourceRequest(string Name);
 public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNodeDetails Details);
 public sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
 public sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
+public sealed record GroupTypeRequest(string? Type);
+public sealed record GroupMembersRequest(string[]? Users);
+public sealed record GroupMemberView(string UserName, bool HasCredential);
+public sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
+public sealed record GroupSyncRequest(string[]? Groups);
+public sealed record GroupSyncView(string[] Groups, string[] FailedGroups);
 
 public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
@@ -73,6 +79,112 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
 
     public Task<IResult> RemoveSsmv1Server(HttpContext context, string group, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.RemoveSsmv1Server(userId, group), cancellationToken);
+
+    public Task<IResult> GetGroupMembers(HttpContext context, string group) =>
+        Read(context, (snapshot, userId) =>
+        {
+            var result = new OwnedResourceManager(snapshot.Users, snapshot.Nodes).GetGroupMembers(userId, group, out var details);
+            return result switch
+            {
+                OwnedResourceResult.Success => Results.Ok(new GroupMembersView(
+                    group,
+                    details!.IsPublic ? "public" : "private",
+                    [.. details.Members.Select(member => new GroupMemberView(member.UserName, member.HasCredential))])),
+                OwnedResourceResult.NotFound => Results.NotFound(),
+                OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                _ => Results.BadRequest("Invalid group name."),
+            };
+        });
+
+    public Task<IResult> AddGroupMembers(HttpContext context, string group, GroupMembersRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.AddGroupMembers(userId, group, request.Users ?? []), cancellationToken);
+
+    public Task<IResult> RemoveGroupMember(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.RemoveGroupMembers(userId, group, [user]), cancellationToken);
+
+    public Task<IResult> SetGroupType(HttpContext context, string group, GroupTypeRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryParseGroupType(request.Type, out bool isPublic))
+            return Task.FromResult(Results.BadRequest("Group type must be \"public\" or \"private\"."));
+        return Mutate(context, (owned, userId) => owned.SetGroupVisibility(userId, group, isPublic), cancellationToken);
+    }
+
+    public Task<IResult> PullGroups(HttpContext context, GroupSyncRequest? request, CancellationToken cancellationToken) =>
+        SyncGroups(context, request?.Groups, pull: true, cancellationToken);
+
+    public Task<IResult> DeployGroups(HttpContext context, GroupSyncRequest? request, CancellationToken cancellationToken) =>
+        SyncGroups(context, request?.Groups, pull: false, cancellationToken);
+
+    private async Task<IResult> SyncGroups(HttpContext context, IReadOnlyList<string>? groups, bool pull, CancellationToken cancellationToken)
+    {
+        var hash = credentials.GetTokenHash(context);
+        if (hash is null)
+            return Results.Unauthorized();
+
+        int? userId = null;
+        try
+        {
+            var authenticated = await new ManagementTokenStore(store).ExecuteAuthorizedAsync(hash, async (snapshot, userName, ct) =>
+            {
+                userId = snapshot.Users.UserDict[userName].Id;
+                var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
+                var resolution = manager.ResolveOwnedGroupNames(userId.Value, groups, out var groupNames);
+                if (resolution != OwnedResourceResult.Success)
+                    return (new OwnedGroupSyncOutcome(resolution, null), false);
+                if (groupNames.Count == 0)
+                    return (new OwnedGroupSyncOutcome(resolution, new GroupSyncReport([], [])), false);
+
+                var report = await GroupSyncService.RunAsync(snapshot.Nodes, snapshot.Users, snapshot.Settings, groupNames, pull, ct);
+                return (new OwnedGroupSyncOutcome(resolution, report), true);
+            }, cancellationToken);
+
+            if (authenticated.Status != ManagementTokenStatus.Success)
+            {
+                LogMutation(context, null, "unauthorized");
+                return Results.Unauthorized();
+            }
+
+            var outcome = authenticated.Value ?? throw new InvalidOperationException("Missing owner sync result.");
+            LogMutation(context, userId, outcome.Resolution.ToString());
+            return outcome.Resolution switch
+            {
+                OwnedResourceResult.Success => Results.Ok(new GroupSyncView([.. outcome.Report!.Groups], [.. outcome.Report.FailedGroups])),
+                OwnedResourceResult.NotFound => Results.NotFound(),
+                OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                _ => Results.BadRequest("Invalid group list."),
+            };
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            LogMutation(context, userId, "concurrency conflict");
+            return Results.Conflict("The database changed concurrently; retry the operation.");
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            LogMutation(context, userId, "database busy");
+            context.Response.Headers.RetryAfter = "30";
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (Exception ex)
+        {
+            LogMutation(context, userId, "error");
+            logger.LogError(ex, "Owner management sync failed.");
+            throw;
+        }
+    }
+
+    private static bool TryParseGroupType(string? value, out bool isPublic)
+    {
+        isPublic = value switch
+        {
+            "public" => true,
+            "private" => false,
+            _ => false,
+        };
+        return value is "public" or "private";
+    }
 
     private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, int, OwnedResourceResult> operation, CancellationToken cancellationToken)
     {

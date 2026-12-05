@@ -43,6 +43,7 @@ public class DatabaseSchemaStartupLockTests
             CREATE TABLE Users (Name TEXT PRIMARY KEY NOT NULL, Uuid TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, PerGroupDataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL);
             CREATE INDEX IX_Users_Uuid ON Users(Uuid);
             INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
+            CREATE TABLE Memberships (UserName TEXT NOT NULL, GroupName TEXT NOT NULL, Method TEXT NOT NULL, Password TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL, BytesRemaining TEXT NOT NULL, PRIMARY KEY(UserName, GroupName));
             CREATE TABLE Groups (Name TEXT PRIMARY KEY, OwnerUuid TEXT);
             CREATE TABLE Nodes (GroupName TEXT, Name TEXT, OwnerUuid TEXT, PRIMARY KEY(GroupName, Name));
             CREATE TABLE BotAssociations (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
@@ -117,6 +118,7 @@ public class DatabaseSchemaStartupLockTests
                     ServiceDeployToServers, 1, 1 FROM Settings;
             DROP TABLE Settings;
             ALTER TABLE Settings_v3 RENAME TO Settings;
+            ALTER TABLE Groups DROP COLUMN IsPublic;
             UPDATE Revisions SET SchemaVersion=3 WHERE Id=1;
             """);
     }
@@ -302,7 +304,6 @@ public class DatabaseSchemaStartupLockTests
     [Arguments("DELETE FROM Revisions")]
     [Arguments("DROP TABLE Revisions")]
     [Arguments("UPDATE Revisions SET SchemaVersion=0")]
-    [Arguments("UPDATE Revisions SET SchemaVersion=6")]
     [Arguments("UPDATE Revisions SET SchemaVersion=999")]
     [Arguments("DROP TABLE bearer_tokens; CREATE VIEW bearer_tokens AS SELECT 1")]
     [Arguments("DROP TABLE bearer_tokens; CREATE TABLE bearer_tokens (wrong TEXT)")]

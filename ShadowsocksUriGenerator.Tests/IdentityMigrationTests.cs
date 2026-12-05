@@ -38,6 +38,7 @@ public class IdentityMigrationTests
             CREATE TABLE Users (Name TEXT PRIMARY KEY NOT NULL, Uuid TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, PerGroupDataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL);
             CREATE INDEX IX_Users_Uuid ON Users(Uuid);
             INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
+            CREATE TABLE Memberships (UserName TEXT NOT NULL, GroupName TEXT NOT NULL, Method TEXT NOT NULL, Password TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL, BytesRemaining TEXT NOT NULL, PRIMARY KEY(UserName, GroupName));
             CREATE TABLE Groups (Name TEXT PRIMARY KEY, OwnerUuid TEXT);
             CREATE TABLE Nodes (GroupName TEXT, Name TEXT, OwnerUuid TEXT, PRIMARY KEY(GroupName, Name));
             CREATE TABLE BotAssociations (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
@@ -70,7 +71,7 @@ public class IdentityMigrationTests
         command.CommandText = "SELECT OwnerUserId FROM Nodes WHERE Name='node'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(5);
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
         command.CommandText = "SELECT ServiceRunIntervalSecs, ApiServerBaseUrl FROM Settings WHERE Id=1";
         await using (var settings = await command.ExecuteReaderAsync())
         {
@@ -222,7 +223,7 @@ public class IdentityMigrationTests
         await store.UpgradeAsync();
         await using var read = connection.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(5);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
         read.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
         await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(1);
     }
