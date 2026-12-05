@@ -219,6 +219,7 @@ public class ManagementTokenStorageTests
         command.CommandText = """
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserId INTEGER NOT NULL);
             INSERT INTO TelegramApprovals VALUES (42, 1);
+            ALTER TABLE Groups DROP COLUMN IsPublic;
             UPDATE Revisions SET SchemaVersion=4 WHERE Id=1;
             """;
         await command.ExecuteNonQueryAsync();
@@ -226,7 +227,7 @@ public class ManagementTokenStorageTests
         await db.Store.UpgradeAsync();
 
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(5);
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
         var linked = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (_, secret, _) => Task.FromResult((secret, false)));

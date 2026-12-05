@@ -68,6 +68,12 @@ public static class SqliteCommands
             "get_ssmv1" => GetSsmv1Async(tokens, telegramUserId, store, cancellationToken),
             "set_ssmv1" => SetSsmv1Async(tokens, telegramUserId, store, cancellationToken),
             "remove_ssmv1" => RemoveSsmv1Async(tokens, telegramUserId, store, cancellationToken),
+            "group_members" => GetGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
+            "add_group_members" => AddGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
+            "remove_group_members" => RemoveGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
+            "set_group_type" => SetGroupTypeAsync(tokens, telegramUserId, store, cancellationToken),
+            "pull_groups" => SyncGroupsAsync(tokens, telegramUserId, store, pull: true, cancellationToken),
+            "deploy_groups" => SyncGroupsAsync(tokens, telegramUserId, store, pull: false, cancellationToken),
             _ => Task.FromResult((Plain("Unknown management command."), "unknown command")),
         };
     }
@@ -309,6 +315,143 @@ public static class SqliteCommands
             OwnedResourceResult.Success => ($"*SSMv1 server removed*\n\nGroup: {Bold(group)}", "success"),
             _ => ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The SSMv1 server cannot be removed."),
         };
+    }
+
+    private static async Task<(string Reply, string Result)> GetGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 1)
+            return Usage("group_members", "<group>");
+        var group = tokens[0];
+
+        OwnedGroupMembers? details = null;
+        var authorization = await store.ReadOwnedAsync(telegramUserId, (manager, userId) =>
+        {
+            var outcome = manager.GetGroupMembers(userId, group, out details);
+            return outcome;
+        }, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        if (outcome != OwnedResourceResult.Success)
+            return ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        return (FormatGroupMembers("Group members", group, details!), "success");
+    }
+
+    private static async Task<(string Reply, string Result)> AddGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count < 2)
+            return Usage("add_group_members", "<group> <user> [user...]");
+        var group = tokens[0];
+        var userNames = tokens.Skip(1).ToArray();
+
+        OwnedGroupMembers? details = null;
+        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
+        {
+            var outcome = manager.AddGroupMembers(userId, group, userNames);
+            if (outcome == OwnedResourceResult.Success)
+                manager.GetGroupMembers(userId, group, out details);
+            return outcome;
+        }, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => (FormatGroupMembers("Group members updated", group, details!), "success"),
+            _ => ResourceFailure(outcome, "Invalid group name.", "Group or user not found.",
+                "Public groups already include every user; switch the group to private to manage members."),
+        };
+    }
+
+    private static async Task<(string Reply, string Result)> RemoveGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count < 2)
+            return Usage("remove_group_members", "<group> <user> [user...]");
+        var group = tokens[0];
+        var userNames = tokens.Skip(1).ToArray();
+
+        OwnedGroupMembers? details = null;
+        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
+        {
+            var outcome = manager.RemoveGroupMembers(userId, group, userNames);
+            if (outcome == OwnedResourceResult.Success)
+                manager.GetGroupMembers(userId, group, out details);
+            return outcome;
+        }, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => (FormatGroupMembers("Group members updated", group, details!), "success"),
+            _ => ResourceFailure(outcome, "Invalid group name.", "Group or user not found.",
+                "Public groups include every user and cannot have members removed; switch the group to private first."),
+        };
+    }
+
+    private static async Task<(string Reply, string Result)> SetGroupTypeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 2 || tokens[1] is not ("public" or "private"))
+            return Usage("set_group_type", "<group> public|private");
+        var (group, type) = (tokens[0], tokens[1]);
+        bool isPublic = type == "public";
+
+        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.SetGroupVisibility(userId, group, isPublic), cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = RequireOutcome(authorization.Value);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => ($"*Group type updated*\n\nGroup: {Bold(group)}\nType: {Bold(type)}", "success"),
+            _ => ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group type cannot be changed."),
+        };
+    }
+
+    private static async Task<(string Reply, string Result)> SyncGroupsAsync(List<string> tokens, long telegramUserId, TelegramStore store, bool pull, CancellationToken cancellationToken)
+    {
+        var authorization = await store.SyncOwnedGroupsAsync(telegramUserId, tokens, pull, cancellationToken);
+        if (authorization.Status != ManagementTokenStatus.Success)
+            return AuthorizationFailure(authorization.Status);
+        var outcome = authorization.Value ?? throw new InvalidOperationException("Missing group sync outcome.");
+        if (outcome.Resolution != OwnedResourceResult.Success)
+            return ResourceFailure(outcome.Resolution, "Invalid group list.", "Group not found.", "The groups cannot be synchronized.");
+        var report = outcome.Report ?? throw new InvalidOperationException("Missing group sync report.");
+        if (report.Groups.Count == 0)
+            return (Plain("You do not own any groups."), "no groups");
+
+        var builder = new StringBuilder();
+        builder.AppendLine(report.FailedGroups.Count == 0
+            ? $"*{(pull ? "Pull" : "Deploy")} completed*"
+            : $"*{(pull ? "Pull" : "Deploy")} completed with errors*");
+        builder.AppendLine();
+        builder.AppendLine("Groups:");
+        foreach (var group in report.Groups)
+            builder.AppendLine(Plain($"- {group}"));
+        if (report.FailedGroups.Count > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("Failed groups:");
+            foreach (var group in report.FailedGroups)
+                builder.AppendLine(Plain($"- {group}"));
+        }
+        return (builder.ToString(), report.FailedGroups.Count == 0 ? "success" : "partial failure");
+    }
+
+    private static string FormatGroupMembers(string title, string group, OwnedGroupMembers details)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine($"*{title}*");
+        builder.AppendLine();
+        builder.AppendLine($"Group: {Bold(group)}");
+        builder.AppendLine($"Type: {Bold(details.IsPublic ? "public" : "private")}");
+        builder.AppendLine($"Members: {Bold(details.Members.Count.ToString(CultureInfo.InvariantCulture))}");
+        if (details.Members.Count > 0)
+        {
+            builder.AppendLine();
+            foreach (var member in details.Members)
+                builder.AppendLine(Plain($"- {member.UserName}{(member.HasCredential ? " (credential)" : "")}"));
+        }
+        return builder.ToString();
     }
 
     private static (string Reply, string Result) AuthorizationFailure(ManagementTokenStatus status) => status switch

@@ -88,6 +88,66 @@ public class OwnedApiIntegrationTests
                 await Assert.That(await tokens.CreateAsync("alice", "primary", aliceHash)).IsEqualTo(ManagementTokenStatus.Success);
                 using (var duplicate = await Send(client, HttpMethod.Post, "/manage/v1/groups/ALPHA", bobToken, true, null, timeout.Token))
                     await Assert.That(duplicate.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/type", aliceToken, true, new { type = "public" }, timeout.Token))
+                    await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var members = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/members", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(members.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await members.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("type").GetString()).IsEqualTo("public");
+                    await Assert.That(json.RootElement.GetProperty("members").GetArrayLength()).IsEqualTo(2);
+                }
+                using (var addPublic = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = new[] { "bob" } }, timeout.Token))
+                    await Assert.That(addPublic.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                using (var removePublic = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/members/bob", aliceToken, true, null, timeout.Token))
+                    await Assert.That(removePublic.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/type", bobToken, true, new { type = "private" }, timeout.Token))
+                    await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/missing/type", aliceToken, true, new { type = "private" }, timeout.Token))
+                    await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/type", aliceToken, true, new { type = "invalid" }, timeout.Token))
+                    await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/type", aliceToken, true, new { type = "private" }, timeout.Token))
+                    await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var remove = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/members/bob", aliceToken, true, null, timeout.Token))
+                    await Assert.That(remove.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var members = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/members", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(members.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await members.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("type").GetString()).IsEqualTo("private");
+                    await Assert.That(json.RootElement.GetProperty("members").GetArrayLength()).IsEqualTo(1);
+                }
+                using (var add = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = new[] { "bob" } }, timeout.Token))
+                    await Assert.That(add.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "alpha" } }, timeout.Token))
+                {
+                    await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await pull.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("groups").GetArrayLength()).IsEqualTo(1);
+                    await Assert.That(json.RootElement.GetProperty("failedGroups").GetArrayLength()).IsEqualTo(0);
+                }
+                using (var deploy = await Send(client, HttpMethod.Post, "/manage/v1/deploy", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(deploy.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await deploy.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("groups")[0].GetString()).IsEqualTo("alpha");
+                    await Assert.That(json.RootElement.GetProperty("failedGroups").GetArrayLength()).IsEqualTo(0);
+                }
+                using (var deploy = await Send(client, HttpMethod.Post, "/manage/v1/deploy", bobToken, true, new { }, timeout.Token))
+                {
+                    await Assert.That(deploy.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await deploy.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("groups").GetArrayLength()).IsEqualTo(0);
+                }
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "missing" } }, timeout.Token))
+                    await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "alpha", "alpha" } }, timeout.Token))
+                {
+                    await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await pull.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("groups").GetArrayLength()).IsEqualTo(1);
+                }
                 var details = new OwnedNodeDetails("example.com", 8388, null, null, null, null, false, ["tag"], ["identity-psk"]);
                 using (var invalid = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/node", aliceToken, true, details with { Port = 0 }, timeout.Token))
                     await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);

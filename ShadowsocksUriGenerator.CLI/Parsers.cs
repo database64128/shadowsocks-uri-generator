@@ -38,6 +38,20 @@ namespace ShadowsocksUriGenerator.CLI
         }
 
         /// <summary>
+        /// Parses a group visibility value.
+        /// </summary>
+        /// <param name="argumentResult">The argument result.</param>
+        /// <returns>The group visibility value.</returns>
+        public static string ParseGroupType(ArgumentResult argumentResult)
+        {
+            var groupType = argumentResult.Tokens.Single().Value;
+            if (groupType is "public" or "private")
+                return groupType;
+            argumentResult.AddError("Group type must be public or private.");
+            return string.Empty;
+        }
+
+        /// <summary>
         /// Parses the Shadowsocks AEAD method string
         /// into the unified form.
         /// </summary>

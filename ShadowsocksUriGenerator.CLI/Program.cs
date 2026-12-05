@@ -321,6 +321,11 @@ internal class Program
         {
             Description = "Set the owner.",
         };
+        var groupTypeOption = new Option<string?>("--type")
+        {
+            Description = "Set group visibility: public or private.",
+            CustomParser = Parsers.ParseGroupType,
+        };
         var unsetOwnerOption = new Option<bool>("--unset-owner")
         {
             Description = "Unset the owner.",
@@ -1030,20 +1035,23 @@ internal class Program
         groupAddCommand.Aliases.Add("a");
         groupAddCommand.Arguments.Add(groupsArgumentOneOrMore);
         groupAddCommand.Options.Add(ownerOption);
+        groupAddCommand.Options.Add(groupTypeOption);
         groupAddCommand.Options.Add(ssmv1BaseUriOption);
         groupAddCommand.Options.Add(ssmv1ServerMethodOption);
         groupAddCommand.SetAction(async (parseResult, cancellationToken) =>
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var owner = parseResult.GetValue(ownerOption);
+            var groupType = parseResult.GetValue(groupTypeOption);
             var ssmv1BaseUri = parseResult.GetValue(ssmv1BaseUriOption);
             var ssmv1ServerMethod = parseResult.GetValue(ssmv1ServerMethodOption);
-            return await GroupCommand.Add(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+            return await GroupCommand.Add(groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, await SelectedStore(parseResult, cancellationToken), cancellationToken);
         });
 
         groupEditCommand.Aliases.Add("e");
         groupEditCommand.Arguments.Add(groupsArgumentOneOrMore);
         groupEditCommand.Options.Add(ownerOption);
+        groupEditCommand.Options.Add(groupTypeOption);
         groupEditCommand.Options.Add(ssmv1BaseUriOption);
         groupEditCommand.Options.Add(ssmv1ServerMethodOption);
         groupEditCommand.Options.Add(unsetOwnerOption);
@@ -1053,11 +1061,12 @@ internal class Program
         {
             var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
             var owner = parseResult.GetValue(ownerOption);
+            var groupType = parseResult.GetValue(groupTypeOption);
             var ssmv1BaseUri = parseResult.GetValue(ssmv1BaseUriOption);
             var ssmv1ServerMethod = parseResult.GetValue(ssmv1ServerMethodOption);
             var unsetOwner = parseResult.GetValue(unsetOwnerOption);
             var unsetSSMv1BaseUri = parseResult.GetValue(unsetSSMv1BaseUriOption);
-            return await GroupCommand.Edit(groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+            return await GroupCommand.Edit(groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, await SelectedStore(parseResult, cancellationToken), cancellationToken);
         });
 
         groupRenameCommand.Arguments.Add(oldNameArgument);

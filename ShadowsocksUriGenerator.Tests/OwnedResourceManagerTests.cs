@@ -200,4 +200,83 @@ public class OwnedResourceManagerTests
         await Assert.That(manager.DeleteGroup(1, "group")).IsEqualTo(OwnedResourceResult.Success);
         await Assert.That(nodes.Groups.ContainsKey("group")).IsFalse();
     }
+
+    [Test]
+    public async Task PublicGroupsIncludeEveryUserAndOwnedSyncTargetsAreScoped()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Id = 1, DeliverySecret = "alice-id" });
+        users.UserDict.Add("bob", new User { Id = 2, DeliverySecret = "bob-id" });
+        users.UserDict.Add("carol", new User { Id = 3, DeliverySecret = "carol-id" });
+        using var nodes = new Nodes();
+        var manager = new OwnedResourceManager(users, nodes);
+
+        await Assert.That(manager.CreateGroup(1, "public", isPublic: true)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.CreateGroup(1, "private")).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.CreateGroup(2, "bob-group")).IsEqualTo(OwnedResourceResult.Success);
+        users.UserDict["bob"].Memberships["public"] = new MemberInfo("method", "password");
+        await Assert.That(nodes.Groups["public"].IsPublic).IsTrue();
+        await Assert.That(nodes.Groups["private"].IsPublic).IsFalse();
+
+        GroupMembershipSynchronizer.EnsurePublicMemberships(users, nodes);
+        foreach (var user in users.UserDict.Values)
+            await Assert.That(user.Memberships.ContainsKey("public")).IsTrue();
+        await Assert.That(users.UserDict["bob"].Memberships["public"].Password).IsEqualTo("password");
+        await Assert.That(users.UserDict["alice"].Memberships["public"].HasCredential).IsFalse();
+
+        await Assert.That(manager.GetGroupMembers(1, "public", out var publicMembers)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(publicMembers!.IsPublic).IsTrue();
+        await Assert.That(publicMembers.Members.Count).IsEqualTo(3);
+        await Assert.That(publicMembers.Members.Single(member => member.UserName == "bob").HasCredential).IsTrue();
+        await Assert.That(manager.GetGroupMembers(2, "public", out _)).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.AddGroupMembers(1, "public", ["alice"])).IsEqualTo(OwnedResourceResult.Conflict);
+        await Assert.That(manager.RemoveGroupMembers(1, "public", ["alice"])).IsEqualTo(OwnedResourceResult.Conflict);
+
+        await Assert.That(manager.AddGroupMembers(1, "private", ["alice", "carol"])).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(manager.GetGroupMembers(1, "private", out var privateMembers)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(privateMembers!.Members.Select(member => member.UserName)).IsEquivalentTo(new[] { "alice", "carol" });
+        await Assert.That(manager.AddGroupMembers(1, "private", ["missing"])).IsEqualTo(OwnedResourceResult.NotFound);
+        await Assert.That(manager.RemoveGroupMembers(1, "private", ["alice"])).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["alice"].Memberships.ContainsKey("private")).IsFalse();
+        await Assert.That(manager.RemoveGroupMembers(1, "private", ["missing"])).IsEqualTo(OwnedResourceResult.NotFound);
+
+        await Assert.That(manager.SetGroupVisibility(1, "private", isPublic: true)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(nodes.Groups["private"].IsPublic).IsTrue();
+        GroupMembershipSynchronizer.EnsurePublicMemberships(users, nodes);
+        await Assert.That(users.UserDict["alice"].Memberships.ContainsKey("private")).IsTrue();
+        await Assert.That(manager.SetGroupVisibility(1, "private", isPublic: false)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(users.UserDict["alice"].Memberships.ContainsKey("private")).IsTrue();
+
+        await Assert.That(manager.ResolveOwnedGroupNames(1, null, out var defaultGroups)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(defaultGroups).IsEquivalentTo(new[] { "public", "private" });
+        await Assert.That(manager.ResolveOwnedGroupNames(1, ["private", "private"], out var requested)).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(requested).IsEquivalentTo(new[] { "private" });
+        await Assert.That(manager.ResolveOwnedGroupNames(1, ["bob-group"], out _)).IsEqualTo(OwnedResourceResult.Forbidden);
+        await Assert.That(manager.ResolveOwnedGroupNames(1, ["missing"], out _)).IsEqualTo(OwnedResourceResult.NotFound);
+        await Assert.That(manager.ResolveOwnedGroupNames(999, null, out _)).IsEqualTo(OwnedResourceResult.UserNotFound);
+    }
+
+    [Test]
+    public async Task LegacyVisibilityInferenceRequiresAllUsersToBeMembers()
+    {
+        var users = new Users();
+        users.UserDict.Add("alice", new User { Id = 1 });
+        users.UserDict.Add("bob", new User { Id = 2 });
+        users.UserDict["alice"].Memberships.Add("shared", new MemberInfo());
+        users.UserDict["alice"].Memberships.Add("alice-only", new MemberInfo());
+        users.UserDict["bob"].Memberships.Add("shared", new MemberInfo());
+        using var nodes = new Nodes();
+        nodes.Groups.Add("shared", new Group());
+        nodes.Groups.Add("alice-only", new Group());
+
+        GroupMembershipSynchronizer.InferLegacyVisibility(users, nodes);
+        await Assert.That(nodes.Groups["shared"].IsPublic).IsTrue();
+        await Assert.That(nodes.Groups["alice-only"].IsPublic).IsFalse();
+
+        var emptyUsers = new Users();
+        using var emptyNodes = new Nodes();
+        emptyNodes.Groups.Add("empty", new Group());
+        GroupMembershipSynchronizer.InferLegacyVisibility(emptyUsers, emptyNodes);
+        await Assert.That(emptyNodes.Groups["empty"].IsPublic).IsFalse();
+    }
 }

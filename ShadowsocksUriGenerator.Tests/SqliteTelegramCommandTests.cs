@@ -104,6 +104,64 @@ public class SqliteTelegramCommandTests
         await Assert.That(result.Bot.ChatAssociations[2]).IsEqualTo(2);
     }
 
+    [Test]
+    public async Task PrivateCommandsManageGroupVisibilityMembersAndOwnedSync()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
+            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
+            await store.SaveAsync(snapshot);
+        }
+        var telegram = new TelegramStore(store);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(long sender, string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = sender, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
+        });
+        Add(1, "/create_group public");
+        Add(1, "/set_group_type public public");
+        Add(1, "/group_members public");
+        Add(1, "/add_group_members public bob");
+        Add(1, "/set_group_type public private");
+        Add(1, "/add_group_members public bob");
+        Add(1, "/remove_group_members public bob");
+        Add(1, "/pull_groups");
+        Add(1, "/deploy_groups public");
+        Add(2, "/pull_groups public");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(10);
+        await Assert.That(responses.Replies[0]).Contains("Group created");
+        await Assert.That(responses.Replies[1]).Contains("Type: *public*");
+        await Assert.That(responses.Replies[2]).Contains("Type: *public*");
+        await Assert.That(responses.Replies[2]).Contains("bob");
+        await Assert.That(responses.Replies[3]).Contains("Public groups already include every user");
+        await Assert.That(responses.Replies[4]).Contains("Type: *private*");
+        await Assert.That(responses.Replies[5]).Contains("Group members updated");
+        await Assert.That(responses.Replies[6]).Contains("Group members updated");
+        await Assert.That(responses.Replies[7]).Contains("Pull completed");
+        await Assert.That(responses.Replies[7]).Contains("public");
+        await Assert.That(responses.Replies[8]).Contains("Deploy completed");
+        await Assert.That(responses.Replies[9]).Contains("do not own");
+
+        using var result = await store.LoadAsync();
+        await Assert.That(result.Nodes.Groups["public"].IsPublic).IsFalse();
+        await Assert.That(result.Users.UserDict["bob"].Memberships.ContainsKey("public")).IsFalse();
+    }
+
     private sealed class ReplyHandler : HttpMessageHandler
     {
         public List<string> Replies { get; } = [];

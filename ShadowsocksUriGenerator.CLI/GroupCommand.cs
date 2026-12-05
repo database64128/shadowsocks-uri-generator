@@ -13,13 +13,14 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Add(
             string[] groups,
             string? owner,
+            string? groupType,
             Uri? ssmv1BaseUri,
             string? ssmv1ServerMethod,
             SnapshotStore? store = null,
             CancellationToken cancellationToken = default)
         {
             if (store is not null)
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddGroups(snapshot.Nodes, snapshot.Users, groups, owner, ssmv1BaseUri, ssmv1ServerMethod)), cancellationToken);
+                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddGroups(snapshot.Nodes, snapshot.Users, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod)), cancellationToken);
 
             var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
             if (loadNodesErrMsg is not null)
@@ -40,7 +41,7 @@ namespace ShadowsocksUriGenerator.CLI
                 }
                 users = loadedUsers;
             }
-            var commandResult = AddGroups(nodes, users, groups, owner, ssmv1BaseUri, ssmv1ServerMethod);
+            var commandResult = AddGroups(nodes, users, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod);
             var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
             if (saveNodesErrMsg is not null)
             {
@@ -50,8 +51,21 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        private static int AddGroups(Nodes nodes, Users? users, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod)
+        private static int AddGroups(Nodes nodes, Users? users, string[] groups, string? owner, string? groupType, Uri? ssmv1BaseUri, string? ssmv1ServerMethod)
         {
+            bool? isPublic = groupType switch
+            {
+                null => null,
+                "public" => true,
+                "private" => false,
+                _ => null,
+            };
+            if (groupType is not null && isPublic is null)
+            {
+                Console.WriteLine("Error: Group type must be public or private.");
+                return -1;
+            }
+
             int? ownerId = null;
             if (!string.IsNullOrEmpty(owner))
             {
@@ -64,6 +78,8 @@ namespace ShadowsocksUriGenerator.CLI
             foreach (var group in groups)
             {
                 var result = nodes.AddGroup(group, ownerId, ssmv1BaseUri, ssmv1ServerMethod);
+                if (result == 0 && isPublic is bool isPublicValue)
+                    nodes.Groups[group].IsPublic = isPublicValue;
                 switch (result)
                 {
                     case 0:
@@ -84,6 +100,7 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Edit(
             string[] groups,
             string? owner,
+            string? groupType,
             Uri? ssmv1BaseUri,
             string? ssmv1ServerMethod,
             bool unsetOwner,
@@ -91,7 +108,7 @@ namespace ShadowsocksUriGenerator.CLI
             SnapshotStore? store = null, CancellationToken cancellationToken = default)
         {
             if (store is not null)
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(EditGroups(snapshot.Users, snapshot.Nodes, groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(EditGroups(snapshot.Users, snapshot.Nodes, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri)), cancellationToken);
             var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
             if (loadUsersErrMsg is not null)
             {
@@ -106,7 +123,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             using var nodes = loadedNodes;
-            var (commandResult, save) = EditGroups(users, nodes, groups, owner, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri);
+            var (commandResult, save) = EditGroups(users, nodes, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri);
             if (!save)
                 return commandResult;
             var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
@@ -124,9 +141,22 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        private static (int Result, bool Changed) EditGroups(Users users, Nodes nodes, string[] groups, string? owner, Uri? ssmv1BaseUri, string? ssmv1ServerMethod, bool unsetOwner, bool unsetSSMv1BaseUri)
+        private static (int Result, bool Changed) EditGroups(Users users, Nodes nodes, string[] groups, string? owner, string? groupType, Uri? ssmv1BaseUri, string? ssmv1ServerMethod, bool unsetOwner, bool unsetSSMv1BaseUri)
         {
             users.MigrateLegacyOwnerReferences(nodes);
+            bool? isPublic = groupType switch
+            {
+                null => null,
+                "public" => true,
+                "private" => false,
+                _ => null,
+            };
+            if (groupType is not null && isPublic is null)
+            {
+                Console.WriteLine("Error: Group type must be public or private.");
+                return (-1, false);
+            }
+
             int? ownerId = null;
             if (!string.IsNullOrEmpty(owner))
             {
@@ -152,6 +182,12 @@ namespace ShadowsocksUriGenerator.CLI
                         targetGroup.OwnerId = ownerId;
                         targetGroup.OwnerUuid = null;
                         Console.WriteLine($"Set user {owner} as owner of group {group}.");
+                    }
+
+                    if (isPublic is bool isPublicValue)
+                    {
+                        targetGroup.IsPublic = isPublicValue;
+                        Console.WriteLine($"Set group {group} to {(isPublicValue ? "public" : "private")}.");
                     }
 
                     if (ssmv1BaseUri is not null)
@@ -337,7 +373,7 @@ namespace ShadowsocksUriGenerator.CLI
         private static int PrintGroups(Users users, Nodes nodes, bool namesOnly, bool onePerLine)
         {
             users.MigrateLegacyOwnerReferences(nodes);
-            List<(string group, int nodesCount, string owner, string ssmv1Status, string outlineServerStatus)> groups = [];
+            List<(string group, int nodesCount, string owner, string type, string ssmv1Status, string outlineServerStatus)> groups = [];
 
             foreach (var groupEntry in nodes.Groups)
             {
@@ -349,10 +385,11 @@ namespace ShadowsocksUriGenerator.CLI
                     : users.TryGetUserById(ownerId.Value, out var userEntry)
                     ? userEntry.Key
                     : "N/A";
+                var groupType = groupEntry.Value.IsPublic ? "public" : "private";
                 var ssmv1Status = groupEntry.Value.SSMv1Server is not null ? "Yes" : "No";
                 var outlineServerStatus = groupEntry.Value.OutlineApiKey is not null ? "Yes" : "No";
 
-                groups.Add((group, nodesCount, owner, ssmv1Status, outlineServerStatus));
+                groups.Add((group, nodesCount, owner, groupType, ssmv1Status, outlineServerStatus));
             }
 
             Console.WriteLine($"Groups: {groups.Count}");
@@ -371,28 +408,31 @@ namespace ShadowsocksUriGenerator.CLI
 
             var maxGroupNameLength = groups.Max(x => x.group.Length);
             var maxOwnerNameLength = groups.Max(x => x.owner?.Length ?? 0);
+            var maxTypeLength = groups.Max(x => x.type.Length);
 
             const string groupNameColumnHeading = "Group";
             const string nrNodesColumnHeading = "Number of Nodes";
             const string ownerNameColumnHeading = "Owner";
+            const string typeColumnHeading = "Type";
             const string ssmv1ColumnHeading = "SSMv1";
             const string outlineServerColumnHeading = "Outline Server";
             int groupNameFieldWidth = maxGroupNameLength > groupNameColumnHeading.Length ? maxGroupNameLength + 1 : groupNameColumnHeading.Length + 1;
             int nrNodesColumnWidth = 1 + nrNodesColumnHeading.Length;
             int ownerNameFieldWidth = maxOwnerNameLength > ownerNameColumnHeading.Length ? 1 + maxOwnerNameLength : 1 + ownerNameColumnHeading.Length;
+            int typeColumnWidth = 1 + (maxTypeLength > typeColumnHeading.Length ? maxTypeLength : typeColumnHeading.Length);
             int ssmv1ColumnWidth = 1 + ssmv1ColumnHeading.Length;
             int outlineServerColumnWidth = 1 + outlineServerColumnHeading.Length;
 
-            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
-            Console.WriteLine($"|{groupNameColumnHeading.PadRight(groupNameFieldWidth)}|{nrNodesColumnHeading.PadLeft(nrNodesColumnWidth)}|{ownerNameColumnHeading.PadLeft(ownerNameFieldWidth)}|{ssmv1ColumnHeading.PadLeft(ssmv1ColumnWidth)}|{outlineServerColumnHeading.PadLeft(outlineServerColumnWidth)}|");
-            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
+            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, typeColumnWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
+            Console.WriteLine($"|{groupNameColumnHeading.PadRight(groupNameFieldWidth)}|{nrNodesColumnHeading.PadLeft(nrNodesColumnWidth)}|{ownerNameColumnHeading.PadLeft(ownerNameFieldWidth)}|{typeColumnHeading.PadLeft(typeColumnWidth)}|{ssmv1ColumnHeading.PadLeft(ssmv1ColumnWidth)}|{outlineServerColumnHeading.PadLeft(outlineServerColumnWidth)}|");
+            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, typeColumnWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
 
-            foreach (var (group, nodesCount, owner, ssmv1Status, outlineServerStatus) in groups)
+            foreach (var (group, nodesCount, owner, type, ssmv1Status, outlineServerStatus) in groups)
             {
-                Console.WriteLine($"|{group.PadRight(groupNameFieldWidth)}|{nodesCount.ToString().PadLeft(nrNodesColumnWidth)}|{owner.PadLeft(ownerNameFieldWidth)}|{ssmv1Status.PadLeft(ssmv1ColumnWidth)}|{outlineServerStatus.PadLeft(outlineServerColumnWidth)}|");
+                Console.WriteLine($"|{group.PadRight(groupNameFieldWidth)}|{nodesCount.ToString().PadLeft(nrNodesColumnWidth)}|{owner.PadLeft(ownerNameFieldWidth)}|{type.PadLeft(typeColumnWidth)}|{ssmv1Status.PadLeft(ssmv1ColumnWidth)}|{outlineServerStatus.PadLeft(outlineServerColumnWidth)}|");
             }
 
-            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
+            ConsoleHelper.PrintTableBorder(groupNameFieldWidth, nrNodesColumnWidth, ownerNameFieldWidth, typeColumnWidth, ssmv1ColumnWidth, outlineServerColumnWidth);
 
             return 0;
         }
@@ -440,6 +480,7 @@ namespace ShadowsocksUriGenerator.CLI
 
             Console.WriteLine($"Group: {group}");
             Console.WriteLine($"Owner: {owner}");
+            Console.WriteLine($"Type: {(targetGroup.IsPublic ? "public" : "private")}");
             Console.WriteLine($"SSMv1: {ssmv1Status}");
 
             if (targetGroup.SSMv1Server is not null)
@@ -493,6 +534,11 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return (-2, false);
+            }
+            if (nodes.Groups[group].IsPublic)
+            {
+                Console.WriteLine($"Group {group} is public; every user is already a member.");
+                return (0, false);
             }
 
             if (allUsers)
@@ -574,6 +620,11 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return (-2, false);
+            }
+            if (nodes.Groups[group].IsPublic)
+            {
+                Console.WriteLine($"Error: Group {group} is public. Switch it to private before removing members.");
+                return (-1, false);
             }
 
             if (allUsers)

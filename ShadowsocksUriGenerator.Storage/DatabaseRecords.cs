@@ -33,6 +33,7 @@ public sealed class GroupRecord
 {
     public string Name { get; set; } = "";
     public int? OwnerUserId { get; set; }
+    public bool IsPublic { get; set; }
     public ulong DataLimitInBytes { get; set; }
     public ulong PerUserDataLimitInBytes { get; set; }
     public ulong BytesUsed { get; set; }

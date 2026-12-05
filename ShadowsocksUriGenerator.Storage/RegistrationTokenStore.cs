@@ -113,6 +113,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             if (telegramUserId is long chat && snapshot.Bot?.ChatAssociations.ContainsKey(chat) == true)
                 return (new RegistrationTokenResult(RegistrationTokenStatus.ChatAlreadyLinked), false);
             snapshot.Users.AddUser(username);
+            GroupMembershipSynchronizer.EnsurePublicMemberships(snapshot.Users, snapshot.Nodes);
             var user = snapshot.Users.UserDict[username];
             var (managementToken, managementHash) = ManagementToken.Generate();
             db.ManagementTokens.Add(new ManagementTokenRecord { UserId = user.Id, Name = "registration", Hash = managementHash });

@@ -128,4 +128,34 @@ public sealed class TelegramStore(SnapshotStore store)
             return (new ManagementTokenResult<OwnedResourceResult?>(status, result), result == OwnedResourceResult.Success);
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// Resolves the linked user's owned groups and runs pull or deploy for that set.
+    /// An empty request targets every group owned by the user.
+    /// </summary>
+    public Task<ManagementTokenResult<OwnedGroupSyncOutcome>> SyncOwnedGroupsAsync(
+        long telegramUserId,
+        IReadOnlyList<string>? requestedGroups,
+        bool pull,
+        CancellationToken cancellationToken = default)
+    {
+        return store.ExecuteTransactionAsync(async (_, snapshot, ct) =>
+        {
+            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
+            if (status != ManagementTokenStatus.Success)
+                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status), false);
+            if (!snapshot.Users.TryGetUserById(userId!.Value, out var _))
+                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(ManagementTokenStatus.UserNotFound), false);
+
+            var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
+            var resolution = manager.ResolveOwnedGroupNames(userId.Value, requestedGroups, out var groupNames);
+            if (resolution != OwnedResourceResult.Success)
+                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, null)), false);
+            if (groupNames.Count == 0)
+                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, new GroupSyncReport([], []))), false);
+
+            var report = await GroupSyncService.RunAsync(snapshot.Nodes, snapshot.Users, snapshot.Settings, groupNames, pull, ct);
+            return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, report)), true);
+        }, cancellationToken);
+    }
 }

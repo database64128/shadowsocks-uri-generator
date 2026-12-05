@@ -30,6 +30,7 @@ internal static class JsonMigration
             users.ValidateLegacyDeliverySecrets();
             nodes.UpdateNodes();
             users.MigrateLegacyOwnerReferences(nodes);
+            GroupMembershipSynchronizer.InferLegacyVisibility(users, nodes);
             settings.UpdateSettings();
             if (bot is not null)
             {

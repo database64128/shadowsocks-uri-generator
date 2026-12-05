@@ -37,13 +37,22 @@ public sealed record OwnedNodePatch(
 
 public sealed record Ssmv1ServerDetails(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 
+/// <summary>A group member visible to the group owner.</summary>
+public sealed record OwnedGroupMember(string UserName, bool HasCredential);
+
+/// <summary>Group membership details for an owner.</summary>
+public sealed record OwnedGroupMembers(bool IsPublic, IReadOnlyList<OwnedGroupMember> Members);
+
+/// <summary>Result of resolving and running an owner-scoped pull or deploy operation.</summary>
+public sealed record OwnedGroupSyncOutcome(OwnedResourceResult Resolution, GroupSyncReport? Report);
+
 /// <summary>
 /// Applies ownership rules to a coherent users-and-nodes snapshot. Callers must authenticate
 /// the supplied user ID and persist successful changes atomically with concurrency protection.
 /// </summary>
 public sealed class OwnedResourceManager(Users users, Nodes nodes)
 {
-    public OwnedResourceResult CreateGroup(int userId, string groupName)
+    public OwnedResourceResult CreateGroup(int userId, string groupName, bool isPublic = false)
     {
         if (!IsValidName(groupName))
             return OwnedResourceResult.InvalidInput;
@@ -51,7 +60,10 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
             return OwnedResourceResult.UserNotFound;
         if (GroupNameExists(groupName))
             return OwnedResourceResult.Conflict;
-        return nodes.AddGroup(groupName, userId) == 0 ? OwnedResourceResult.Success : OwnedResourceResult.Conflict;
+        if (nodes.AddGroup(groupName, userId) != 0)
+            return OwnedResourceResult.Conflict;
+        nodes.Groups[groupName].IsPublic = isPublic;
+        return OwnedResourceResult.Success;
     }
 
     public OwnedResourceResult CreateGroup(string deliverySecret, string groupName) =>
@@ -90,6 +102,122 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
 
     public OwnedResourceResult DeleteGroup(string secret, string group) =>
         TryResolveDeliverySecret(secret, out int id) ? DeleteGroup(id, group) : OwnedResourceResult.UserNotFound;
+
+    /// <summary>Resolves the owner-scoped target set for a pull or deploy operation.</summary>
+    public OwnedResourceResult ResolveOwnedGroupNames(int userId, IReadOnlyList<string>? requestedGroups, out IReadOnlyList<string> groupNames)
+    {
+        groupNames = [];
+        if (!IsKnownUser(userId))
+            return OwnedResourceResult.UserNotFound;
+
+        if (requestedGroups is null || requestedGroups.Count == 0)
+        {
+            groupNames = [.. nodes.Groups.Where(entry => entry.Value.OwnerId == userId).Select(entry => entry.Key)];
+            return OwnedResourceResult.Success;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var resolved = new List<string>(requestedGroups.Count);
+        foreach (var groupName in requestedGroups)
+        {
+            if (!nodes.Groups.TryGetValue(groupName, out var group))
+                return OwnedResourceResult.NotFound;
+            if (group.OwnerId != userId)
+                return OwnedResourceResult.Forbidden;
+            if (seen.Add(groupName))
+                resolved.Add(groupName);
+        }
+        groupNames = resolved;
+        return OwnedResourceResult.Success;
+    }
+
+    /// <summary>Lists members of an owned group. Public groups always list every user.</summary>
+    public OwnedResourceResult GetGroupMembers(int userId, string groupName, out OwnedGroupMembers? details)
+    {
+        details = null;
+        if (string.IsNullOrEmpty(groupName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+
+        var members = (group!.IsPublic
+                ? users.UserDict.Keys
+                : users.UserDict.Where(entry => entry.Value.Memberships.ContainsKey(groupName)).Select(entry => entry.Key))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .Select(name => new OwnedGroupMember(name,
+                users.UserDict[name].Memberships.TryGetValue(groupName, out var membership) && membership.HasCredential))
+            .ToArray();
+        details = new OwnedGroupMembers(group.IsPublic, members);
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult GetGroupMembers(string deliverySecret, string groupName, out OwnedGroupMembers? details)
+    {
+        if (!TryResolveDeliverySecret(deliverySecret, out int userId))
+        {
+            details = null;
+            return OwnedResourceResult.UserNotFound;
+        }
+        return GetGroupMembers(userId, groupName, out details);
+    }
+
+    /// <summary>Changes an owned group between public and private visibility.</summary>
+    public OwnedResourceResult SetGroupVisibility(int userId, string groupName, bool isPublic)
+    {
+        if (string.IsNullOrEmpty(groupName))
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        group!.IsPublic = isPublic;
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult SetGroupVisibility(string deliverySecret, string groupName, bool isPublic) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? SetGroupVisibility(id, groupName, isPublic) : OwnedResourceResult.UserNotFound;
+
+    /// <summary>Adds users to an owned private group.</summary>
+    public OwnedResourceResult AddGroupMembers(int userId, string groupName, IReadOnlyList<string> userNames)
+    {
+        if (string.IsNullOrEmpty(groupName) || userNames is null)
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        if (group!.IsPublic)
+            return OwnedResourceResult.Conflict;
+        if (userNames.Any(name => !users.UserDict.ContainsKey(name)))
+            return OwnedResourceResult.NotFound;
+
+        foreach (var userName in userNames)
+            users.UserDict[userName].Memberships.TryAdd(groupName, new MemberInfo());
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult AddGroupMembers(string deliverySecret, string groupName, IReadOnlyList<string> userNames) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? AddGroupMembers(id, groupName, userNames) : OwnedResourceResult.UserNotFound;
+
+    /// <summary>Removes users from an owned private group.</summary>
+    public OwnedResourceResult RemoveGroupMembers(int userId, string groupName, IReadOnlyList<string> userNames)
+    {
+        if (string.IsNullOrEmpty(groupName) || userNames is null)
+            return OwnedResourceResult.InvalidInput;
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        if (group!.IsPublic)
+            return OwnedResourceResult.Conflict;
+        if (userNames.Any(name => !users.UserDict.ContainsKey(name)))
+            return OwnedResourceResult.NotFound;
+
+        foreach (var userName in userNames)
+            users.UserDict[userName].Memberships.Remove(groupName);
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult RemoveGroupMembers(string deliverySecret, string groupName, IReadOnlyList<string> userNames) =>
+        TryResolveDeliverySecret(deliverySecret, out int id) ? RemoveGroupMembers(id, groupName, userNames) : OwnedResourceResult.UserNotFound;
 
     public OwnedResourceResult CreateNode(int userId, string groupName, string nodeName, OwnedNodeDetails details)
     {
