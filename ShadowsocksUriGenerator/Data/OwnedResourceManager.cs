@@ -38,7 +38,14 @@ public sealed record OwnedNodePatch(
 public sealed record Ssmv1ServerDetails(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 
 /// <summary>A group member visible to the group owner.</summary>
-public sealed record OwnedGroupMember(string UserName, bool HasCredential);
+public sealed record OwnedGroupMember(
+    string UserName,
+    bool HasCredential,
+    string? Method,
+    string? Password,
+    ulong DataLimitInBytes,
+    ulong BytesUsed,
+    ulong BytesRemaining);
 
 /// <summary>Group membership details for an owner.</summary>
 public sealed record OwnedGroupMembers(bool IsPublic, IReadOnlyList<OwnedGroupMember> Members);
@@ -145,12 +152,86 @@ public sealed class OwnedResourceManager(Users users, Nodes nodes)
                 ? users.UserDict.Keys
                 : users.UserDict.Where(entry => entry.Value.Memberships.ContainsKey(groupName)).Select(entry => entry.Key))
             .OrderBy(name => name, StringComparer.Ordinal)
-            .Select(name => new OwnedGroupMember(name,
-                users.UserDict[name].Memberships.TryGetValue(groupName, out var membership) && membership.HasCredential))
+            .Select(name => GetOwnedGroupMember(name, users.UserDict[name], groupName))
             .ToArray();
         details = new OwnedGroupMembers(group.IsPublic, members);
         return OwnedResourceResult.Success;
     }
+
+    private static OwnedGroupMember GetOwnedGroupMember(string userName, User user, string groupName)
+    {
+        if (!user.Memberships.TryGetValue(groupName, out var membership))
+            return new(userName, false, null, null, 0UL, 0UL, 0UL);
+
+        bool hasCredential = membership.HasCredential;
+        return new(userName,
+            hasCredential,
+            hasCredential ? membership.Method : null,
+            hasCredential ? membership.Password : null,
+            membership.DataLimitInBytes,
+            membership.BytesUsed,
+            membership.BytesRemaining);
+    }
+
+    /// <summary>Sets or replaces a member's credential in an owned group.</summary>
+    public OwnedResourceResult SetGroupMemberCredential(int userId, string groupName, string userName, string? method, string? password)
+    {
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(userName) ||
+            !ShadowsocksMethods.TryNormalize(method, out var normalizedMethod) ||
+            !ShadowsocksMethods.IsValidPassword(password))
+            return OwnedResourceResult.InvalidInput;
+
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        if (!users.UserDict.TryGetValue(userName, out var user))
+            return OwnedResourceResult.NotFound;
+
+        if (!user.Memberships.TryGetValue(groupName, out var membership))
+        {
+            if (!group!.IsPublic)
+                return OwnedResourceResult.NotFound;
+            membership = new MemberInfo();
+            user.Memberships.Add(groupName, membership);
+        }
+
+        membership.Method = normalizedMethod;
+        membership.Password = password;
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult SetGroupMemberCredential(string deliverySecret, string groupName, string userName, string? method, string? password) =>
+        TryResolveDeliverySecret(deliverySecret, out int id)
+            ? SetGroupMemberCredential(id, groupName, userName, method, password)
+            : OwnedResourceResult.UserNotFound;
+
+    /// <summary>Clears a member's credential in an owned group without removing the membership.</summary>
+    public OwnedResourceResult RemoveGroupMemberCredential(int userId, string groupName, string userName)
+    {
+        if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(userName))
+            return OwnedResourceResult.InvalidInput;
+
+        var result = GetOwnedGroup(userId, groupName, out var group);
+        if (result != OwnedResourceResult.Success)
+            return result;
+        if (!users.UserDict.TryGetValue(userName, out var user))
+            return OwnedResourceResult.NotFound;
+
+        if (!user.Memberships.TryGetValue(groupName, out var membership))
+        {
+            if (!group!.IsPublic)
+                return OwnedResourceResult.NotFound;
+            return OwnedResourceResult.Success;
+        }
+
+        membership.ClearCredential();
+        return OwnedResourceResult.Success;
+    }
+
+    public OwnedResourceResult RemoveGroupMemberCredential(string deliverySecret, string groupName, string userName) =>
+        TryResolveDeliverySecret(deliverySecret, out int id)
+            ? RemoveGroupMemberCredential(id, groupName, userName)
+            : OwnedResourceResult.UserNotFound;
 
     public OwnedResourceResult GetGroupMembers(string deliverySecret, string groupName, out OwnedGroupMembers? details)
     {

@@ -5,6 +5,7 @@ using ShadowsocksUriGenerator.Storage;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Server;
 
@@ -14,7 +15,15 @@ public sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
 public sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 public sealed record GroupTypeRequest(string? Type);
 public sealed record GroupMembersRequest(string[]? Users);
-public sealed record GroupMemberView(string UserName, bool HasCredential);
+public sealed record GroupMemberCredentialRequest(string? Method, string? Password);
+public sealed record GroupMemberView(
+    string UserName,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool HasCredential,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Method,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Password,
+    ulong DataLimitInBytes,
+    ulong BytesUsed,
+    ulong BytesRemaining);
 public sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
 public sealed record GroupSyncRequest(string[]? Groups);
 public sealed record GroupSyncView(string[] Groups, string[] FailedGroups);
@@ -80,8 +89,10 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
     public Task<IResult> RemoveSsmv1Server(HttpContext context, string group, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.RemoveSsmv1Server(userId, group), cancellationToken);
 
-    public Task<IResult> GetGroupMembers(HttpContext context, string group) =>
-        Read(context, (snapshot, userId) =>
+    public Task<IResult> GetGroupMembers(HttpContext context, string group)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Read(context, (snapshot, userId) =>
         {
             var result = new OwnedResourceManager(snapshot.Users, snapshot.Nodes).GetGroupMembers(userId, group, out var details);
             return result switch
@@ -89,19 +100,35 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
                 OwnedResourceResult.Success => Results.Ok(new GroupMembersView(
                     group,
                     details!.IsPublic ? "public" : "private",
-                    [.. details.Members.Select(member => new GroupMemberView(member.UserName, member.HasCredential))])),
+                    [.. details.Members.Select(member => new GroupMemberView(
+                        member.UserName,
+                        member.HasCredential,
+                        member.Method,
+                        member.Password,
+                        member.DataLimitInBytes,
+                        member.BytesUsed,
+                        member.BytesRemaining))])),
                 OwnedResourceResult.NotFound => Results.NotFound(),
                 OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
                 OwnedResourceResult.UserNotFound => Results.Unauthorized(),
                 _ => Results.BadRequest("Invalid group name."),
             };
         });
+    }
 
     public Task<IResult> AddGroupMembers(HttpContext context, string group, GroupMembersRequest request, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.AddGroupMembers(userId, group, request.Users ?? []), cancellationToken);
 
     public Task<IResult> RemoveGroupMember(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
         Mutate(context, (owned, userId) => owned.RemoveGroupMembers(userId, group, [user]), cancellationToken);
+
+    public Task<IResult> SetGroupMemberCredential(HttpContext context, string group, string user, GroupMemberCredentialRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.SetGroupMemberCredential(userId, group, user, request.Method, request.Password),
+            cancellationToken, "Invalid credential method, password, group, or user.");
+
+    public Task<IResult> RemoveGroupMemberCredential(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
+        Mutate(context, (owned, userId) => owned.RemoveGroupMemberCredential(userId, group, user),
+            cancellationToken, "Invalid group or user name.");
 
     public Task<IResult> SetGroupType(HttpContext context, string group, GroupTypeRequest request, CancellationToken cancellationToken)
     {
@@ -186,7 +213,11 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
         return value is "public" or "private";
     }
 
-    private async Task<IResult> Mutate(HttpContext context, Func<OwnedResourceManager, int, OwnedResourceResult> operation, CancellationToken cancellationToken)
+    private async Task<IResult> Mutate(
+        HttpContext context,
+        Func<OwnedResourceManager, int, OwnedResourceResult> operation,
+        CancellationToken cancellationToken,
+        string invalidMessage = "Invalid resource name, node details, or SSMv1 configuration.")
     {
         var hash = credentials.GetTokenHash(context);
         int? userId = null;
@@ -213,7 +244,7 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
             return result switch
             {
                 OwnedResourceResult.Success => Results.NoContent(),
-                OwnedResourceResult.InvalidInput => Results.BadRequest("Invalid resource name, node details, or SSMv1 configuration."),
+                OwnedResourceResult.InvalidInput => Results.BadRequest(invalidMessage),
                 OwnedResourceResult.UserNotFound => Results.Unauthorized(),
                 OwnedResourceResult.NotFound => Results.NotFound(),
                 OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),

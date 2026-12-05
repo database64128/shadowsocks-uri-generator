@@ -120,6 +120,35 @@ public class OwnedApiIntegrationTests
                 }
                 using (var add = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = new[] { "bob" } }, timeout.Token))
                     await Assert.That(add.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var credential = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/members/bob/credential", aliceToken, true, new { method = "aes-256-gcm", password = "api-password" }, timeout.Token))
+                    await Assert.That(credential.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var members = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/members", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(members.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await Assert.That(members.Headers.CacheControl?.NoStore).IsTrue();
+                    using var json = JsonDocument.Parse(await members.Content.ReadAsStringAsync(timeout.Token));
+                    var bob = json.RootElement.GetProperty("members").EnumerateArray().Single(member => member.GetProperty("userName").GetString() == "bob");
+                    await Assert.That(bob.GetProperty("hasCredential").GetBoolean()).IsTrue();
+                    await Assert.That(bob.GetProperty("method").GetString()).IsEqualTo("aes-256-gcm");
+                    await Assert.That(bob.GetProperty("password").GetString()).IsEqualTo("api-password");
+                }
+                using (var invalid = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/members/bob/credential", aliceToken, true, new { method = "not-a-method", password = "api-password" }, timeout.Token))
+                    await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                using (var forbidden = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/members/bob/credential", bobToken, true, new { method = "aes-256-gcm", password = "api-password" }, timeout.Token))
+                    await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var missing = await Send(client, HttpMethod.Put, "/manage/v1/groups/missing/members/bob/credential", aliceToken, true, new { method = "aes-256-gcm", password = "api-password" }, timeout.Token))
+                    await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                using (var removedCredential = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/members/bob/credential", aliceToken, true, null, timeout.Token))
+                    await Assert.That(removedCredential.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                using (var members = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/members", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(members.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await members.Content.ReadAsStringAsync(timeout.Token));
+                    var bob = json.RootElement.GetProperty("members").EnumerateArray().Single(member => member.GetProperty("userName").GetString() == "bob");
+                    await Assert.That(bob.GetProperty("hasCredential").GetBoolean()).IsFalse();
+                    await Assert.That(bob.GetProperty("method").ValueKind).IsEqualTo(JsonValueKind.Null);
+                    await Assert.That(bob.GetProperty("password").ValueKind).IsEqualTo(JsonValueKind.Null);
+                }
                 using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "alpha" } }, timeout.Token))
                 {
                     await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -217,6 +246,7 @@ public class OwnedApiIntegrationTests
             await Assert.That(logs.Contains(aliceToken, StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains(bobToken, StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains("identity-psk", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(logs.Contains("api-password", StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains("alice-id", StringComparison.OrdinalIgnoreCase)).IsFalse();
             await Assert.That(logs).Contains("Owner mutation POST group alpha");
             await Assert.That(logs).Contains("Forbidden");
