@@ -105,6 +105,49 @@ public class SqliteTelegramCommandTests
     }
 
     [Test]
+    public async Task PrivateCommandsPreserveLiteralQuotesInGroupNames()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        const string oldGroupName = "Blue\"Desk";
+        const string newGroupName = "New \"Desk\"";
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.AddUser("alice");
+            var ownerId = snapshot.Users.UserDict["alice"].Id;
+            var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
+            await Assert.That(manager.CreateGroup(ownerId, oldGroupName)).IsEqualTo(OwnedResourceResult.Success);
+            await Assert.That(manager.CreateGroup(ownerId, "BlueDesk")).IsEqualTo(OwnedResourceResult.Success);
+            await store.SaveAsync(snapshot);
+            await Assert.That(await new TelegramStore(store).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
+        }
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = text },
+        });
+        Add("/rename_group \"Blue\"\"Desk\" \"New \"\"Desk\"\"\"");
+        Add("/group_members \"New \"\"Desk\"\"\"");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(2);
+        await Assert.That(responses.Replies[0]).Contains(newGroupName);
+        await Assert.That(responses.Replies[1]).Contains("Group members");
+        using var result = await store.LoadAsync();
+        await Assert.That(result.Nodes.Groups.ContainsKey(oldGroupName)).IsFalse();
+        await Assert.That(result.Nodes.Groups.ContainsKey(newGroupName)).IsTrue();
+        await Assert.That(result.Nodes.Groups.ContainsKey("BlueDesk")).IsTrue();
+    }
+
+    [Test]
     public async Task PrivateCommandsManageGroupVisibilityMembersAndOwnedSync()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

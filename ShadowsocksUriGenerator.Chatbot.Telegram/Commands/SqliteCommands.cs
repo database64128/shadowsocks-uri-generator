@@ -499,10 +499,17 @@ public static class SqliteCommands
 
         var current = new StringBuilder();
         bool quoted = false;
-        foreach (char c in argument)
+        for (int i = 0; i < argument.Length; i++)
         {
+            char c = argument[i];
             if (c == '"')
             {
+                if (quoted && i + 1 < argument.Length && argument[i + 1] == '"')
+                {
+                    current.Append('"');
+                    i++;
+                    continue;
+                }
                 quoted = !quoted;
                 continue;
             }
