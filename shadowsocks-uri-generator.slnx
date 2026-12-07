@@ -33,7 +33,6 @@
   <Project Path="ShadowsocksUriGenerator.Rescue.CLI/ShadowsocksUriGenerator.Rescue.CLI.csproj" />
   <Project Path="ShadowsocksUriGenerator.Server/ShadowsocksUriGenerator.Server.csproj" />
   <Project Path="ShadowsocksUriGenerator.Services/ShadowsocksUriGenerator.Services.csproj" />
-  <Project Path="ShadowsocksUriGenerator.Storage/ShadowsocksUriGenerator.Storage.csproj" />
   <Project Path="ShadowsocksUriGenerator.Tests/ShadowsocksUriGenerator.Tests.csproj" />
   <Project Path="ShadowsocksUriGenerator/ShadowsocksUriGenerator.csproj" />
 </Solution>

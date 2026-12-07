@@ -24,7 +24,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Chatbot.Telegram\ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   </ItemGroup>
 

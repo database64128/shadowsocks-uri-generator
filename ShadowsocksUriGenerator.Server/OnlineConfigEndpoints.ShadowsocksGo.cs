@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -43,6 +43,7 @@ public sealed partial class OnlineConfigEndpoints
     /// <param name="nodeOwner">Select nodes that belong to users in this array.</param>
     /// <param name="paddingPolicy">The padding policy to use for outgoing Shadowsocks traffic.</param>
     /// <param name="sortByName">Whether to sort nodes by name. Defaults to false, or no sorting.</param>
+    /// <param name="cancellationToken">A token that may be used to cancel the request.</param>
     /// <param name="noDirect">
     /// If set to true, the generated clients won't include a direct client.
     /// By default a direct client is added since this is most certainly what the user wants.
@@ -57,7 +58,7 @@ public sealed partial class OnlineConfigEndpoints
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The delivery secret was not found.</response>
-    public IResult GetShadowsocksGo(
+    public async Task<IResult> GetShadowsocksGo(
         HttpContext httpContext,
         string id,
         [FromQuery] string[]? tag,
@@ -72,10 +73,15 @@ public sealed partial class OnlineConfigEndpoints
         [FromQuery] bool disableUDP = false,
         [FromQuery] int dialerFwmark = 0,
         [FromQuery] int dialerTrafficClass = 0,
-        [FromQuery] int mtu = 1492)
+        [FromQuery] int mtu = 1492,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserServers(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, out var username, out var user, out var servers, out var objectResult))
-            return objectResult;
+        var lookup = await GetUserServersAsync(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        if (!lookup.Success)
+            return lookup.Error!;
+        var username = lookup.Username!;
+        var user = lookup.User!;
+        var servers = lookup.Servers!;
 
         var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 

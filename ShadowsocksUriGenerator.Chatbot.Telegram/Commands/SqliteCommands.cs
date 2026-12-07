@@ -16,7 +16,7 @@ public static class SqliteCommands
     private static readonly string[] UpdateNodeOptions = CreateNodeOptions;
     private static readonly string[] SetSsmv1Options = ["method"];
 
-    public static async Task<string> HandleAsync(ITelegramBotClient client, Message message, string command, string? argument, TelegramStore store, CancellationToken cancellationToken)
+    public static async Task<string> HandleAsync(ITelegramBotClient client, Message message, string command, string? argument, OwnedResourceDatabase store, SnapshotStore snapshots, CancellationToken cancellationToken)
     {
         string reply;
         string result;
@@ -39,7 +39,7 @@ public static class SqliteCommands
         }
         else
         {
-            (reply, result) = await ExecuteAsync(command, argument, message.From.Id, store, cancellationToken);
+            (reply, result) = await ExecuteAsync(command, argument, message.From.Id, store, snapshots, cancellationToken);
         }
 
         _ = await client.SendPossiblyLongTextMessageAsync(
@@ -51,48 +51,49 @@ public static class SqliteCommands
         return result;
     }
 
-    private static Task<(string Reply, string Result)> ExecuteAsync(string command, string? argument, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> ExecuteAsync(string command, string? argument, long telegramUserId, OwnedResourceDatabase store, SnapshotStore snapshots, CancellationToken cancellationToken)
     {
         if (!TryTokenize(argument, out var tokens, out var tokenError))
-            return Task.FromResult((Plain(tokenError!), "invalid arguments"));
+            return (Plain(tokenError!), "invalid arguments");
+        var user = await store.ResolveTelegramAsync(telegramUserId, cancellationToken);
+        if (user is null)
+            return (Plain("Link your Telegram account first with /link."), "not linked");
 
         return command switch
         {
-            "create_group" => CreateGroupAsync(tokens, telegramUserId, store, cancellationToken),
-            "rename_group" => RenameGroupAsync(tokens, telegramUserId, store, cancellationToken),
-            "delete_group" => DeleteGroupAsync(tokens, telegramUserId, store, cancellationToken),
-            "create_node" => CreateNodeAsync(tokens, telegramUserId, store, cancellationToken),
-            "update_node" => UpdateNodeAsync(tokens, telegramUserId, store, cancellationToken),
-            "rename_node" => RenameNodeAsync(tokens, telegramUserId, store, cancellationToken),
-            "delete_node" => DeleteNodeAsync(tokens, telegramUserId, store, cancellationToken),
-            "get_ssmv1" => GetSsmv1Async(tokens, telegramUserId, store, cancellationToken),
-            "set_ssmv1" => SetSsmv1Async(tokens, telegramUserId, store, cancellationToken),
-            "remove_ssmv1" => RemoveSsmv1Async(tokens, telegramUserId, store, cancellationToken),
-            "group_members" => GetGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
-            "group_credentials" => GetGroupCredentialsAsync(tokens, telegramUserId, store, cancellationToken),
-            "set_group_credential" => SetGroupCredentialAsync(tokens, telegramUserId, store, cancellationToken),
-            "remove_group_credential" => RemoveGroupCredentialAsync(tokens, telegramUserId, store, cancellationToken),
-            "add_group_members" => AddGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
-            "remove_group_members" => RemoveGroupMembersAsync(tokens, telegramUserId, store, cancellationToken),
-            "set_group_type" => SetGroupTypeAsync(tokens, telegramUserId, store, cancellationToken),
-            "pull_groups" => SyncGroupsAsync(tokens, telegramUserId, store, pull: true, cancellationToken),
-            "deploy_groups" => SyncGroupsAsync(tokens, telegramUserId, store, pull: false, cancellationToken),
-            _ => Task.FromResult((Plain("Unknown management command."), "unknown command")),
+            "group_create" => await CreateGroupAsync(tokens, user, store, cancellationToken),
+            "group_rename" => await RenameGroupAsync(tokens, user, store, cancellationToken),
+            "group_delete" => await DeleteGroupAsync(tokens, user, store, cancellationToken),
+            "node_create" => await CreateNodeAsync(tokens, user, store, cancellationToken),
+            "node_update" => await UpdateNodeAsync(tokens, user, store, cancellationToken),
+            "node_rename" => await RenameNodeAsync(tokens, user, store, cancellationToken),
+            "node_delete" => await DeleteNodeAsync(tokens, user, store, cancellationToken),
+            "ssmv1_get" => await GetSsmv1Async(tokens, user, store, cancellationToken),
+            "ssmv1_set" => await SetSsmv1Async(tokens, user, store, cancellationToken),
+            "ssmv1_remove" => await RemoveSsmv1Async(tokens, user, store, cancellationToken),
+            "group_credentials" => await GetGroupCredentialsAsync(tokens, user, store, cancellationToken),
+            "group_generate_credentials" => await GenerateGroupCredentialsAsync(tokens, user, store, cancellationToken),
+            "group_list_user_psks" => await ListUserPsksAsync(tokens, user, store, cancellationToken),
+            "group_credential_set" => await SetGroupCredentialAsync(tokens, user, store, cancellationToken),
+            "group_credential_remove" => await RemoveGroupCredentialAsync(tokens, user, store, cancellationToken),
+            "group_member_add" => await AddGroupMembersAsync(tokens, user, store, cancellationToken),
+            "group_member_remove" => await RemoveGroupMembersAsync(tokens, user, store, cancellationToken),
+            "group_type_set" => await SetGroupTypeAsync(tokens, user, store, cancellationToken),
+            "group_pull" => await SyncGroupsAsync(tokens, telegramUserId, snapshots, pull: true, cancellationToken),
+            "group_deploy" => await SyncGroupsAsync(tokens, telegramUserId, snapshots, pull: false, cancellationToken),
+            _ => (Plain("Unknown management command."), "unknown command"),
         };
     }
 
-    private static async Task<(string Reply, string Result)> CreateGroupAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> CreateGroupAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 1)
-            return Usage("create_group", "<group>");
+            return Usage("group_create", "<group>");
         var group = tokens[0];
         if (!ResourceNames.IsValidName(group))
             return (Plain("Invalid group name."), "invalid input");
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.CreateGroup(userId, group), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.CreateGroupAsync(user.Id, group, false, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Group created*\n\nGroup: {Bold(group)}", "success"),
@@ -103,18 +104,15 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> RenameGroupAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> RenameGroupAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 2)
-            return Usage("rename_group", "<group> <new_name>");
+            return Usage("group_rename", "<group> <new_name>");
         var (group, newName) = (tokens[0], tokens[1]);
         if (!ResourceNames.IsValidName(newName))
             return (Plain("Invalid new group name."), "invalid input");
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.RenameGroup(userId, group, newName), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.RenameGroupAsync(user.Id, group, newName, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Group renamed*\n\nOld name: {Bold(group)}\nNew name: {Bold(newName)}", "success"),
@@ -123,16 +121,13 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> DeleteGroupAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> DeleteGroupAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 1)
-            return Usage("delete_group", "<group>");
+            return Usage("group_delete", "<group>");
         var group = tokens[0];
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.DeleteGroup(userId, group), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.DeleteGroupAsync(user.Id, group, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Group deleted*\n\nGroup: {Bold(group)}", "success"),
@@ -141,27 +136,20 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> CreateNodeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> CreateNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 3)
-            return Usage("create_node", "<group> <node> host=<host> port=<port> [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]");
+            return Usage("node_create", "<group> <node> host=<host> port=<port> [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]");
         if (!TryParseOptions(tokens, 2, CreateNodeOptions, out var options, out var optionError))
             return (Plain(optionError!), "invalid arguments");
         if (!TryBuildNodeDetails(options, out var details, out var detailError))
             return (Plain(detailError!), "invalid arguments");
 
         var (group, nodeName) = (tokens[0], tokens[1]);
-        OwnedNodeDetails? created = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.CreateNode(userId, group, nodeName, details);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetNode(userId, group, nodeName, out created);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.CreateNodeAsync(user.Id, group, nodeName, details, cancellationToken);
+        var created = outcome == OwnedResourceResult.Success
+            ? (await store.GetNodeAsync(user.Id, group, nodeName, cancellationToken))?.Details
+            : null;
         return outcome switch
         {
             OwnedResourceResult.Success => (FormatNode("Node created", group, nodeName, created!), "success"),
@@ -170,10 +158,10 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> UpdateNodeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> UpdateNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 3)
-            return Usage("update_node", "<group> <node> [host=...] [port=...] [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]\nEmpty text values clear a field.");
+            return Usage("node_update", "<group> <node> [host=...] [port=...] [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]\nEmpty text values clear a field.");
         if (!TryParseOptions(tokens, 2, UpdateNodeOptions, out var options, out var optionError))
             return (Plain(optionError!), "invalid arguments");
         if (options.Count == 0)
@@ -182,17 +170,10 @@ public static class SqliteCommands
             return (Plain(patchError!), "invalid arguments");
 
         var (group, nodeName) = (tokens[0], tokens[1]);
-        OwnedNodeDetails? updated = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.UpdateNode(userId, group, nodeName, patch);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetNode(userId, group, nodeName, out updated);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.UpdateNodeAsync(user.Id, group, nodeName, patch, cancellationToken);
+        var updated = outcome == OwnedResourceResult.Success
+            ? (await store.GetNodeAsync(user.Id, group, nodeName, cancellationToken))?.Details
+            : null;
         return outcome switch
         {
             OwnedResourceResult.Success => (FormatNode("Node updated", group, nodeName, updated!), "success"),
@@ -200,18 +181,15 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> RenameNodeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> RenameNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 3)
-            return Usage("rename_node", "<group> <node> <new_name>");
+            return Usage("node_rename", "<group> <node> <new_name>");
         var (group, nodeName, newName) = (tokens[0], tokens[1], tokens[2]);
         if (!ResourceNames.IsValidName(newName))
             return (Plain("Invalid new node name."), "invalid input");
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.RenameNode(userId, group, nodeName, newName), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.RenameNodeAsync(user.Id, group, nodeName, newName, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Node renamed*\n\nGroup: {Bold(group)}\nOld name: {Bold(nodeName)}\nNew name: {Bold(newName)}", "success"),
@@ -220,16 +198,13 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> DeleteNodeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> DeleteNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 2)
-            return Usage("delete_node", "<group> <node>");
+            return Usage("node_delete", "<group> <node>");
         var (group, nodeName) = (tokens[0], tokens[1]);
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.DeleteNode(userId, group, nodeName), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.DeleteNodeAsync(user.Id, group, nodeName, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Node deleted*\n\nGroup: {Bold(group)}\nNode: {Bold(nodeName)}", "success"),
@@ -237,23 +212,23 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> GetSsmv1Async(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> GetSsmv1Async(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 1)
-            return Usage("get_ssmv1", "<group>");
+            return Usage("ssmv1_get", "<group>");
         var group = tokens[0];
 
-        Ssmv1ServerDetails? details = null;
-        var authorization = await store.ReadOwnedAsync(telegramUserId, (manager, userId) =>
+        Ssmv1ServerDetails? details;
+        try
         {
-            var outcome = manager.GetSsmv1Server(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
-        if (outcome != OwnedResourceResult.Success)
-            return ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group cannot be read.");
+            if (await store.GetGroupAsync(user.Id, group, cancellationToken) is null)
+                return ResourceFailure(OwnedResourceResult.NotFound, "Invalid group name.", "Group not found.", "The group cannot be read.");
+            details = await store.GetSsmv1Async(user.Id, group, cancellationToken);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ResourceFailure(OwnedResourceResult.Forbidden, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        }
 
         if (details is null)
             return ($"Group {Bold(group)} " + Plain("has no SSMv1 server."), "not found");
@@ -264,10 +239,10 @@ public static class SqliteCommands
         return (builder.ToString(), "success");
     }
 
-    private static async Task<(string Reply, string Result)> SetSsmv1Async(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> SetSsmv1Async(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 2)
-            return Usage("set_ssmv1", "<group> [base_uri] [method=...]");
+            return Usage("ssmv1_set", "<group> [base_uri] [method=...]");
         var group = tokens[0];
         string? baseUri = null;
         int optionsStart = 1;
@@ -280,21 +255,12 @@ public static class SqliteCommands
             return (Plain(optionError!), "invalid arguments");
         options.TryGetValue("method", out var method);
         if (baseUri is null && method is null)
-            return Usage("set_ssmv1", "<group> [base_uri] [method=...]");
+            return Usage("ssmv1_set", "<group> [base_uri] [method=...]");
 
-        Ssmv1ServerDetails? details = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.SetSsmv1Server(userId, group, baseUri, method);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetSsmv1Server(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.SetSsmv1Async(user.Id, group, baseUri, method, cancellationToken);
         if (outcome != OwnedResourceResult.Success)
             return ResourceFailure(outcome, "Invalid SSMv1 base URI or method.", "Group not found.", "The SSMv1 server cannot be set.");
+        var details = await store.GetSsmv1Async(user.Id, group, cancellationToken);
 
         var builder = new StringBuilder();
         builder.AppendLine("*SSMv1 server saved*");
@@ -303,16 +269,13 @@ public static class SqliteCommands
         return (builder.ToString(), "success");
     }
 
-    private static async Task<(string Reply, string Result)> RemoveSsmv1Async(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> RemoveSsmv1Async(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 1)
-            return Usage("remove_ssmv1", "<group>");
+            return Usage("ssmv1_remove", "<group>");
         var group = tokens[0];
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.RemoveSsmv1Server(userId, group), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.RemoveSsmv1Async(user.Id, group, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*SSMv1 server removed*\n\nGroup: {Bold(group)}", "success"),
@@ -320,80 +283,101 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> GetGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
-    {
-        if (tokens.Count != 1)
-            return Usage("group_members", "<group>");
-        var group = tokens[0];
-
-        OwnedGroupMembers? details = null;
-        var authorization = await store.ReadOwnedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.GetGroupMembers(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
-        if (outcome != OwnedResourceResult.Success)
-            return ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group cannot be read.");
-        return (FormatGroupMembers("Group members", group, details!), "success");
-    }
-
-    private static async Task<(string Reply, string Result)> GetGroupCredentialsAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> GetGroupCredentialsAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 1)
             return Usage("group_credentials", "<group>");
         var group = tokens[0];
 
-        OwnedGroupMembers? details = null;
-        var authorization = await store.ReadOwnedAsync(telegramUserId, (manager, userId) =>
+        OwnedGroupDetails? details;
+        try
         {
-            var outcome = manager.GetGroupMembers(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
-        if (outcome != OwnedResourceResult.Success)
-            return ResourceFailure(outcome, "Invalid group name.", "Group not found.", "The group cannot be read.");
-        return (FormatGroupCredentials(group, details!), "success");
+            details = await store.GetGroupMembersAsync(user.Id, group, cancellationToken);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ResourceFailure(OwnedResourceResult.Forbidden, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        }
+        if (details is null)
+            return ResourceFailure(OwnedResourceResult.NotFound, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        return (FormatGroupCredentials(group, details), "success");
     }
 
-    private static async Task<(string Reply, string Result)> SetGroupCredentialAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> GenerateGroupCredentialsAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count < 2)
+            return Usage("group_generate_credentials", "<group> <method> [user...] [--all] [--force]");
+
+        var group = tokens[0];
+        var method = tokens[1];
+        var allUsers = tokens.Contains("--all", StringComparer.Ordinal);
+        var overwrite = tokens.Contains("--force", StringComparer.Ordinal);
+        var userNames = tokens.Skip(2)
+            .Where(token => token is not "--all" and not "--force")
+            .ToArray();
+        if (!allUsers && userNames.Length == 0)
+            return (Plain("Specify one or more users, or --all."), "invalid arguments");
+
+        var outcome = await store.GenerateCredentialsAsync(user.Id, group, method, userNames, allUsers, overwrite, cancellationToken);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => ($"*Credentials generated*\n\nGroup: {Bold(group)}\nUse /group_credentials to view the result.", "success"),
+            _ => ResourceFailure(outcome, "Invalid group or method.", "Group or user not found.", "The credentials cannot be generated."),
+        };
+    }
+
+    private static async Task<(string Reply, string Result)> ListUserPsksAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 1)
+            return Usage("group_list_user_psks", "<group>");
+        var group = tokens[0];
+
+        try
+        {
+            if (await store.GetGroupAsync(user.Id, group, cancellationToken) is null)
+                return ResourceFailure(OwnedResourceResult.NotFound, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ResourceFailure(OwnedResourceResult.Forbidden, "Invalid group name.", "Group not found.", "The group cannot be read.");
+        }
+
+        var psks = await store.ListUserPsksAsync(user.Id, group, cancellationToken);
+        if (psks.Count == 0)
+            return ($"Group {Bold(group)} has no user PSKs.", "not found");
+
+        var builder = new StringBuilder();
+        builder.AppendLine("*User PSKs*");
+        builder.AppendLine();
+        builder.AppendLine($"Group: {Bold(group)}");
+        foreach (var (userName, psk) in psks)
+            builder.AppendLine(Plain($"- {userName}: {psk}"));
+        return (builder.ToString(), "success");
+    }
+
+    private static async Task<(string Reply, string Result)> SetGroupCredentialAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 4)
-            return Usage("set_group_credential", "<group> <user> <method> <password>");
+            return Usage("group_credential_set", "<group> <user> <method> <password>");
         var (group, userName, method, password) = (tokens[0], tokens[1], tokens[2], tokens[3]);
 
-        OwnedGroupMembers? details = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, deliverySecret) =>
-        {
-            var outcome = manager.SetGroupMemberCredential(deliverySecret, group, userName, method, password);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetGroupMembers(deliverySecret, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.SetMemberCredentialAsync(user.Id, group, userName, method, password, cancellationToken);
         if (outcome != OwnedResourceResult.Success)
             return ResourceFailure(outcome, "Invalid method or password.", "Group or user not found.", "The credential cannot be set.");
 
-        var saved = details!.Members.Single(member => member.UserName == userName);
+        var details = await store.GetGroupMembersAsync(user.Id, group, cancellationToken)
+            ?? throw new InvalidOperationException("The group disappeared after saving a credential.");
+        var saved = details.Members.Single(member => member.UserName == userName);
         return ($"*Credential saved*\n\nGroup: {Bold(group)}\nUser: {Bold(userName)}\nMethod: {Bold(saved.Method ?? string.Empty)}\nPassword: {Bold(saved.Password ?? string.Empty)}", "success");
     }
 
-    private static async Task<(string Reply, string Result)> RemoveGroupCredentialAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> RemoveGroupCredentialAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 2)
-            return Usage("remove_group_credential", "<group> <user>");
+            return Usage("group_credential_remove", "<group> <user>");
         var (group, userName) = (tokens[0], tokens[1]);
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, deliverySecret) => manager.RemoveGroupMemberCredential(deliverySecret, group, userName), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.RemoveMemberCredentialAsync(user.Id, group, userName, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Credential removed*\n\nGroup: {Bold(group)}\nUser: {Bold(userName)}", "success"),
@@ -401,24 +385,17 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> AddGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> AddGroupMembersAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 2)
-            return Usage("add_group_members", "<group> <user> [user...]");
+            return Usage("group_member_add", "<group> <user> [user...]");
         var group = tokens[0];
         var userNames = tokens.Skip(1).ToArray();
 
-        OwnedGroupMembers? details = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.AddGroupMembers(userId, group, userNames);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetGroupMembers(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.AddMembersAsync(user.Id, group, userNames, cancellationToken);
+        var details = outcome == OwnedResourceResult.Success
+            ? await store.GetGroupMembersAsync(user.Id, group, cancellationToken)
+            : null;
         return outcome switch
         {
             OwnedResourceResult.Success => (FormatGroupMembers("Group members updated", group, details!), "success"),
@@ -427,24 +404,17 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> RemoveGroupMembersAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> RemoveGroupMembersAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 2)
-            return Usage("remove_group_members", "<group> <user> [user...]");
+            return Usage("group_member_remove", "<group> <user> [user...]");
         var group = tokens[0];
         var userNames = tokens.Skip(1).ToArray();
 
-        OwnedGroupMembers? details = null;
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) =>
-        {
-            var outcome = manager.RemoveGroupMembers(userId, group, userNames);
-            if (outcome == OwnedResourceResult.Success)
-                manager.GetGroupMembers(userId, group, out details);
-            return outcome;
-        }, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.RemoveMembersAsync(user.Id, group, userNames, cancellationToken);
+        var details = outcome == OwnedResourceResult.Success
+            ? await store.GetGroupMembersAsync(user.Id, group, cancellationToken)
+            : null;
         return outcome switch
         {
             OwnedResourceResult.Success => (FormatGroupMembers("Group members updated", group, details!), "success"),
@@ -453,17 +423,14 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> SetGroupTypeAsync(List<string> tokens, long telegramUserId, TelegramStore store, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> SetGroupTypeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count != 2 || tokens[1] is not ("public" or "private"))
-            return Usage("set_group_type", "<group> public|private");
+            return Usage("group_type_set", "<group> public|private");
         var (group, type) = (tokens[0], tokens[1]);
         bool isPublic = type == "public";
 
-        var authorization = await store.ApplyOwnedDetailedAsync(telegramUserId, (manager, userId) => manager.SetGroupVisibility(userId, group, isPublic), cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
-        var outcome = RequireOutcome(authorization.Value);
+        var outcome = await store.SetVisibilityAsync(user.Id, group, isPublic, cancellationToken);
         return outcome switch
         {
             OwnedResourceResult.Success => ($"*Group type updated*\n\nGroup: {Bold(group)}\nType: {Bold(type)}", "success"),
@@ -471,9 +438,9 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> SyncGroupsAsync(List<string> tokens, long telegramUserId, TelegramStore store, bool pull, CancellationToken cancellationToken)
+    private static async Task<(string Reply, string Result)> SyncGroupsAsync(List<string> tokens, long telegramUserId, SnapshotStore snapshots, bool pull, CancellationToken cancellationToken)
     {
-        var authorization = await store.SyncOwnedGroupsAsync(telegramUserId, tokens, pull, cancellationToken);
+        var authorization = await new TelegramStore(snapshots).SyncOwnedGroupsAsync(telegramUserId, tokens, pull, cancellationToken);
         if (authorization.Status != ManagementTokenStatus.Success)
             return AuthorizationFailure(authorization.Status);
         var outcome = authorization.Value ?? throw new InvalidOperationException("Missing group sync outcome.");
@@ -501,7 +468,7 @@ public static class SqliteCommands
         return (builder.ToString(), report.FailedGroups.Count == 0 ? "success" : "partial failure");
     }
 
-    private static string FormatGroupMembers(string title, string group, OwnedGroupMembers details)
+    private static string FormatGroupMembers(string title, string group, OwnedGroupDetails details)
     {
         var builder = new StringBuilder();
         builder.AppendLine($"*{title}*");
@@ -518,7 +485,7 @@ public static class SqliteCommands
         return builder.ToString();
     }
 
-    private static string FormatGroupCredentials(string group, OwnedGroupMembers details)
+    private static string FormatGroupCredentials(string group, OwnedGroupDetails details)
     {
         var credentials = details.Members.Where(member => member.HasCredential).ToArray();
         var builder = new StringBuilder();

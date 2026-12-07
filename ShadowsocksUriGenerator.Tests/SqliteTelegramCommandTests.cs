@@ -54,24 +54,24 @@ public class SqliteTelegramCommandTests
             Message = new Message { Id = 1, Chat = new Chat { Id = chatType == ChatType.Private ? sender : -10, Type = chatType }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
         });
         Add(1, ChatType.Group, "/link token");
-        Add(1, ChatType.Private, "/create_group \"My group\"");
+        Add(1, ChatType.Private, "/group_create \"My group\"");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
         var telegram = new TelegramStore(store);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
         updates = Channel.CreateUnbounded<Update>();
-        Add(1, ChatType.Private, "/create_group \"My group\"");
-        Add(2, ChatType.Private, "/delete_group \"My group\"");
-        Add(1, ChatType.Private, "/create_node \"My group\" n host=example.com port=8388 tags=tag1,tag2 ipsks=psk1");
-        Add(1, ChatType.Private, "/update_node \"My group\" n port=8390 deactivated=true");
-        Add(1, ChatType.Private, "/rename_node \"My group\" n n2");
-        Add(1, ChatType.Private, "/set_ssmv1 \"My group\" https://ssm.example.com/ method=2022-blake3-aes-256-gcm");
-        Add(1, ChatType.Private, "/set_ssmv1 \"My group\" method=2022-blake3-aes-128-gcm");
-        Add(1, ChatType.Private, "/get_ssmv1 \"My group\"");
-        Add(1, ChatType.Private, "/remove_ssmv1 \"My group\"");
+        Add(1, ChatType.Private, "/group_create \"My group\"");
+        Add(2, ChatType.Private, "/group_delete \"My group\"");
+        Add(1, ChatType.Private, "/node_create \"My group\" n host=example.com port=8388 tags=tag1,tag2 ipsks=psk1");
+        Add(1, ChatType.Private, "/node_update \"My group\" n port=8390 deactivated=true");
+        Add(1, ChatType.Private, "/node_rename \"My group\" n n2");
+        Add(1, ChatType.Private, "/ssmv1_set \"My group\" https://ssm.example.com/ method=2022-blake3-aes-256-gcm");
+        Add(1, ChatType.Private, "/ssmv1_set \"My group\" method=2022-blake3-aes-128-gcm");
+        Add(1, ChatType.Private, "/ssmv1_get \"My group\"");
+        Add(1, ChatType.Private, "/ssmv1_remove \"My group\"");
         Add(1, ChatType.Private, "/unlink");
-        Add(1, ChatType.Private, "/delete_group \"My group\"");
+        Add(1, ChatType.Private, "/group_delete \"My group\"");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
         await Assert.That(responses.Replies.Count).IsEqualTo(13);
@@ -133,14 +133,14 @@ public class SqliteTelegramCommandTests
         {
             Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = text },
         });
-        Add("/rename_group \"Blue\"\"Desk\" \"New \"\"Desk\"\"\"");
-        Add("/group_members \"New \"\"Desk\"\"\"");
+        Add("/group_rename \"Blue\"\"Desk\" \"New \"\"Desk\"\"\"");
+        Add("/list_group_members \"New \"\"Desk\"\"\"");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
 
         await Assert.That(responses.Replies.Count).IsEqualTo(2);
         await Assert.That(responses.Replies[0]).Contains(newGroupName);
-        await Assert.That(responses.Replies[1]).Contains("Group members");
+        await Assert.That(responses.Replies[1]).Contains("Group:");
         using var result = await store.LoadAsync();
         await Assert.That(result.Nodes.Groups.ContainsKey(oldGroupName)).IsFalse();
         await Assert.That(result.Nodes.Groups.ContainsKey(newGroupName)).IsTrue();
@@ -173,16 +173,16 @@ public class SqliteTelegramCommandTests
         {
             Message = new Message { Id = 1, Chat = new Chat { Id = sender, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
         });
-        Add(1, "/create_group public");
-        Add(1, "/set_group_type public public");
-        Add(1, "/group_members public");
-        Add(1, "/add_group_members public bob");
-        Add(1, "/set_group_type public private");
-        Add(1, "/add_group_members public bob");
-        Add(1, "/remove_group_members public bob");
-        Add(1, "/pull_groups");
-        Add(1, "/deploy_groups public");
-        Add(2, "/pull_groups public");
+        Add(1, "/group_create public");
+        Add(1, "/group_type_set public public");
+        Add(1, "/list_group_members public");
+        Add(1, "/group_member_add public bob");
+        Add(1, "/group_type_set public private");
+        Add(1, "/group_member_add public bob");
+        Add(1, "/group_member_remove public bob");
+        Add(1, "/group_pull");
+        Add(1, "/group_deploy public");
+        Add(2, "/group_pull public");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
 
@@ -230,25 +230,28 @@ public class SqliteTelegramCommandTests
         {
             Message = new Message { Id = 1, Chat = new Chat { Id = sender, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
         });
-        Add(1, "/create_group team");
-        Add(1, "/add_group_members team bob");
-        Add(1, "/set_group_credential team bob aes-256-gcm botpassword");
+        Add(1, "/group_create team");
+        Add(1, "/group_credential_set team bob aes-256-gcm botpassword");
         Add(1, "/group_credentials team");
-        Add(1, "/remove_group_credential team bob");
+        Add(1, "/group_generate_credentials team aes-128-gcm bob --force");
+        Add(1, "/group_list_user_psks team");
+        Add(1, "/group_credential_remove team bob");
         Add(1, "/group_credentials team");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
 
-        await Assert.That(responses.Replies.Count).IsEqualTo(6);
+        await Assert.That(responses.Replies.Count).IsEqualTo(7);
         await Assert.That(responses.Replies[0]).Contains("Group created");
-        await Assert.That(responses.Replies[1]).Contains("Group members updated");
-        await Assert.That(responses.Replies[2]).Contains("Credential saved");
+        await Assert.That(responses.Replies[1]).Contains("Credential saved");
+        await Assert.That(responses.Replies[1]).Contains("botpassword");
+        await Assert.That(responses.Replies[2]).Contains("Group credentials");
+        await Assert.That(responses.Replies[2]).Contains("bob");
         await Assert.That(responses.Replies[2]).Contains("botpassword");
-        await Assert.That(responses.Replies[3]).Contains("Group credentials");
-        await Assert.That(responses.Replies[3]).Contains("bob");
-        await Assert.That(responses.Replies[3]).Contains("botpassword");
-        await Assert.That(responses.Replies[4]).Contains("Credential removed");
-        await Assert.That(responses.Replies[5]).Contains("No member credentials");
+        await Assert.That(responses.Replies[3]).Contains("Credentials generated");
+        await Assert.That(responses.Replies[4]).Contains("User PSKs");
+        await Assert.That(responses.Replies[4]).Contains("bob");
+        await Assert.That(responses.Replies[5]).Contains("Credential removed");
+        await Assert.That(responses.Replies[6]).Contains("No member credentials");
 
         using var result = await store.LoadAsync();
         await Assert.That(result.Users.UserDict["bob"].Memberships["team"].HasCredential).IsFalse();

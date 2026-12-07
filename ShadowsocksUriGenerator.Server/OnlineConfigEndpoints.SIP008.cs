@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using ShadowsocksUriGenerator.OnlineConfig;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -46,16 +46,19 @@ public sealed partial class OnlineConfigEndpoints
     /// <param name="groupOwner">Select nodes from groups that belong to users in this array.</param>
     /// <param name="nodeOwner">Select nodes that belong to users in this array.</param>
     /// <param name="sortByName">Whether to sort nodes by name. Defaults to false, or no sorting.</param>
+    /// <param name="cancellationToken">A token that may be used to cancel the request.</param>
     /// <returns>The online config document in SIP008 format.</returns>
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The delivery secret was not found.</response>
-    public IResult GetSIP008(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool sortByName = false)
+    public async Task<IResult> GetSIP008(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool sortByName = false, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserServers(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, out var username, out var user, out var servers, out var objectResult))
-        {
-            return objectResult;
-        }
+        var lookup = await GetUserServersAsync(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        if (!lookup.Success)
+            return lookup.Error!;
+        var username = lookup.Username!;
+        var user = lookup.User!;
+        var servers = lookup.Servers!;
 
         var resp = new SIP008Config()
         {

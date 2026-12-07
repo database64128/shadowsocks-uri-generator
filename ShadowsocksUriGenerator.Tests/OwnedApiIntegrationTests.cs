@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
@@ -254,7 +255,24 @@ public class OwnedApiIntegrationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            SqliteConnection.ClearAllPools();
+            DeleteDirectoryWithRetry(directory);
+        }
+    }
+
+    private static void DeleteDirectoryWithRetry(string directory)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(100);
+            }
         }
     }
 

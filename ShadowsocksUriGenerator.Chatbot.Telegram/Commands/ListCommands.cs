@@ -1,6 +1,7 @@
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using Telegram.Bot;
@@ -347,16 +348,35 @@ public static class ListCommands
         return result;
     }
 
-    public static async Task<string> ListGroupMembersAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Serves the group-owner view without loading the full snapshot. Returns null when the
+    /// caller is not the owner (or input is incomplete), so the caller can fall back to the
+    /// legacy permission-controlled view.
+    /// </summary>
+    public static async Task<string?> TryListOwnedGroupMembersAsync(ITelegramBotClient botClient, Message message, string? argument, OwnedResourceDatabase ownedDatabase, CancellationToken cancellationToken = default)
+    {
+        if (message.From is null || string.IsNullOrEmpty(argument))
+            return null;
+        var group = NormalizeGroupArgument(argument);
+        if (string.IsNullOrEmpty(group))
+            return null;
+        if (await TryFormatOwnedGroupMembersAsync(ownedDatabase, message.From.Id, group, cancellationToken) is not { } owned)
+            return null;
+        _ = await botClient.SendPossiblyLongTextMessageAsync(
+            message.Chat.Id,
+            owned.Reply,
+            parseMode: ParseMode.MarkdownV2,
+            replyParameters: message,
+            cancellationToken: cancellationToken);
+        return owned.Result;
+    }
+
+    public static async Task<string> ListGroupMembersAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, OwnedResourceDatabase ownedDatabase, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
+        var group = argument is null ? "" : NormalizeGroupArgument(argument);
 
-        if (!config.UsersCanSeeAllUsers)
-        {
-            replyMarkdownV2 = @"The admin has disabled the command\.";
-            result = "permission denied";
-        }
-        else if (string.IsNullOrEmpty(argument))
+        if (string.IsNullOrEmpty(group))
         {
             replyMarkdownV2 = @"Please specify a group\.";
             result = "missing argument";
@@ -366,6 +386,15 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
+        else if (await TryFormatOwnedGroupMembersAsync(ownedDatabase, message.From.Id, group, cancellationToken) is { } owned)
+        {
+            (replyMarkdownV2, result) = owned;
+        }
+        else if (!config.UsersCanSeeAllUsers)
+        {
+            replyMarkdownV2 = @"The admin has disabled the command\.";
+            result = "permission denied";
+        }
         else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out _))
         {
             var memberCount = 0;
@@ -373,7 +402,7 @@ public static class ListCommands
 
             foreach (var user in dataService.UsersData.UserDict)
             {
-                if (user.Value.Memberships.ContainsKey(argument))
+                if (user.Value.Memberships.ContainsKey(group))
                 {
                     memberListBuilder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"- {user.Key}"));
                     memberCount++;
@@ -381,7 +410,7 @@ public static class ListCommands
             }
 
             var replyBuilder = new StringBuilder();
-            replyBuilder.AppendLine($"*Group: {ChatHelper.EscapeMarkdownV2Plaintext(argument)}*");
+            replyBuilder.AppendLine($"*Group: {ChatHelper.EscapeMarkdownV2Plaintext(group)}*");
             replyBuilder.AppendLine($"*Members: {memberCount}*");
             replyBuilder.Append(memberListBuilder);
 
@@ -402,5 +431,44 @@ public static class ListCommands
             cancellationToken: cancellationToken);
 
         return result;
+    }
+
+    private static string NormalizeGroupArgument(string argument)
+    {
+        var value = argument.Trim();
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+            value = value[1..^1].Replace("\"\"", "\"");
+        return value;
+    }
+
+    private static async Task<(string Reply, string Result)?> TryFormatOwnedGroupMembersAsync(
+        OwnedResourceDatabase database,
+        long telegramUserId,
+        string group,
+        CancellationToken cancellationToken)
+    {
+        var user = await database.ResolveTelegramAsync(telegramUserId, cancellationToken);
+        if (user is null)
+            return null;
+        try
+        {
+            if (await database.GetGroupAsync(user.Id, group, cancellationToken) is null)
+                return null;
+            var details = await database.GetGroupMembersAsync(user.Id, group, cancellationToken);
+            if (details is null)
+                return null;
+
+            var builder = new StringBuilder();
+            builder.AppendLine($"*Group: {ChatHelper.EscapeMarkdownV2Plaintext(group)}*");
+            builder.AppendLine($"Type: *{(details.IsPublic ? "public" : "private")}*");
+            builder.AppendLine($"*Members: {details.Members.Count}*");
+            foreach (var member in details.Members)
+                builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"- {member.UserName}{(member.HasCredential ? " (credential)" : "")}"));
+            return (builder.ToString(), "success");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }
