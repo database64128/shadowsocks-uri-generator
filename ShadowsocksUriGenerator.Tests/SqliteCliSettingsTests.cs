@@ -1,3 +1,4 @@
+using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
@@ -224,6 +225,66 @@ public class SqliteCliSettingsTests
                 await Assert.That(afterOutlineRemoval.Users.UserDict["alice"].Memberships["alpha"].HasCredential).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Nodes.json"))).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UserLeaveAllRemovesOnlyNonPublicMemberships()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-leave-all-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            using (var snapshot = await store.LoadAsync())
+            {
+                snapshot.Nodes.AddGroup("joined");
+                snapshot.Nodes.AddGroup("not-joined");
+                snapshot.Nodes.AddGroup("shared");
+                snapshot.Nodes.Groups["shared"].IsPublic = true;
+                snapshot.Users.UserDict.Add("alice", new User
+                {
+                    BytesUsed = 65,
+                    Memberships =
+                    {
+                        ["joined"] = new MemberInfo { BytesUsed = 20 },
+                        ["obsolete"] = new MemberInfo { BytesUsed = 10 },
+                        ["shared"] = new MemberInfo("aes-256-gcm", "fixture-password") { BytesUsed = 35 },
+                    },
+                });
+                await store.SaveAsync(snapshot);
+            }
+
+            var args = new[] { "user", "leave", "alice", "--all-groups" };
+            await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
+            using var updated = await store.LoadAsync();
+            var user = updated.Users.UserDict["alice"];
+            await Assert.That(user.Memberships.Count).IsEqualTo(1);
+            await Assert.That(user.Memberships["shared"].Password).IsEqualTo("fixture-password");
+            await Assert.That(user.BytesUsed).IsEqualTo(35UL);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UserLeaveAllReportsUnknownUserEvenWhenThereAreNoPrivateGroups()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-leave-all-missing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await Assert.That((await Run(directory, ["group", "add", "shared", "--type", "public"])).ExitCode).IsEqualTo(0);
+            var result = await Run(directory, ["user", "leave", "missing", "--all-groups"]);
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(result.Output).Contains("User not found: missing");
         }
         finally
         {

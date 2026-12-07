@@ -315,12 +315,21 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static int Leave(Users users, Nodes nodes, string username, string[] groups, bool allGroups)
         {
-            var commandResult = 0;
             if (allGroups)
             {
-                groups = [.. nodes.Groups.Where(entry => !entry.Value.IsPublic).Select(entry => entry.Key)];
+                if (!users.UserDict.TryGetValue(username, out var user))
+                {
+                    Console.WriteLine($"User not found: {username}");
+                    return -2;
+                }
+
+                foreach (var group in user.Memberships.Keys.ToArray())
+                    if (!nodes.Groups.TryGetValue(group, out var targetGroup) || !targetGroup.IsPublic)
+                        user.RemoveFromGroup(group);
+                return 0;
             }
 
+            var commandResult = 0;
             foreach (var group in groups)
             {
                 if (nodes.Groups.TryGetValue(group, out var targetGroup) && targetGroup.IsPublic)
