@@ -404,8 +404,9 @@ See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandl
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
 Linked users can manage their resources in private chats. Commands use positional
-arguments plus optional `key=value` fields; wrap a name or value containing spaces
-in double quotes. For example:
+arguments plus optional `key=value` fields. Wrap a name or value containing
+spaces or double quotes in double quotes, doubling any literal double quote
+inside. For example, `"Blue ""Desk"""` represents `Blue "Desk"`.
 
 ```text
 /create_group "My group"
