@@ -44,6 +44,7 @@ bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
 
 var sqliteStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
+var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
 if (scheduledTasksEnabled)
     builder.Services.AddHostedService<SqliteScheduledTaskService>();
@@ -129,11 +130,11 @@ app.Use(async (context, next) =>
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();
 
-var onlineConfig = new OnlineConfigEndpoints(app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
-app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
-app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).AddEndpointFilter<SnapshotEndpointFilter>().WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+var onlineConfig = new OnlineConfigEndpoints(onlineConfigDatabase, app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
+app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
+app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
 var registration = new RegistrationEndpoints(sqliteStore, managementCredentials);
 app.MapPost("/registration/v1/users", registration.Register).WithTags("Registration")

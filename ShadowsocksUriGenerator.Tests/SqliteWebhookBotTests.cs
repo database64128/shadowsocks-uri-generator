@@ -43,12 +43,12 @@ public class SqliteWebhookBotTests
         {
             await bot.UpdateWriter.WriteAsync(new Update
             {
-                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group alpha" },
+                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/group_create alpha" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();
             await Assert.That(saved.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-            await Assert.That(transport.Commands).Contains("create_group");
+            await Assert.That(transport.Commands).Contains("group_create");
             await Assert.That(transport.Webhook).Contains(new string('a', 32));
         }
         finally
@@ -85,12 +85,12 @@ public class SqliteWebhookBotTests
         {
             await bot.UpdateWriter.WriteAsync(new Update
             {
-                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/create_group polling" },
+                Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/group_create polling" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
             using var saved = await store.LoadAsync();
             await Assert.That(saved.Nodes.Groups["polling"].OwnerId).IsEqualTo(1);
-            await Assert.That(transport.Commands).Contains("create_group");
+            await Assert.That(transport.Commands).Contains("group_create");
         }
         finally
         {

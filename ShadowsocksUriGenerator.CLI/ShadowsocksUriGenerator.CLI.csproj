@@ -26,7 +26,6 @@
   <ItemGroup>
     <ProjectReference Include="..\ShadowsocksUriGenerator\ShadowsocksUriGenerator.csproj" />
     <ProjectReference Include="..\ShadowsocksUriGenerator.Services\ShadowsocksUriGenerator.Services.csproj" />
-    <ProjectReference Include="..\ShadowsocksUriGenerator.Storage\ShadowsocksUriGenerator.Storage.csproj" />
   </ItemGroup>
 
   <ItemGroup>

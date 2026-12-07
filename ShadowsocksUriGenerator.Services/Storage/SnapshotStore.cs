@@ -12,6 +12,8 @@ public sealed class SnapshotStore(DbContextOptions<StorageContext> options)
 {
     public const int CurrentSchemaVersion = 6;
 
+    public DbContextOptions<StorageContext> Options => options;
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Server.Utils;
@@ -8,15 +8,19 @@ using System.Net;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints> logger, OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson)
+public sealed partial class OnlineConfigEndpoints(
+    OnlineConfigDatabase database,
+    ILogger<OnlineConfigEndpoints> logger,
+    OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson)
 {
-    private static StorageSnapshot GetSnapshot(HttpContext context) =>
-        context.Features.Get<StorageSnapshot>() ?? throw new InvalidOperationException("The request database snapshot is missing.");
+    private sealed record UserServersResult(
+        bool Success,
+        string? Username,
+        User? User,
+        IEnumerable<ShadowsocksServerConfig>? Servers,
+        IResult? Error);
 
-    private static Users GetUsersData(HttpContext context) => GetSnapshot(context).Users;
-    private static Nodes GetNodesData(HttpContext context) => GetSnapshot(context).Nodes;
-
-    private bool TryGetUserServers(
+    private async Task<UserServersResult> GetUserServersAsync(
         HttpContext httpContext,
         string id,
         string[]? tag,
@@ -24,65 +28,38 @@ public sealed partial class OnlineConfigEndpoints(ILogger<OnlineConfigEndpoints>
         string[]? groupOwner,
         string[]? nodeOwner,
         bool sortByName,
-        out string username,
-        [NotNullWhen(true)] out User? user,
-        [NotNullWhen(true)] out IEnumerable<ShadowsocksServerConfig>? servers,
-        [NotNullWhen(false)] out IResult? objectResult)
+        CancellationToken cancellationToken)
     {
         tag ??= [];
         group ??= [];
         groupOwner ??= [];
         nodeOwner ??= [];
-        username = "";
-        user = null;
-        servers = null;
-        objectResult = null;
-        var users = GetUsersData(httpContext);
-        var nodes = GetNodesData(httpContext);
 
-        if (!users.TryGetUserByDeliverySecret(id, out var userEntry))
-        {
-            objectResult = Results.Text("The delivery credential was not found.", statusCode: StatusCodes.Status404NotFound);
-            return false;
-        }
-
-        username = userEntry.Key;
-        user = userEntry.Value;
-
-        if (logger.IsEnabled(LogLevel.Information))
+        var result = await database.LookupAsync(id, group, tag, groupOwner, nodeOwner, cancellationToken);
+        if (result is { User: not null, UserName: not null } && logger.IsEnabled(LogLevel.Information))
         {
             IPAddress? ip = HeaderHelper.GetRealIP(httpContext);
-            LogRequest(logger, username, user.Id, ip, httpContext.Request.Query);
+            LogRequest(logger, result.UserName, result.User.Id, ip, httpContext.Request.Query);
         }
-
-        var validGroups = group.All(x => nodes.Groups.ContainsKey(x));
-        if (!validGroups)
+        switch (result.Status)
         {
-            objectResult = Results.Text("Not all groups exist.", statusCode: StatusCodes.Status400BadRequest);
-            return false;
+            case OnlineConfigLookupStatus.UserNotFound:
+                return new(false, null, null, null, Results.Text("The delivery credential was not found.", statusCode: StatusCodes.Status404NotFound));
+            case OnlineConfigLookupStatus.InvalidGroup:
+                return new(false, null, null, null, Results.Text("Not all groups exist.", statusCode: StatusCodes.Status400BadRequest));
+            case OnlineConfigLookupStatus.InvalidGroupOwner:
+                return new(false, null, null, null, Results.Text("Not all group owners exist.", statusCode: StatusCodes.Status400BadRequest));
+            case OnlineConfigLookupStatus.InvalidNodeOwner:
+                return new(false, null, null, null, Results.Text("Not all node owners exist.", statusCode: StatusCodes.Status400BadRequest));
         }
 
-        var validGroupOwners = FilterHelper.TryGetUserIds(users, groupOwner, out var targetGroupOwnerIds);
-        if (!validGroupOwners)
-        {
-            objectResult = Results.Text("Not all group owners exist.", statusCode: StatusCodes.Status400BadRequest);
-            return false;
-        }
-
-        var validNodeOwners = FilterHelper.TryGetUserIds(users, nodeOwner, out var targetNodeOwnerIds);
-        if (!validNodeOwners)
-        {
-            objectResult = Results.Text("Not all node owners exist.", statusCode: StatusCodes.Status400BadRequest);
-            return false;
-        }
-
-        servers = user.GetShadowsocksServers(users, nodes, group, tag, targetGroupOwnerIds, targetNodeOwnerIds);
+        var username = result.UserName!;
+        var user = result.User!;
+        IEnumerable<ShadowsocksServerConfig> selected = result.Servers!;
         if (sortByName)
-        {
-            servers = servers.OrderBy(x => x.Name);
-        }
+            selected = selected.OrderBy(x => x.Name);
 
-        return true;
+        return new(true, username, user, selected, null);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Username} (user ID {Id}) retrieved online config from {Ip} with query {Query}")]

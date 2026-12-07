@@ -335,8 +335,10 @@ and ReDoc):
   `PUT /manage/v1/groups/{group}/members/{user}/credential` with
   `{ "method": "aes-256-gcm", "password": "..." }` sets or replaces a member's
   credential, and `DELETE` on the same path clears it without removing the
-  membership. This lets owners of manually configured servers provision the
-  per-user passwords required outside the SSMv1 and Outline deployment paths.
+  membership. Setting a credential for a user who is not yet in a private group
+  adds the membership automatically. This lets owners of manually configured
+  servers provision the per-user passwords required outside the SSMv1 and
+  Outline deployment paths.
 - `PUT /manage/v1/groups/{group}/type` with `{ "type": "public" }` or
   `{ "type": "private" }` changes visibility. New groups are private until this
   request changes them. Switching to private keeps current members; switching to
@@ -409,43 +411,52 @@ spaces or double quotes in double quotes, doubling any literal double quote
 inside. For example, `"Blue ""Desk"""` represents `Blue "Desk"`.
 
 ```text
-/create_group "My group"
-/create_node "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
-/update_node "My group" "Node A" port=8389 deactivated=true
-/rename_node "My group" "Node A" "Node B"
-/delete_node "My group" "Node B"
-/rename_group "My group" "New group"
-/delete_group "New group"
-/set_ssmv1 "New group" https://ssm.example.com/ method=2022-blake3-aes-256-gcm
-/get_ssmv1 "New group"
-/remove_ssmv1 "New group"
-/group_members "New group"
+/group_create "My group"
+/node_create "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
+/node_update "My group" "Node A" port=8389 deactivated=true
+/node_rename "My group" "Node A" "Node B"
+/node_delete "My group" "Node B"
+/group_rename "My group" "New group"
+/group_delete "New group"
+/ssmv1_set "New group" https://ssm.example.com/ method=2022-blake3-aes-256-gcm
+/ssmv1_get "New group"
+/ssmv1_remove "New group"
+/list_group_members "New group"
 /group_credentials "New group"
-/set_group_credential "New group" alice aes-256-gcm "correct horse battery staple"
-/remove_group_credential "New group" alice
-/set_group_type "New group" public
-/add_group_members "New group" alice bob
-/remove_group_members "New group" bob
-/pull_groups "New group"
-/deploy_groups
+/group_generate_credentials "New group" aes-256-gcm alice bob --force
+/group_list_user_psks "New group"
+/group_credential_set "New group" alice aes-256-gcm "correct horse battery staple"
+/group_credential_remove "New group" alice
+/group_type_set "New group" public
+/group_member_add "New group" alice bob
+/group_member_remove "New group" bob
+/group_pull "New group"
+/group_deploy
 ```
 
-`/pull_groups` and `/deploy_groups` default to every group owned by the linked
+`/group_pull` and `/group_deploy` default to every group owned by the linked
 user; pass one or more group names to limit the operation. Public groups include
-all users, so `/add_group_members` and `/remove_group_members` only work on
-private groups. Switch a group with `/set_group_type` before changing its member
-list. `/group_credentials` shows the member passwords, and
-`/set_group_credential` stores a password from the command text. Telegram bot
+all users, so `/group_member_add` and `/group_member_remove` only work on
+private groups. Switch a group with `/group_type_set` before changing its member
+list. `/list_group_members` is the single member-listing command: group owners
+also see the group type and which members have credentials, while other users
+see the name-only view when the administrator allows it.
+`/group_credentials` shows the member passwords,
+`/group_credential_set` stores a password from the command text, and setting a
+credential for a user who is not yet a private-group member adds that membership
+automatically, matching the CLI. `/group_generate_credentials` generates
+credentials for the named users or `--all`; use `--force` to replace existing
+ones. `/group_list_user_psks` prints the compact user-to-PSK mapping. Telegram bot
 chats are not end-to-end encrypted; use the HTTP API instead if sending passwords
 through Telegram is not acceptable.
 The CLI `group pull` and `group deploy` commands keep their administrator
 behavior: without group names they operate on every group.
-`/set_ssmv1` accepts a base URI, a `method` field, or both; omit the base URI to
-change only the method of an existing association. `/remove_ssmv1` clears the
+`/ssmv1_set` accepts a base URI, a `method` field, or both; omit the base URI to
+change only the method of an existing association. `/ssmv1_remove` clears the
 association and its stored statistics.
 
-`/create_node` accepts `host`, `port`, `plugin`, `plugin_version`, `plugin_options`,
-`plugin_arguments`, `deactivated`, `tags` and `ipsks`. `/update_node` accepts the
+`/node_create` accepts `host`, `port`, `plugin`, `plugin_version`, `plugin_options`,
+`plugin_arguments`, `deactivated`, `tags` and `ipsks`. `/node_update` accepts the
 same fields and changes only the fields you supply; an empty value clears a text
 field, and an empty `tags=` or `ipsks=` clears the list. The ownership and conflict
 rules above also apply. `/link` and `/unlink` update SQLite atomically.

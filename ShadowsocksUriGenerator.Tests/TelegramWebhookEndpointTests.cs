@@ -20,7 +20,7 @@ public class TelegramWebhookEndpointTests
         var secret = new string('a', 32);
         var queue = Channel.CreateBounded<Update>(1);
         var endpoint = new TelegramWebhookEndpoint(new WebhookAuthentication(secret), queue.Writer, NullLogger.Instance);
-        const string payload = """{"update_id":42,"message":{"message_id":17,"date":0,"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"Alice"},"text":"/create_group {\"group\":\"alpha\"}"}}""";
+        const string payload = """{"update_id":42,"message":{"message_id":17,"date":0,"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"Alice"},"text":"/group_create {\"group\":\"alpha\"}"}}""";
 
         DefaultHttpContext Request(string? token)
         {
@@ -46,6 +46,6 @@ public class TelegramWebhookEndpointTests
         var update = await queue.Reader.ReadAsync();
         await Assert.That(update.Id).IsEqualTo(42);
         await Assert.That(update.Message!.Id).IsEqualTo(17);
-        await Assert.That(update.Message.Text).IsEqualTo("/create_group {\"group\":\"alpha\"}");
+        await Assert.That(update.Message.Text).IsEqualTo("/group_create {\"group\":\"alpha\"}");
     }
 }

@@ -1,0 +1,249 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using ShadowsocksUriGenerator.Data;
+using System.Data.Common;
+
+namespace ShadowsocksUriGenerator.Storage;
+
+public enum RegistrationTokenStatus
+{
+    Success, InvalidToken, Expired, UserNotFound, InvalidUsername, UsernameTaken, ChatAlreadyLinked, UserAlreadyLinked, NotLinked, Disabled, InvalidTelegramId
+}
+
+public sealed record IssuedRegistrationToken(string Token, DateTimeOffset ExpiresAt);
+public sealed record RegistrationTokenResult(RegistrationTokenStatus Status, int? UserId = null, string? ManagementToken = null);
+public sealed record DeliverySecretRotationResult(RegistrationTokenStatus Status, string? DeliverySecret = null);
+
+/// <summary>Single-use registration and Telegram linking credentials. Authorization of administrator operations is the caller's responsibility.</summary>
+public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? timeProvider = null)
+{
+    private const string Registration = "registration";
+    private const string BotLink = "bot-link";
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private static readonly TimeSpan DefaultRegistrationLifetime = TimeSpan.FromHours(24);
+    private static readonly TimeSpan MaximumRegistrationLifetime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan BotLinkLifetime = TimeSpan.FromHours(1);
+
+    // Called by schema initialization and upgrade within the caller's transaction.
+    internal static Task EnsureSchemaAsync(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS bearer_tokens (
+                token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
+                purpose TEXT NOT NULL,
+                owner_user_id INTEGER NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                CHECK((purpose='registration' AND owner_user_id IS NULL) OR (purpose='bot-link' AND owner_user_id IS NOT NULL))
+            );
+            """, cancellationToken);
+
+    /// <summary>Creates an administrator-issued registration credential. Expiry is bounded to one second through seven days.</summary>
+    public async Task<IssuedRegistrationToken> IssueRegistrationAsync(TimeSpan? lifetime = null, CancellationToken cancellationToken = default)
+    {
+        var duration = lifetime ?? DefaultRegistrationLifetime;
+        if (duration < TimeSpan.FromSeconds(1) || duration > MaximumRegistrationLifetime)
+            throw new ArgumentOutOfRangeException(nameof(lifetime));
+        await using var db = new StorageContext(store.Options);
+        return await IssueCoreAsync(db, Registration, null, duration, cancellationToken);
+    }
+
+    /// <summary>Creates a link credential for an already authenticated user. Caller must authenticate and authorize the ID.</summary>
+    public async Task<RegistrationTokenResultWithToken> IssueBotLinkAsync(int authenticatedUserId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(store.Options);
+        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == authenticatedUserId, cancellationToken))
+            return new(RegistrationTokenStatus.UserNotFound);
+        return new(RegistrationTokenStatus.Success, await IssueCoreAsync(db, BotLink, authenticatedUserId, BotLinkLifetime, cancellationToken));
+    }
+
+    /// <summary>Authenticates a management bearer and issues a link credential under the same writer lock.</summary>
+    public async Task<RegistrationTokenResultWithToken> IssueBotLinkAuthorizedAsync(string managementBearer, CancellationToken cancellationToken = default)
+    {
+        var hash = managementBearer is null ? null : ManagementToken.HashBearer(managementBearer);
+        if (hash is null)
+            return new(RegistrationTokenStatus.InvalidToken);
+        await using var db = new StorageContext(store.Options);
+        var userId = await (from token in db.ManagementTokens.AsNoTracking()
+                            join user in db.Users.AsNoTracking() on token.UserId equals user.Id
+                            where token.Hash == hash
+                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
+        return userId is null
+            ? new(RegistrationTokenStatus.InvalidToken)
+            : new(RegistrationTokenStatus.Success, await IssueCoreAsync(db, BotLink, userId.Value, BotLinkLifetime, cancellationToken));
+    }
+
+    /// <summary>Rotates the delivery secret after authenticating the management bearer within the write transaction.</summary>
+    public async Task<DeliverySecretRotationResult> RotateDeliverySecretAuthorizedAsync(string managementBearer, CancellationToken cancellationToken = default)
+    {
+        var bearerHash = managementBearer is null ? null : ManagementToken.HashBearer(managementBearer);
+        if (bearerHash is null)
+            return new(RegistrationTokenStatus.InvalidToken);
+        await using var db = new StorageContext(store.Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var userId = await (from token in db.ManagementTokens.AsNoTracking()
+                            join user in db.Users.AsNoTracking() on token.UserId equals user.Id
+                            where token.Hash == bearerHash
+                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
+        if (userId is null)
+            return new(RegistrationTokenStatus.InvalidToken);
+        return await RotateAsync(db, userId.Value, cancellationToken);
+    }
+
+    /// <summary>Rotates the delivery secret of a currently linked Telegram association.</summary>
+    public async Task<DeliverySecretRotationResult> RotateDeliverySecretForTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default)
+    {
+        if (telegramUserId <= 0)
+            return new(RegistrationTokenStatus.InvalidTelegramId);
+        await using var db = new StorageContext(store.Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var userId = await (from association in db.BotAssociations.AsNoTracking()
+                            join user in db.Users.AsNoTracking() on association.UserId equals user.Id
+                            where association.TelegramUserId == telegramUserId
+                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
+        if (userId is null)
+            return new(RegistrationTokenStatus.NotLinked);
+        return await RotateAsync(db, userId.Value, cancellationToken);
+    }
+
+    private async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, CancellationToken ct)
+    {
+        var secret = User.GenerateDeliverySecret();
+        int updated = await db.Users.Where(x => x.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DeliverySecret, secret), ct);
+        if (updated == 0)
+            return new(RegistrationTokenStatus.UserNotFound);
+        await BumpRevisionAsync(db, ct);
+        await db.Database.CurrentTransaction!.CommitAsync(ct);
+        return new(RegistrationTokenStatus.Success, secret);
+    }
+
+    /// <summary>Consumes a registration token and creates a user and management credential atomically. An optional Telegram chat is linked in the same transaction.</summary>
+    public async Task<RegistrationTokenResult> RedeemRegistrationAsync(string token, string username, long? telegramUserId = null, CancellationToken cancellationToken = default)
+    {
+        if (!ResourceNames.IsValidName(username))
+            return new(RegistrationTokenStatus.InvalidUsername);
+        if (telegramUserId is <= 0)
+            return new(RegistrationTokenStatus.InvalidTelegramId);
+        await using var db = new StorageContext(store.Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var (status, hash, _) = await FindAsync(db, token, Registration, cancellationToken);
+        if (status != RegistrationTokenStatus.Success)
+            return new(status);
+        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (telegramUserId.HasValue && settings is { AllowChatAssociation: false })
+            return new(RegistrationTokenStatus.Disabled);
+        if (await db.Users.AnyAsync(x => x.Name.ToLower() == username.ToLower(), cancellationToken))
+            return new(RegistrationTokenStatus.UsernameTaken);
+        if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
+            return new(RegistrationTokenStatus.ChatAlreadyLinked);
+
+        int userId = await db.Revisions.AsNoTracking()
+            .Where(x => x.Id == 1)
+            .Select(x => x.NextUserId)
+            .SingleAsync(cancellationToken);
+        int advanced = await db.Revisions.Where(x => x.Id == 1 && x.NextUserId == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, userId + 1), cancellationToken);
+        if (advanced != 1)
+            throw new DbUpdateConcurrencyException("The next user ID changed concurrently.");
+        db.Users.Add(new UserRecord { Name = username, Id = userId, DeliverySecret = User.GenerateDeliverySecret() });
+        var publicGroups = await db.Groups.AsNoTracking()
+            .Where(x => x.IsPublic)
+            .Select(x => x.Name)
+            .ToArrayAsync(cancellationToken);
+        foreach (var groupName in publicGroups)
+            db.Memberships.Add(new MembershipRecord { UserName = username, GroupName = groupName });
+        var (managementToken, managementHash) = ManagementToken.Generate();
+        db.ManagementTokens.Add(new ManagementTokenRecord { UserId = userId, Name = "registration", Hash = managementHash });
+        if (telegramUserId is long telegramId)
+        {
+            if (settings is null)
+                db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserId = userId });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await DeleteAsync(db, hash!, cancellationToken);
+        await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(RegistrationTokenStatus.Success, userId, managementToken);
+    }
+
+    /// <summary>Consumes a link token and atomically creates a live Telegram association.</summary>
+    public async Task<RegistrationTokenResult> RedeemBotLinkAsync(string token, long telegramUserId, CancellationToken cancellationToken = default)
+    {
+        if (telegramUserId <= 0)
+            return new(RegistrationTokenStatus.InvalidTelegramId);
+        await using var db = new StorageContext(store.Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var (status, hash, ownerId) = await FindAsync(db, token, BotLink, cancellationToken);
+        if (status != RegistrationTokenStatus.Success)
+            return new(status);
+        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is { AllowChatAssociation: false })
+            return new(RegistrationTokenStatus.Disabled);
+        if (ownerId is not int id || !await db.Users.AsNoTracking().AnyAsync(x => x.Id == id, cancellationToken))
+            return new(RegistrationTokenStatus.UserNotFound);
+        var existing = await db.BotAssociations.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.TelegramUserId == telegramUserId, cancellationToken);
+        if (existing is not null)
+        {
+            if (existing.UserId != id)
+                return new(RegistrationTokenStatus.ChatAlreadyLinked);
+            await DeleteAsync(db, hash!, cancellationToken);
+            await BumpRevisionAsync(db, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new(RegistrationTokenStatus.Success, id);
+        }
+        if (await db.BotAssociations.AnyAsync(x => x.UserId == id, cancellationToken))
+            return new(RegistrationTokenStatus.UserAlreadyLinked);
+        if (settings is null)
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
+        db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramUserId, UserId = id });
+        await db.SaveChangesAsync(cancellationToken);
+        await DeleteAsync(db, hash!, cancellationToken);
+        await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(RegistrationTokenStatus.Success, id);
+    }
+
+    private async Task<IssuedRegistrationToken> IssueCoreAsync(StorageContext db, string purpose, int? ownerId, TimeSpan duration, CancellationToken ct)
+    {
+        var (token, hash) = ManagementToken.Generate();
+        var expires = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().Add(duration).ToUnixTimeMilliseconds());
+        await db.Database.ExecuteSqlAsync($"INSERT INTO bearer_tokens (token_hash, purpose, owner_user_id, expires_at) VALUES ({Convert.FromHexString(hash)}, {purpose}, {ownerId}, {expires.ToUnixTimeMilliseconds()})", ct);
+        return new IssuedRegistrationToken(token, expires);
+    }
+
+    private async Task<(RegistrationTokenStatus Status, byte[]? Hash, int? OwnerId)> FindAsync(StorageContext db, string? token, string purpose, CancellationToken ct)
+    {
+        var encodedHash = token is null ? null : ManagementToken.HashBearer(token);
+        if (encodedHash is null) return (RegistrationTokenStatus.InvalidToken, null, null);
+        var hash = Convert.FromHexString(encodedHash);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = "SELECT owner_user_id, expires_at FROM bearer_tokens WHERE token_hash = @hash AND purpose = @purpose";
+        AddParameter(command, "@hash", hash);
+        AddParameter(command, "@purpose", purpose);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return (RegistrationTokenStatus.InvalidToken, null, null);
+        int? owner = reader.IsDBNull(0) ? null : checked((int)reader.GetInt64(0));
+        return reader.GetInt64(1) <= clock.GetUtcNow().ToUnixTimeMilliseconds()
+            ? (RegistrationTokenStatus.Expired, null, null)
+            : (RegistrationTokenStatus.Success, hash, owner);
+    }
+
+    private static Task<int> DeleteAsync(StorageContext db, byte[] hash, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"DELETE FROM bearer_tokens WHERE token_hash = {hash}", ct);
+
+    private static Task BumpRevisionAsync(StorageContext db, CancellationToken ct) =>
+        db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), ct);
+
+    private static void AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
+}
+
+public sealed record RegistrationTokenResultWithToken(RegistrationTokenStatus Status, IssuedRegistrationToken? Value = null);
