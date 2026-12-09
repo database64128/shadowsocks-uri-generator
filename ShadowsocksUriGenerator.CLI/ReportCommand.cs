@@ -8,178 +8,60 @@ namespace ShadowsocksUriGenerator.CLI
     {
         public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var session = await store.LoadAsync(cancellationToken);
-            return await PrintReport(session.Users, session.Nodes, session.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
-        }
+            var groupUsage = (await new GroupDatabase(store.Options).ListDataUsageAsync(cancellationToken)).ToList();
+            var userUsage = (await new AdminDatabase(store.Options).ListUserDataUsageAsync(cancellationToken)).ToList();
+            var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
+            ulong totalBytesUsed = groupUsage.Aggregate(0UL, (sum, x) => sum + x.BytesUsed);
+            ulong totalBytesRemaining = groupUsage.All(x => x.BytesRemaining == 0UL) ? 0UL : groupUsage.Aggregate(0UL, (sum, x) => sum + x.BytesRemaining);
 
-        private static async Task<int> PrintReport(Users users, Nodes nodes, Settings settings, SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken)
-        {
-            // collect data
-            var totalBytesUsed = nodes.Groups.Select(x => x.Value.BytesUsed).Aggregate(0UL, (x, y) => x + y);
-            var totalBytesRemaining = nodes.Groups.All(x => x.Value.DataLimitInBytes > 0UL)
-                ? nodes.Groups.Select(x => x.Value.BytesRemaining).Aggregate(0UL, (x, y) => x + y)
-                : 0UL;
+            int groupWidth = Math.Max(5, groupUsage.Select(x => x.Name.Length).DefaultIfEmpty().Max()) + 2;
+            int userWidth = Math.Max(4, userUsage.Select(x => x.Name.Length).DefaultIfEmpty().Max()) + 2;
 
-            var recordsByGroup = nodes.GetDataUsageByGroup();
-            var recordsByUser = users.GetDataUsageByUser();
-
-            // calculate column width
-            var maxGroupNameLength = recordsByGroup.Select(x => x.group.Length)
-                                                   .DefaultIfEmpty()
-                                                   .Max();
-            var groupNameFieldWidth = maxGroupNameLength > 5 ? maxGroupNameLength + 2 : 7;
-            var maxUsernameLength = recordsByUser.Select(x => x.username.Length)
-                                                 .DefaultIfEmpty()
-                                                 .Max();
-            var usernameFieldWidth = maxUsernameLength > 4 ? maxUsernameLength + 2 : 6;
-
-            // sort
-            var groupSortByInEffect = groupSortBy ?? settings.GroupDataUsageDefaultSortBy;
-            recordsByGroup = groupSortByInEffect switch
+            var groups = (groupSortBy ?? settings.GroupDataUsageDefaultSortBy) switch
             {
-                SortBy.DefaultAscending => recordsByGroup,
-                SortBy.DefaultDescending => recordsByGroup.Reverse(),
-                SortBy.NameAscending => recordsByGroup.OrderBy(x => x.group),
-                SortBy.NameDescending => recordsByGroup.OrderByDescending(x => x.group),
-                SortBy.DataUsedAscending => recordsByGroup.OrderBy(x => x.bytesUsed),
-                SortBy.DataUsedDescending => recordsByGroup.OrderByDescending(x => x.bytesUsed),
-                SortBy.DataRemainingAscending => recordsByGroup.OrderBy(x => x.bytesRemaining),
-                SortBy.DataRemainingDescending => recordsByGroup.OrderByDescending(x => x.bytesRemaining),
-                _ => throw new NotImplementedException("This sort method is not implemented!"),
+                SortBy.DefaultDescending => Enumerable.Reverse(groupUsage),
+                SortBy.NameAscending => groupUsage.OrderBy(x => x.Name),
+                SortBy.NameDescending => groupUsage.OrderByDescending(x => x.Name),
+                SortBy.DataUsedAscending => groupUsage.OrderBy(x => x.BytesUsed),
+                SortBy.DataUsedDescending => groupUsage.OrderByDescending(x => x.BytesUsed),
+                SortBy.DataRemainingAscending => groupUsage.OrderBy(x => x.BytesRemaining),
+                SortBy.DataRemainingDescending => groupUsage.OrderByDescending(x => x.BytesRemaining),
+                _ => groupUsage,
+            };
+            var users = (userSortBy ?? settings.UserDataUsageDefaultSortBy) switch
+            {
+                SortBy.DefaultDescending => Enumerable.Reverse(userUsage),
+                SortBy.NameAscending => userUsage.OrderBy(x => x.Name),
+                SortBy.NameDescending => userUsage.OrderByDescending(x => x.Name),
+                SortBy.DataUsedAscending => userUsage.OrderBy(x => x.BytesUsed),
+                SortBy.DataUsedDescending => userUsage.OrderByDescending(x => x.BytesUsed),
+                SortBy.DataRemainingAscending => userUsage.OrderBy(x => x.BytesRemaining),
+                SortBy.DataRemainingDescending => userUsage.OrderByDescending(x => x.BytesRemaining),
+                _ => userUsage,
             };
 
-            var userSortByInEffect = userSortBy ?? settings.UserDataUsageDefaultSortBy;
-            recordsByUser = userSortByInEffect switch
-            {
-                SortBy.DefaultAscending => recordsByUser,
-                SortBy.DefaultDescending => recordsByUser.Reverse(),
-                SortBy.NameAscending => recordsByUser.OrderBy(x => x.username),
-                SortBy.NameDescending => recordsByUser.OrderByDescending(x => x.username),
-                SortBy.DataUsedAscending => recordsByUser.OrderBy(x => x.bytesUsed),
-                SortBy.DataUsedDescending => recordsByUser.OrderByDescending(x => x.bytesUsed),
-                SortBy.DataRemainingAscending => recordsByUser.OrderBy(x => x.bytesRemaining),
-                SortBy.DataRemainingDescending => recordsByUser.OrderByDescending(x => x.bytesRemaining),
-                _ => throw new NotImplementedException("This sort method is not implemented!"),
-            };
-
-            // total
             Console.WriteLine("In the last 30 days:");
             Console.WriteLine();
-
             if (totalBytesUsed != 0UL)
                 Console.WriteLine($"{"Total data used",-24}{InteractionHelper.HumanReadableDataString1024(totalBytesUsed)}");
-
             if (totalBytesRemaining != 0UL)
                 Console.WriteLine($"{"Total data remaining",-24}{InteractionHelper.HumanReadableDataString1024(totalBytesRemaining)}");
-
             Console.WriteLine();
-
-            // by group
             Console.WriteLine("Data usage by group");
-
-            if (recordsByGroup.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-            {
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11);
-                Console.WriteLine($"|{"Group".PadRight(groupNameFieldWidth)}|{"Data Used",11}|");
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11);
-
-                foreach (var (group, bytesUsed, _) in recordsByGroup)
-                {
-                    Console.Write($"|{group.PadRight(groupNameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        Console.WriteLine($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        Console.WriteLine($"{string.Empty,11}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11);
-            }
-            else
-            {
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11, 16);
-                Console.WriteLine($"|{"Group".PadRight(groupNameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11, 16);
-
-                foreach (var (group, bytesUsed, bytesRemaining) in recordsByGroup)
-                {
-                    Console.Write($"|{group.PadRight(groupNameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        Console.Write($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        Console.Write($"{string.Empty,11}|");
-
-                    if (bytesRemaining != 0UL)
-                        Console.WriteLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                    else
-                        Console.WriteLine($"{string.Empty,16}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(groupNameFieldWidth, 11, 16);
-            }
-
+            PrintRows(groups.Select(x => (x.Name, x.BytesUsed, x.BytesRemaining)), groupWidth, "Group");
             Console.WriteLine();
-
-            // by user
             Console.WriteLine("Data usage by user");
+            PrintRows(users.Select(x => (x.Name, x.BytesUsed, x.BytesRemaining)), userWidth, "User");
 
-            if (recordsByUser.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-            {
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11);
-                Console.WriteLine($"|{"User".PadRight(usernameFieldWidth)}|{"Data Used",11}|");
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11);
-
-                foreach (var (username, bytesUsed, _) in recordsByUser)
-                {
-                    Console.Write($"|{username.PadRight(usernameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        Console.WriteLine($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        Console.WriteLine($"{string.Empty,11}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11);
-            }
-            else
-            {
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11, 16);
-                Console.WriteLine($"|{"User".PadRight(usernameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11, 16);
-
-                foreach (var (username, bytesUsed, bytesRemaining) in recordsByUser)
-                {
-                    Console.Write($"|{username.PadRight(usernameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        Console.Write($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        Console.Write($"{string.Empty,11}|");
-
-                    if (bytesRemaining != 0UL)
-                        Console.WriteLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                    else
-                        Console.WriteLine($"{string.Empty,16}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(usernameFieldWidth, 11, 16);
-            }
-
-            // CSV
             if (!string.IsNullOrEmpty(csvOutdir))
             {
-                var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV(recordsByGroup, recordsByUser);
-
+                var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV([.. groups], [.. users]);
                 try
                 {
                     _ = Directory.CreateDirectory(csvOutdir);
-
-                    var writeDataUsageByGroupTask = File.WriteAllTextAsync($"{csvOutdir}/data-usage-by-group.csv", dataUsageByGroup, cancellationToken);
-                    var writeDataUsageByUserTask = File.WriteAllTextAsync($"{csvOutdir}/data-usage-by-user.csv", dataUsageByUser, cancellationToken);
-
-                    await Task.WhenAll(writeDataUsageByGroupTask, writeDataUsageByUserTask);
-
+                    await Task.WhenAll(
+                        File.WriteAllTextAsync($"{csvOutdir}/data-usage-by-group.csv", dataUsageByGroup, cancellationToken),
+                        File.WriteAllTextAsync($"{csvOutdir}/data-usage-by-user.csv", dataUsageByUser, cancellationToken));
                     Console.WriteLine();
                     Console.WriteLine($"Written to {csvOutdir}/data-usage-by-group.csv");
                     Console.WriteLine($"Written to {csvOutdir}/data-usage-by-user.csv");
@@ -194,8 +76,30 @@ namespace ShadowsocksUriGenerator.CLI
                     return 1;
                 }
             }
-
             return 0;
+        }
+
+        private static void PrintRows(IEnumerable<(string Name, ulong BytesUsed, ulong BytesRemaining)> rows, int width, string heading)
+        {
+            var records = rows.ToArray();
+            if (records.All(x => x.BytesRemaining == 0UL))
+            {
+                ConsoleHelper.PrintTableBorder(width, 11);
+                Console.WriteLine($"|{heading.PadRight(width)}|{"Data Used",11}|");
+                ConsoleHelper.PrintTableBorder(width, 11);
+                foreach (var row in records)
+                    Console.WriteLine($"|{row.Name.PadRight(width)}|{(row.BytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesUsed) : string.Empty),11}|");
+                ConsoleHelper.PrintTableBorder(width, 11);
+            }
+            else
+            {
+                ConsoleHelper.PrintTableBorder(width, 11, 16);
+                Console.WriteLine($"|{heading.PadRight(width)}|{"Data Used",11}|{"Data Remaining",16}|");
+                ConsoleHelper.PrintTableBorder(width, 11, 16);
+                foreach (var row in records)
+                    Console.WriteLine($"|{row.Name.PadRight(width)}|{(row.BytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesUsed) : string.Empty),11}|{(row.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesRemaining) : string.Empty),16}|");
+                ConsoleHelper.PrintTableBorder(width, 11, 16);
+            }
         }
     }
 }
