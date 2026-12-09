@@ -20,15 +20,15 @@ public class ManagementTelegramTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            snapshot.Users.AddUser("bob");
-            snapshot.Users.UserDict["bob"].DeliverySecret = "bob-id";
-            snapshot.Bot = new BotData { ChatAssociations = { [1] = 1, [2] = 2 } };
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            session.Users.AddUser("bob");
+            session.Users.UserDict["bob"].DeliverySecret = "bob-id";
+            session.Bot = new BotData { ChatAssociations = { [1] = 1, [2] = 2 } };
             return Task.FromResult(true);
         });
         var replies = new ReplyHandler();

@@ -22,11 +22,11 @@ public class OwnedApiIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                snapshot.Users.UserDict.Add("bob", new User { Uuid = "bob-id" });
-                await store.SaveAsync(snapshot);
+                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+                session.Users.UserDict.Add("bob", new User { Uuid = "bob-id" });
+                await store.SaveAsync(session);
             }
             var (aliceToken, aliceHash) = MakeToken();
             var (bobToken, bobHash) = MakeToken();
@@ -225,10 +225,10 @@ public class OwnedApiIntegrationTests
                     await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 using (var renamed = await Send(client, HttpMethod.Patch, "/manage/v1/groups/alpha", aliceToken, true, new { name = "new-group" }, timeout.Token))
                     await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-                using (var snapshot = await store.LoadAsync())
+                using (var session = await store.LoadAsync())
                 {
-                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].Port).IsEqualTo(443);
-                    await Assert.That(snapshot.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerId).IsEqualTo(1);
+                    await Assert.That(session.Nodes.Groups["new-group"].NodeDict["new-node"].Port).IsEqualTo(443);
+                    await Assert.That(session.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerId).IsEqualTo(1);
                 }
                 using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/new-group", aliceToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);

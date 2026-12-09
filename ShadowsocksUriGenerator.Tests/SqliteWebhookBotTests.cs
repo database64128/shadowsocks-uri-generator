@@ -19,14 +19,14 @@ public class SqliteWebhookBotTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            session.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = session.Users.UserDict["alice"].Id } };
+            await store.SaveAsync(session);
         }
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
@@ -63,14 +63,14 @@ public class SqliteWebhookBotTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            snapshot.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = snapshot.Users.UserDict["alice"].Id } };
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            session.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = session.Users.UserDict["alice"].Id } };
+            await store.SaveAsync(session);
         }
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);

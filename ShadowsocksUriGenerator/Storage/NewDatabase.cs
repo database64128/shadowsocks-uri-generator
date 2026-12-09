@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -6,7 +6,7 @@ namespace ShadowsocksUriGenerator.Storage;
 /// <summary>Creates a complete database before publishing it at its final path.</summary>
 public static class NewDatabase
 {
-    public static async Task CreateAsync(string databasePath, Func<SnapshotStore, CancellationToken, Task> populate, CancellationToken cancellationToken = default)
+    public static async Task CreateAsync(string databasePath, Func<StorageDatabase, CancellationToken, Task> populate, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(populate);
         var destination = Path.GetFullPath(databasePath);
@@ -19,7 +19,7 @@ public static class NewDatabase
         try
         {
             var connectionString = new SqliteConnectionStringBuilder { DataSource = temporary, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, Pooling = false }.ToString();
-            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
+            var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
             await store.InitializeAsync(cancellationToken);
             await populate(store, cancellationToken);
             await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: true, cancellationToken);

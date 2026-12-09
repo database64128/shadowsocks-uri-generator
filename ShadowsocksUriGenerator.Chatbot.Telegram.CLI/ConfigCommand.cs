@@ -5,10 +5,10 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.CLI;
 
 public static class ConfigCommand
 {
-    public static async Task<int> Get(SnapshotStore store, CancellationToken cancellationToken = default)
+    public static async Task<int> Get(StorageDatabase store, CancellationToken cancellationToken = default)
     {
-        using var snapshot = await store.LoadAsync(cancellationToken);
-        return Print(BotConfig.FromDatabase(snapshot.Bot));
+        using var session = await store.LoadAsync(cancellationToken);
+        return Print(BotConfig.FromDatabase(session.Bot));
     }
 
     private static int Print(BotConfig botConfig)
@@ -31,11 +31,11 @@ public static class ConfigCommand
         return 0;
     }
 
-    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, SnapshotStore store, CancellationToken cancellationToken = default)
+    public static async Task<int> Set(string? botToken, string? serviceName, bool? usersCanSeeAllUsers, bool? usersCanSeeAllGroups, bool? usersCanSeeGroupDataUsage, bool? usersCanSeeGroupDataLimit, bool? allowChatAssociation, StorageDatabase store, CancellationToken cancellationToken = default)
     {
-        return await store.ExecuteWriteAsync((snapshot, _) =>
+        return await store.ExecuteWriteAsync((session, _) =>
         {
-            var data = snapshot.Bot ??= new BotData();
+            var data = session.Bot ??= new BotData();
             var config = BotConfig.FromDatabase(data);
             Apply(config);
             config.UpdateDatabase(data);

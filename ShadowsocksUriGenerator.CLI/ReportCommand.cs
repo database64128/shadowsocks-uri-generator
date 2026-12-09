@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Data;
+﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 
@@ -6,10 +6,10 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class ReportCommand
     {
-        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return await PrintReport(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
+            using var session = await store.LoadAsync(cancellationToken);
+            return await PrintReport(session.Users, session.Nodes, session.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
         }
 
         private static async Task<int> PrintReport(Users users, Nodes nodes, Settings settings, SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken)

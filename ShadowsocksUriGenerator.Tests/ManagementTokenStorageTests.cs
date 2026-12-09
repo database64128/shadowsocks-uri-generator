@@ -14,7 +14,7 @@ public class ManagementTokenStorageTests
     {
         public string DirectoryPath { get; } = Path.Combine(Environment.CurrentDirectory, $"storage-tests-{Guid.NewGuid():N}");
         public string PathName => Path.Combine(DirectoryPath, ApplicationDatabase.DefaultFileName);
-        public SnapshotStore Store { get; private set; } = null!;
+        public StorageDatabase Store { get; private set; } = null!;
 
         public async Task InitializeAsync()
         {
@@ -29,15 +29,15 @@ public class ManagementTokenStorageTests
         }
     }
 
-    private static async Task SeedAsync(SnapshotStore store)
+    private static async Task SeedAsync(StorageDatabase store)
     {
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            snapshot.Users.AddUser("bob");
-            snapshot.Users.UserDict["bob"].DeliverySecret = "bob-id";
-            snapshot.Bot = new BotData { ChatAssociations = { [42] = 1 } };
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            session.Users.AddUser("bob");
+            session.Users.UserDict["bob"].DeliverySecret = "bob-id";
+            session.Bot = new BotData { ChatAssociations = { [42] = 1 } };
             return Task.FromResult(true);
         });
     }
@@ -70,9 +70,9 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        await db.Store.ExecuteWriteAsync((snapshot, _) =>
+        await db.Store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Bot!.AllowChatAssociation = false;
+            session.Bot!.AllowChatAssociation = false;
             return Task.FromResult(true);
         });
 
@@ -88,10 +88,10 @@ public class ManagementTokenStorageTests
         await db.InitializeAsync();
         await SeedAsync(db.Store);
         var upgraded = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
-        using (var snapshot = await upgraded.LoadAsync())
+        using (var session = await upgraded.LoadAsync())
         {
-            await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(snapshot.Bot!.ChatAssociations[42]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
+            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
+            await Assert.That(session.Bot!.ChatAssociations[42]).IsEqualTo(session.Users.UserDict["alice"].Id);
         }
         var tokens = new ManagementTokenStore(upgraded.Options);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
@@ -100,7 +100,7 @@ public class ManagementTokenStorageTests
         await verify.OpenAsync();
         await using var read = verify.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
     }
 
     [Test]
@@ -113,11 +113,11 @@ public class ManagementTokenStorageTests
         var telegram = new TelegramStore(db.Store.Options);
         await Assert.That((await telegram.GetLinkedUserAsync(42)).Value!.DeliverySecret).IsEqualTo("alice-id");
         await Assert.That(await tokens.CreateForTelegramAsync(42, "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
-        await db.Store.ExecuteWriteAsync((snapshot, _) =>
+        await db.Store.ExecuteWriteAsync((session, _) =>
         {
-            var alice = snapshot.Users.UserDict["alice"];
-            snapshot.Users.UserDict.Remove("alice");
-            snapshot.Users.UserDict.Add("renamed", alice);
+            var alice = session.Users.UserDict["alice"];
+            session.Users.UserDict.Remove("alice");
+            session.Users.UserDict.Add("renamed", alice);
             return Task.FromResult(true);
         });
         await Assert.That((await tokens.ListForTelegramAsync(42)).Value!).IsEquivalentTo(["one"]);
@@ -125,9 +125,9 @@ public class ManagementTokenStorageTests
         await Assert.That(await telegram.UnlinkAsync(42)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(42, "alice-id")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
-        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("renamed"); return Task.FromResult(true); });
+        await db.Store.ExecuteWriteAsync((session, _) => { session.Users.UserDict.Remove("renamed"); return Task.FromResult(true); });
         await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
-        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Add("renamed", new User { Uuid = "alice-id" }); return Task.FromResult(true); });
+        await db.Store.ExecuteWriteAsync((session, _) => { session.Users.UserDict.Add("renamed", new User { Uuid = "alice-id" }); return Task.FromResult(true); });
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
     }
 
@@ -139,11 +139,11 @@ public class ManagementTokenStorageTests
         await SeedAsync(db.Store);
         var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
-        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict["bob"].DeliverySecret = "alice-id"; return Task.FromResult(true); });
+        await db.Store.ExecuteWriteAsync((session, _) => { session.Users.UserDict["bob"].DeliverySecret = "alice-id"; return Task.FromResult(true); });
         await Assert.That(await tokens.CreateAsync("alice", "two", HashB)).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await new TelegramStore(db.Store.Options).LinkAsync(43, "alice-id")).IsEqualTo(TelegramAssociationResult.AmbiguousUser);
         await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.Success);
-        await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("alice"); return Task.FromResult(true); });
+        await db.Store.ExecuteWriteAsync((session, _) => { session.Users.UserDict.Remove("alice"); return Task.FromResult(true); });
         await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
     }
 
@@ -206,7 +206,7 @@ public class ManagementTokenStorageTests
     }
 
     [Test]
-    public async Task StaleSnapshotsCannotUndoCredentialMutations()
+    public async Task StaleSessionsCannotUndoCredentialMutations()
     {
         await using var db = new Database();
         await db.InitializeAsync();
@@ -239,7 +239,7 @@ public class ManagementTokenStorageTests
         await db.Store.UpgradeAsync();
 
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
         var linked = await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42);

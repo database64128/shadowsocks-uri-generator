@@ -1339,8 +1339,8 @@ internal class Program
         settingsGetCommand.SetAction(async (_, cancellationToken) =>
         {
             var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return SettingsCommand.Print(snapshot.Settings);
+            using var session = await store.LoadAsync(cancellationToken);
+            return SettingsCommand.Print(session.Settings);
         });
 
         settingsSetCommand.Options.Add(settingsUserDataUsageDefaultSortByOption);
@@ -1429,7 +1429,7 @@ internal class Program
         }
         return InvokeChecked(rootCommand.Parse(args));
 
-        static Task<SnapshotStore> SelectedStore(ParseResult _, CancellationToken cancellationToken) =>
+        static Task<StorageDatabase> SelectedStore(ParseResult _, CancellationToken cancellationToken) =>
             ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
 
         static Task<int> InvokeChecked(ParseResult parsed, CancellationToken cancellationToken = default) =>

@@ -9,7 +9,7 @@ public static class ApplicationDatabase
     public const string DefaultFileName = "data.db";
     private static readonly string[] s_legacyFiles = ["Users.json", "Nodes.json", "Settings.json", "TelegramBotConfig.json"];
 
-    public static async Task<SnapshotStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+    public static async Task<StorageDatabase> OpenAsync(string directory, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         string root = Path.GetFullPath(directory);
@@ -24,7 +24,7 @@ public static class ApplicationDatabase
             ForeignKeys = true,
             Pooling = false,
         }.ToString();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
         if (!File.Exists(databasePath))
         {
             var legacy = s_legacyFiles.Where(name => File.Exists(Path.Combine(root, name))).ToArray();
@@ -46,7 +46,7 @@ public static class ApplicationDatabase
             }
         }
         await store.UpgradeAsync(cancellationToken);
-        using var createdSnapshot = await store.LoadAsync(cancellationToken);
+        using var createdSession = await store.LoadAsync(cancellationToken);
         await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
         return store;
     }

@@ -16,10 +16,10 @@ namespace ShadowsocksUriGenerator.CLI
             string? groupType,
             Uri? ssmv1BaseUri,
             string? ssmv1ServerMethod,
-            SnapshotStore store,
+            StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(AddGroups(snapshot.Nodes, snapshot.Users, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod)), cancellationToken);
+                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(AddGroups(session.Nodes, session.Users, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod)), cancellationToken);
         }
 
         private static int AddGroups(Nodes nodes, Users? users, string[] groups, string? owner, string? groupType, Uri? ssmv1BaseUri, string? ssmv1ServerMethod)
@@ -76,9 +76,9 @@ namespace ShadowsocksUriGenerator.CLI
             string? ssmv1ServerMethod,
             bool unsetOwner,
             bool unsetSSMv1BaseUri,
-            SnapshotStore store, CancellationToken cancellationToken = default)
+            StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(EditGroups(snapshot.Users, snapshot.Nodes, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(EditGroups(session.Users, session.Nodes, groups, owner, groupType, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri)), cancellationToken);
         }
 
         private static (int Result, bool Changed) EditGroups(Users users, Nodes nodes, string[] groups, string? owner, string? groupType, Uri? ssmv1BaseUri, string? ssmv1ServerMethod, bool unsetOwner, bool unsetSSMv1BaseUri)
@@ -176,9 +176,9 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> Rename(string oldName, string newName, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Rename(string oldName, string newName, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RenameGroup(snapshot.Users, snapshot.Nodes, oldName, newName)), cancellationToken);
+                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(RenameGroup(session.Users, session.Nodes, oldName, newName)), cancellationToken);
         }
 
         private static int RenameGroup(Users users, Nodes nodes, string oldName, string newName)
@@ -203,9 +203,9 @@ namespace ShadowsocksUriGenerator.CLI
             return result;
         }
 
-        public static async Task<int> Remove(string[] groups, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Remove(string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveGroups(snapshot.Users, snapshot.Nodes, groups)), cancellationToken);
+                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(RemoveGroups(session.Users, session.Nodes, groups)), cancellationToken);
         }
 
         private static int RemoveGroups(Users users, Nodes nodes, string[] groups)
@@ -227,10 +227,10 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> List(bool namesOnly, bool onePerLine, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> List(bool namesOnly, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintGroups(snapshot.Users, snapshot.Nodes, namesOnly, onePerLine);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintGroups(session.Users, session.Nodes, namesOnly, onePerLine);
         }
 
         private static int PrintGroups(Users users, Nodes nodes, bool namesOnly, bool onePerLine)
@@ -300,10 +300,10 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> Get(string group, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Get(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintGroup(snapshot.Users, snapshot.Nodes, group);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintGroup(session.Users, session.Nodes, group);
         }
 
         private static int PrintGroup(Users users, Nodes nodes, string group)
@@ -342,9 +342,9 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> AddUsers(string group, string[] usernames, bool allUsers, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> AddUsers(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(AddGroupUsers(snapshot.Users, snapshot.Nodes, group, usernames, allUsers)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(AddGroupUsers(session.Users, session.Nodes, group, usernames, allUsers)), cancellationToken);
         }
 
         private static (int Result, bool Changed) AddGroupUsers(Users users, Nodes nodes, string group, string[] usernames, bool allUsers)
@@ -402,9 +402,9 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> RemoveUsers(string group, string[] usernames, bool allUsers, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> RemoveUsers(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(RemoveGroupUsers(snapshot.Users, snapshot.Nodes, group, usernames, allUsers)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(RemoveGroupUsers(session.Users, session.Nodes, group, usernames, allUsers)), cancellationToken);
         }
 
         private static (int Result, bool Changed) RemoveGroupUsers(Users users, Nodes nodes, string group, string[] usernames, bool allUsers)
@@ -445,10 +445,10 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> ListUsers(string group, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> ListUsers(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintGroupUsers(snapshot.Users, group);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintGroupUsers(session.Users, group);
         }
 
         private static int PrintGroupUsers(Users users, string group)
@@ -493,10 +493,10 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> ListUserPSKs(string group, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> ListUserPSKs(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return await PrintGroupPsks(snapshot.Users, group);
+            using var session = await store.LoadAsync(cancellationToken);
+            return await PrintGroupPsks(session.Users, group);
         }
 
         private static async Task<int> PrintGroupPsks(Users users, string group)
@@ -535,9 +535,9 @@ namespace ShadowsocksUriGenerator.CLI
             string password,
             string[] usernames,
             bool allUsers,
-            SnapshotStore store, CancellationToken cancellationToken = default)
+            StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(AddGroupCredentials(snapshot.Users, snapshot.Nodes, group, method, password, usernames, allUsers)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(AddGroupCredentials(session.Users, session.Nodes, group, method, password, usernames, allUsers)), cancellationToken);
         }
 
         private static (int Result, bool Changed) AddGroupCredentials(Users users, Nodes nodes, string group, string method, string password, string[] usernames, bool allUsers)
@@ -609,9 +609,9 @@ namespace ShadowsocksUriGenerator.CLI
             string[] usernames,
             bool allUsers,
             bool overwriteExisting,
-            SnapshotStore store, CancellationToken cancellationToken = default)
+            StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(GenerateGroupCredentials(snapshot.Users, snapshot.Nodes, group, method, usernames, allUsers, overwriteExisting)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(GenerateGroupCredentials(session.Users, session.Nodes, group, method, usernames, allUsers, overwriteExisting)), cancellationToken);
         }
 
         private static (int Result, bool Changed) GenerateGroupCredentials(Users users, Nodes nodes, string group, string method, string[] usernames, bool allUsers, bool overwriteExisting)
@@ -669,9 +669,9 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> RemoveCredentials(string group, string[] usernames, bool allUsers, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> RemoveCredentials(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, _) => Task.FromResult(RemoveGroupCredentials(snapshot.Users, snapshot.Nodes, group, usernames, allUsers)), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, _) => Task.FromResult(RemoveGroupCredentials(session.Users, session.Nodes, group, usernames, allUsers)), cancellationToken);
         }
 
         private static (int Result, bool Changed) RemoveGroupCredentials(Users users, Nodes nodes, string group, string[] usernames, bool allUsers)
@@ -713,10 +713,10 @@ namespace ShadowsocksUriGenerator.CLI
             return (commandResult, true);
         }
 
-        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintGroupDataUsage(snapshot.Users, snapshot.Nodes, snapshot.Settings, group, sortBy);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintGroupDataUsage(session.Users, session.Nodes, session.Settings, group, sortBy);
         }
 
         private static int PrintGroupDataUsage(Users users, Nodes nodes, Settings settings, string group, SortBy? sortBy)
@@ -810,10 +810,10 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetDataLimit(string group, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataLimit(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintGroupDataLimit(snapshot.Nodes, group);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintGroupDataLimit(session.Nodes, group);
         }
 
         private static int PrintGroupDataLimit(Nodes nodes, string group)
@@ -880,9 +880,9 @@ namespace ShadowsocksUriGenerator.CLI
             ulong? global,
             ulong? perUser,
             string[] usernames,
-            SnapshotStore store, CancellationToken cancellationToken = default)
+            StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(SetGroupDataLimit(snapshot.Users, snapshot.Nodes, groups, global, perUser, usernames)), cancellationToken);
+                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(SetGroupDataLimit(session.Users, session.Nodes, groups, global, perUser, usernames)), cancellationToken);
         }
 
         private static int SetGroupDataLimit(Users users, Nodes nodes, string[] groups, ulong? global, ulong? perUser, string[] usernames)
@@ -959,14 +959,14 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> PullAsync(ReadOnlyMemory<string> groupNames, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> PullAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => SyncGroups(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupNames, true, token), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, token) => SyncGroups(session.Users, session.Nodes, session.Settings, groupNames, true, token), cancellationToken);
         }
 
-        public static async Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => SyncGroups(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupNames, false, token), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, token) => SyncGroups(session.Users, session.Nodes, session.Settings, groupNames, false, token), cancellationToken);
         }
 
         private static async Task<(int Result, bool Changed)> SyncGroups(Users users, Nodes nodes, Settings settings, ReadOnlyMemory<string> groupNames, bool pull, CancellationToken cancellationToken)

@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.Text.Json;
@@ -57,8 +57,8 @@ internal static class JsonMigration
                 AllowChatAssociation = bot.AllowChatAssociation,
                 ChatAssociations = associations,
             };
-            var snapshot = new StorageSnapshot(0, users, nodes, settings);
-            int result = await NewDatabaseWriter.WriteAsync(databasePath, snapshot, botData, cancellationToken);
+            var session = new DatabaseSession(0, users, nodes, settings);
+            int result = await NewDatabaseWriter.WriteAsync(databasePath, session, botData, cancellationToken);
             if (result == 0)
                 Console.WriteLine($"Imported legacy data into {databasePath}. The source files were not modified.");
             return result;

@@ -12,15 +12,15 @@ public class TelegramStoreTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "Alice-ID";
-            snapshot.Users.AddUser("bob");
-            snapshot.Users.UserDict["bob"].DeliverySecret = "Bob-ID";
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "Alice-ID";
+            session.Users.AddUser("bob");
+            session.Users.UserDict["bob"].DeliverySecret = "Bob-ID";
+            await store.SaveAsync(session);
         }
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkAsync(1, "missing")).IsEqualTo(TelegramAssociationResult.UserNotFound);
@@ -39,14 +39,14 @@ public class TelegramStoreTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            snapshot.Bot = new BotData { AllowChatAssociation = false, ChatAssociations = { [1] = 1 } };
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
+            session.Bot = new BotData { AllowChatAssociation = false, ChatAssociations = { [1] = 1 } };
+            await store.SaveAsync(session);
         }
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkAsync(2, "alice-id")).IsEqualTo(TelegramAssociationResult.Disabled);

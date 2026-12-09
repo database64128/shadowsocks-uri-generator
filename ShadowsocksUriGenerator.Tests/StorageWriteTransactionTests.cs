@@ -1,33 +1,33 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SnapshotWriteTransactionTests
+public class StorageWriteTransactionTests
 {
     [Test]
     public async Task FailedCallbackRollsBackAndReleasesTransaction()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
 
-        await Assert.That(() => store.ExecuteWriteAsync<int>((snapshot, _) =>
+        await Assert.That(() => store.ExecuteWriteAsync<int>((session, _) =>
         {
-            snapshot.Users.AddUser("discarded");
-            snapshot.Nodes.AddGroup("discarded");
+            session.Users.AddUser("discarded");
+            session.Nodes.AddGroup("discarded");
             throw new InvalidOperationException("failed operation");
         })).Throws<InvalidOperationException>();
         using var afterFailure = await store.LoadAsync();
         await Assert.That(afterFailure.Revision).IsEqualTo(0);
         await Assert.That(afterFailure.Users.UserDict.Count).IsEqualTo(0);
         await Assert.That(afterFailure.Nodes.Groups.Count).IsEqualTo(0);
-        var result = await store.ExecuteWriteAsync((snapshot, _) =>
+        var result = await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("saved");
-            snapshot.Nodes.AddGroup("saved");
+            session.Users.AddUser("saved");
+            session.Nodes.AddGroup("saved");
             return Task.FromResult(42);
         });
         await Assert.That(result).IsEqualTo(42);
@@ -38,7 +38,7 @@ public class SnapshotWriteTransactionTests
     }
 
     [Test]
-    public async Task WalAllowsWriterCommitWhileReaderHoldsSnapshot()
+    public async Task WalAllowsWriterCommitWhileReaderHoldsSession()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-wal-reader-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -53,9 +53,9 @@ public class SnapshotWriteTransactionTests
             command.Transaction = transaction;
             command.CommandText = "SELECT Revision FROM Revisions WHERE Id = 1";
             await Assert.That((long)(await command.ExecuteScalarAsync())!).IsEqualTo(0L);
-            await store.ExecuteWriteAsync((snapshot, _) =>
+            await store.ExecuteWriteAsync((session, _) =>
             {
-                snapshot.Users.AddUser("alice");
+                session.Users.AddUser("alice");
                 return Task.FromResult(true);
             }).WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That((long)(await command.ExecuteScalarAsync())!).IsEqualTo(0L);
@@ -83,14 +83,14 @@ public class SnapshotWriteTransactionTests
                 ForeignKeys = true,
                 Pooling = false,
             }.ToString();
-            var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
+            var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
             await store.InitializeAsync();
             using var stale = await store.LoadAsync();
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var writer = store.ExecuteWriteAsync(async (snapshot, cancellationToken) =>
+            var writer = store.ExecuteWriteAsync(async (session, cancellationToken) =>
             {
-                snapshot.Users.AddUser("first");
+                session.Users.AddUser("first");
                 entered.SetResult();
                 await release.Task.WaitAsync(cancellationToken);
                 return true;

@@ -22,7 +22,7 @@ public class DatabaseSchemaStartupLockTests
         DefaultTimeout = 5,
     }.ToString();
 
-    private static SnapshotStore Store(string path) => new(new DbContextOptionsBuilder<StorageContext>().UseSqlite(ConnectionString(path)).Options);
+    private static StorageDatabase Store(string path) => new(new DbContextOptionsBuilder<StorageContext>().UseSqlite(ConnectionString(path)).Options);
 
     private static async Task ExecuteAsync(SqliteConnection connection, string sql, SqliteTransaction? transaction = null)
     {
@@ -79,11 +79,11 @@ public class DatabaseSchemaStartupLockTests
     private static async Task CreateV3Async(string root)
     {
         var store = await ApplicationDatabase.OpenAsync(root);
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Settings.ApiServerBaseUrl = "https://example.test";
-            snapshot.Settings.ServiceRunIntervalSecs = 123;
+            session.Users.AddUser("alice");
+            session.Settings.ApiServerBaseUrl = "https://example.test";
+            session.Settings.ServiceRunIntervalSecs = 123;
             return Task.FromResult(true);
         });
         await new RegistrationTokenStore(store.Options).IssueRegistrationAsync();
@@ -142,8 +142,8 @@ public class DatabaseSchemaStartupLockTests
             await transaction.RollbackAsync();
             var opened = await opening;
             await Assert.That(completed).IsTrue();
-            using var snapshot = await opened.LoadAsync();
-            await Assert.That(snapshot.Revision).IsEqualTo(0);
+            using var session = await opened.LoadAsync();
+            await Assert.That(session.Revision).IsEqualTo(0);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -170,7 +170,7 @@ public class DatabaseSchemaStartupLockTests
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             command.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
             command.CommandText = "SELECT DeliverySecret FROM Users WHERE Name='alice'";
@@ -196,16 +196,16 @@ public class DatabaseSchemaStartupLockTests
             })).ToArray();
             gate.SetResult();
             var stores = await Task.WhenAll(openings);
-            using var snapshot = await stores[0].LoadAsync();
-            await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(snapshot.Revision).IsEqualTo(1);
-            await Assert.That(snapshot.Settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
-            await Assert.That(snapshot.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
+            using var session = await stores[0].LoadAsync();
+            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
+            await Assert.That(session.Revision).IsEqualTo(1);
+            await Assert.That(session.Settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
+            await Assert.That(session.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
             await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             command.CommandText = "SELECT count(*) FROM bearer_tokens";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
             command.CommandText = """
@@ -258,14 +258,14 @@ public class DatabaseSchemaStartupLockTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(root);
-            await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.AddUser("alice"); return Task.FromResult(true); });
+            await store.ExecuteWriteAsync((session, _) => { session.Users.AddUser("alice"); return Task.FromResult(true); });
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var connection = new SqliteConnection(ConnectionString(path));
             await connection.OpenAsync();
             await ExecuteAsync(connection, "DROP TABLE bearer_tokens");
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var snapshot = await reopened.LoadAsync();
-            await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
+            using var session = await reopened.LoadAsync();
+            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
@@ -347,8 +347,8 @@ public class DatabaseSchemaStartupLockTests
             var stores = await Task.WhenAll(starts);
             foreach (var store in stores)
             {
-                using var snapshot = await store.LoadAsync();
-                await Assert.That(snapshot.Revision).IsEqualTo(0);
+                using var session = await store.LoadAsync();
+                await Assert.That(session.Revision).IsEqualTo(0);
             }
             await Assert.That(Directory.GetFiles(root, "*.tmp").Length).IsEqualTo(0);
         }

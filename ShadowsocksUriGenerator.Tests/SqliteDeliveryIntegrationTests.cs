@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Data;
+﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
@@ -11,20 +11,20 @@ namespace ShadowsocksUriGenerator.Tests;
 public class SqliteDeliveryIntegrationTests
 {
     [Test]
-    public async Task ServerReadsCoherentDatabaseSnapshotsAndObservesLaterWrites()
+    public async Task ServerReadsCoherentDatabaseSessionsAndObservesLaterWrites()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-server-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                snapshot.Users.UserDict["alice"].AddCredential("group", "aes-256-gcm", "password");
-                snapshot.Nodes.AddGroup("group");
-                snapshot.Nodes.Groups["group"].NodeDict.Add("node", new Node { Host = "before.example.com", Port = 8388 });
-                await store.SaveAsync(snapshot);
+                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+                session.Users.UserDict["alice"].AddCredential("group", "aes-256-gcm", "password");
+                session.Nodes.AddGroup("group");
+                session.Nodes.Groups["group"].NodeDict.Add("node", new Node { Host = "before.example.com", Port = 8388 });
+                await store.SaveAsync(session);
             }
             var port = GetPort();
             using var process = StartServer(directory, port);
@@ -106,13 +106,13 @@ public class SqliteDeliveryIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                snapshot.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                snapshot.Settings.ServicePullFromServers = false;
-                snapshot.Settings.ServiceDeployToServers = false;
-                snapshot.Settings.ServiceRunIntervalSecs = 3600;
-                await store.SaveAsync(snapshot);
+                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
+                session.Settings.ServicePullFromServers = false;
+                session.Settings.ServiceDeployToServers = false;
+                session.Settings.ServiceRunIntervalSecs = 3600;
+                await store.SaveAsync(session);
             }
             var port = GetPort();
             using var process = StartServer(directory, port, "--ScheduledTasks:Enabled=true");

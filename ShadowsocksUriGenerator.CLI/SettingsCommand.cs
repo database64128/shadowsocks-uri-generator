@@ -41,12 +41,12 @@ namespace ShadowsocksUriGenerator.CLI
             int? serviceRunIntervalSecs,
             bool? servicePullFromServers,
             bool? serviceDeployToServers,
-            SnapshotStore store,
+            StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            return await store.ExecuteWriteAsync((snapshot, _) =>
+            return await store.ExecuteWriteAsync((session, _) =>
             {
-                Apply(snapshot.Settings);
+                Apply(session.Settings);
                 return Task.FromResult(0);
             }, cancellationToken);
 

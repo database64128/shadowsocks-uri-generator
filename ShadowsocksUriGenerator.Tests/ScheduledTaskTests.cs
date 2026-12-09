@@ -43,18 +43,18 @@ public class ScheduledTaskTests
     }
 
     [Test]
-    public async Task IterationUsesTheSuppliedDatabaseSnapshot()
+    public async Task IterationUsesTheSuppliedDatabaseSession()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         using var initial = await store.LoadAsync();
         initial.Users.AddUser("alice");
         initial.Settings.ServicePullFromServers = false;
         initial.Settings.ServiceDeployToServers = false;
         await store.SaveAsync(initial);
-        var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ScheduledUpdateRunner.RunOnceAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
+        var succeeded = await store.ExecuteWriteAsync((session, token) => ScheduledUpdateRunner.RunOnceAsync(session.Users, session.Nodes, session.Settings, token));
         await Assert.That(succeeded).IsTrue();
         using var saved = await store.LoadAsync();
         await Assert.That(saved.Revision).IsEqualTo(2);
@@ -74,11 +74,11 @@ public class ScheduledTaskTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Settings.ServiceRunIntervalSecs = 0;
+            session.Settings.ServiceRunIntervalSecs = 0;
             return Task.FromResult(true);
         });
         var logger = new WorkerLogger();
@@ -104,11 +104,11 @@ public class ScheduledTaskTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.ExecuteWriteAsync((snapshot, _) =>
+            await store.ExecuteWriteAsync((session, _) =>
             {
-                snapshot.Settings.ServiceRunIntervalSecs = int.MaxValue;
-                snapshot.Settings.ServicePullFromServers = false;
-                snapshot.Settings.ServiceDeployToServers = false;
+                session.Settings.ServiceRunIntervalSecs = int.MaxValue;
+                session.Settings.ServicePullFromServers = false;
+                session.Settings.ServiceDeployToServers = false;
                 return Task.FromResult(true);
             });
             var logger = new WorkerLogger();
@@ -121,8 +121,8 @@ public class ScheduledTaskTests
                 {
                     if (logger.Failure.Task.IsCompleted)
                         throw new InvalidOperationException("Scheduled worker iteration failed.", await logger.Failure.Task);
-                    using var snapshot = await store.LoadAsync(timeout.Token);
-                    if (snapshot.Revision >= 2)
+                    using var session = await store.LoadAsync(timeout.Token);
+                    if (session.Revision >= 2)
                         break;
                     await Task.Delay(50, timeout.Token);
                 }

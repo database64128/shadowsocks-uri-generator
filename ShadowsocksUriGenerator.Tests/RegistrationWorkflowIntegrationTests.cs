@@ -99,10 +99,10 @@ public class RegistrationWorkflowIntegrationTests
                     await Assert.That(botLinkToken).IsNotNullOrEmpty();
                 }
 
-                using (var snapshot = await store.LoadAsync(timeout.Token))
+                using (var session = await store.LoadAsync(timeout.Token))
                 {
-                    apiInitialSecret = snapshot.Users.UserDict["alice"].DeliverySecret;
-                    await Assert.That(snapshot.Users.UserDict["alice"].Id).IsEqualTo(aliceId);
+                    apiInitialSecret = session.Users.UserDict["alice"].DeliverySecret;
+                    await Assert.That(session.Users.UserDict["alice"].Id).IsEqualTo(aliceId);
                 }
                 using (var beforeRotation = await client.GetAsync($"/sip008/{apiInitialSecret}", timeout.Token))
                     await Assert.That(beforeRotation.StatusCode).IsEqualTo(HttpStatusCode.OK);

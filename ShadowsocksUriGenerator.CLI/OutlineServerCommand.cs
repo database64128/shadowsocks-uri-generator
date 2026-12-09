@@ -7,9 +7,9 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OutlineServerCommand
     {
-        public static async Task<int> Add(string group, string apiKey, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Add(string group, string apiKey, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => AssociateOutlineServer(snapshot.Users, snapshot.Nodes, snapshot.Settings, group, apiKey, token), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, token) => AssociateOutlineServer(session.Users, session.Nodes, session.Settings, group, apiKey, token), cancellationToken);
         }
 
         private static async Task<(int Result, bool Changed)> AssociateOutlineServer(Users users, Nodes nodes, Settings settings, string group, string apiKey, CancellationToken cancellationToken)
@@ -38,10 +38,10 @@ namespace ShadowsocksUriGenerator.CLI
             }
         }
 
-        public static async Task<int> Get(string group, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Get(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var snapshot = await store.LoadAsync(cancellationToken);
-            return PrintOutlineServer(snapshot.Nodes, group);
+            using var session = await store.LoadAsync(cancellationToken);
+            return PrintOutlineServer(session.Nodes, group);
         }
 
         private static int PrintOutlineServer(Nodes nodes, string group)
@@ -80,9 +80,9 @@ namespace ShadowsocksUriGenerator.CLI
             int? port,
             bool? metrics,
             string? defaultUser,
-            SnapshotStore store, CancellationToken cancellationToken = default)
+            StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, token) => SetOutlineServer(snapshot.Nodes, group, name, hostname, port, metrics, defaultUser, token), cancellationToken);
+                return await store.ExecuteWriteAsync((session, token) => SetOutlineServer(session.Nodes, group, name, hostname, port, metrics, defaultUser, token), cancellationToken);
         }
 
         private static async Task<int> SetOutlineServer(Nodes nodes, string group, string? name, string? hostname, int? port, bool? metrics, string? defaultUser, CancellationToken cancellationToken)
@@ -102,9 +102,9 @@ namespace ShadowsocksUriGenerator.CLI
             return commandResult;
         }
 
-        public static async Task<int> Remove(string[] groups, bool removeCreds, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> Remove(string[] groups, bool removeCreds, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(RemoveOutlineServers(snapshot.Users, snapshot.Nodes, groups, removeCreds)), cancellationToken);
+                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(RemoveOutlineServers(session.Users, session.Nodes, groups, removeCreds)), cancellationToken);
         }
 
         private static int RemoveOutlineServers(Users users, Nodes nodes, string[] groups, bool removeCreds)
@@ -150,9 +150,9 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Target specific users with '--usernames', groups with '--groups'. You can also combine both, or target all groups and users with '--all'.");
         };
 
-        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, SnapshotStore store, CancellationToken cancellationToken = default)
+        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteIfChangedAsync((snapshot, token) => RotateOutlinePasswords(snapshot.Users, snapshot.Nodes, usernames, groups, allGroups, token), cancellationToken);
+                return await store.ExecuteWriteIfChangedAsync((session, token) => RotateOutlinePasswords(session.Users, session.Nodes, usernames, groups, allGroups, token), cancellationToken);
         }
 
         private static async Task<(int Result, bool Changed)> RotateOutlinePasswords(Users users, Nodes nodes, string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken)

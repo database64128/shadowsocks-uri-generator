@@ -42,12 +42,12 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
         return new(ManagementTokenStatus.Success, value);
     }
 
-    private static Task<TelegramLinkedUser?> FindLinkedUserAsync(StorageContext db, long telegramUserId, CancellationToken cancellationToken) =>
-        (from association in db.BotAssociations.AsNoTracking()
-         join candidate in db.Users.AsNoTracking() on association.UserId equals candidate.Id
-         where association.TelegramUserId == telegramUserId
-         select new TelegramLinkedUser(candidate.Id, candidate.Name, candidate.DeliverySecret))
-        .SingleOrDefaultAsync(cancellationToken)!;
+    private static async Task<TelegramLinkedUser?> FindLinkedUserAsync(StorageContext db, long telegramUserId, CancellationToken cancellationToken) =>
+        await (from association in db.BotAssociations.AsNoTracking()
+               join candidate in db.Users.AsNoTracking() on association.UserId equals candidate.Id
+               where association.TelegramUserId == telegramUserId
+               select new TelegramLinkedUser(candidate.Id, candidate.Name, candidate.DeliverySecret))
+            .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<TelegramAssociationResult> LinkAsync(long telegramUserId, string deliverySecret, CancellationToken cancellationToken = default)
     {
@@ -103,6 +103,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
     public async Task<TelegramAssociationResult> UnlinkAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (settings is { AllowChatAssociation: false })
             return TelegramAssociationResult.Disabled;
@@ -110,6 +111,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
         if (removed == 0)
             return TelegramAssociationResult.NotLinked;
         await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return TelegramAssociationResult.Success;
     }
 
@@ -128,10 +130,12 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
     public async Task<bool> RemoveAssociationAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         int removed = await db.BotAssociations.Where(x => x.TelegramUserId == telegramUserId).ExecuteDeleteAsync(cancellationToken);
         if (removed == 0)
             return false;
         await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
