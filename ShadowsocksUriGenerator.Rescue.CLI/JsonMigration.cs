@@ -57,8 +57,7 @@ internal static class JsonMigration
                 AllowChatAssociation = bot.AllowChatAssociation,
                 ChatAssociations = associations,
             };
-            var session = new DatabaseSession(0, users, nodes, settings);
-            int result = await NewDatabaseWriter.WriteAsync(databasePath, session, botData, cancellationToken);
+            int result = await NewDatabaseWriter.WriteAsync(databasePath, users, nodes, settings, botData, cancellationToken);
             if (result == 0)
                 Console.WriteLine($"Imported legacy data into {databasePath}. The source files were not modified.");
             return result;

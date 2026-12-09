@@ -67,6 +67,15 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<(string Name, ulong BytesUsed, ulong BytesRemaining)>> ListUserDataUsageAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        return await db.Users.AsNoTracking()
+            .OrderBy(x => x.Name)
+            .Select(x => new ValueTuple<string, ulong, ulong>(x.Name, x.BytesUsed, x.DataLimitInBytes > x.BytesUsed ? x.DataLimitInBytes - x.BytesUsed : 0UL))
+            .ToArrayAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<AdminUser>> ListUsersAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
