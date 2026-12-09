@@ -159,9 +159,6 @@ public sealed class ManagementTokenStore(SnapshotStore store)
     {
         if (telegramUserId <= 0)
             return (ManagementTokenStatus.NotLinked, null);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
-        if (settings is not { AllowChatAssociation: true })
-            return (ManagementTokenStatus.NotLinked, null);
         var userId = await (from association in db.BotAssociations.AsNoTracking()
                             join user in db.Users.AsNoTracking() on association.UserId equals user.Id
                             where association.TelegramUserId == telegramUserId

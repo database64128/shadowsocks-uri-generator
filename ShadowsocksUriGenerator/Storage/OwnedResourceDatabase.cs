@@ -29,9 +29,6 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     public async Task<OwnedUser?> ResolveTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is not { AllowChatAssociation: true })
-            return null;
         return await (from association in db.BotAssociations.AsNoTracking()
                       join user in db.Users.AsNoTracking() on association.UserId equals user.Id
                       where association.TelegramUserId == telegramUserId
