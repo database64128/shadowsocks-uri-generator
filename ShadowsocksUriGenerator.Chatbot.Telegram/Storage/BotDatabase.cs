@@ -67,7 +67,7 @@ public sealed record BotReportUser(string User, ulong BytesUsed, ulong DataLimit
 
 /// <summary>
 /// Queries exactly the rows a bot command needs. This deliberately replaces the old
-/// full-session loading path, which made every command read every table.
+/// full-database loading path, which made every command read every table.
 /// </summary>
 public sealed class BotDatabase(DbContextOptions<StorageContext> options)
 {
