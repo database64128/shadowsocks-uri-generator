@@ -424,10 +424,15 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             _ = session.Users;
             usersLoaded = true;
         }
-        if (usersLoaded && !nodesLoaded && await db.Groups.AsNoTracking().AnyAsync(x => x.IsPublic, cancellationToken))
+        if (usersLoaded && !nodesLoaded)
         {
-            _ = session.Nodes;
-            nodesLoaded = true;
+            var publicGroups = await db.Groups.AsNoTracking()
+                .Where(x => x.IsPublic)
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken);
+            foreach (var user in session.Users.UserDict.Values)
+                foreach (string group in publicGroups)
+                    user.Memberships.TryAdd(group, new MemberInfo());
         }
         if (nodesLoaded && usersLoaded)
             GroupMembershipSynchronizer.EnsurePublicMemberships(session.Users, session.Nodes);
