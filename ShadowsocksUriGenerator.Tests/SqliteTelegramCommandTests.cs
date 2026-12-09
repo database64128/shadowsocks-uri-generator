@@ -117,9 +117,8 @@ public class SqliteTelegramCommandTests
         {
             snapshot.Users.AddUser("alice");
             var ownerId = snapshot.Users.UserDict["alice"].Id;
-            var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
-            await Assert.That(manager.CreateGroup(ownerId, oldGroupName)).IsEqualTo(OwnedResourceResult.Success);
-            await Assert.That(manager.CreateGroup(ownerId, "BlueDesk")).IsEqualTo(OwnedResourceResult.Success);
+            snapshot.Nodes.AddGroup(oldGroupName, ownerId);
+            snapshot.Nodes.AddGroup("BlueDesk", ownerId);
             await store.SaveAsync(snapshot);
             await Assert.That(await new TelegramStore(store).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
         }

@@ -91,38 +91,6 @@ namespace ShadowsocksUriGenerator
         public bool ServiceDeployToServers { get; set; }
 
         /// <summary>
-        /// Loads settings from Settings.json.
-        /// </summary>
-        /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
-        /// <returns>
-        /// A ValueTuple containing a <see cref="Settings"/> object and an optional error message.
-        /// </returns>
-        public static async Task<(Settings settings, string? errMsg)> LoadSettingsAsync(CancellationToken cancellationToken = default)
-        {
-            var (settings, errMsg) = await FileHelper.LoadJsonAsync("Settings.json", SettingsJsonSerializerContext.Default.Settings, cancellationToken);
-            if (errMsg is null && (settings.Version < 0 || settings.Version > DefaultVersion))
-                return (settings, $"Error: unsupported Settings.json version {settings.Version}; supported versions are 0 through {DefaultVersion}.");
-            if (errMsg is null && settings.Version != DefaultVersion)
-            {
-                settings.UpdateSettings();
-                errMsg = await SaveSettingsAsync(settings, cancellationToken);
-            }
-            return (settings, errMsg);
-        }
-
-        /// <summary>
-        /// Saves settings to Settings.json.
-        /// </summary>
-        /// <param name="settings">The <see cref="Settings"/> object to save.</param>
-        /// <param name="cancellationToken">A token that may be used to cancel the write operation.</param>
-        /// <returns>
-        /// An optional error message.
-        /// Null if no errors occurred.
-        /// </returns>
-        public static Task<string?> SaveSettingsAsync(Settings settings, CancellationToken cancellationToken = default)
-            => FileHelper.SaveJsonAsync("Settings.json", settings, SettingsJsonSerializerContext.Default.Settings, false, false, cancellationToken);
-
-        /// <summary>
         /// Updates the current object to the latest version.
         /// </summary>
         public void UpdateSettings()

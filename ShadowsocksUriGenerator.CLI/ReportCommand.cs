@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 
@@ -6,35 +6,10 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class ReportCommand
     {
-        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, SnapshotStore? store = null, CancellationToken cancellationToken = default)
+        public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, SnapshotStore store, CancellationToken cancellationToken = default)
         {
-            if (store is not null)
-            {
-                using var snapshot = await store.LoadAsync(cancellationToken);
-                return await PrintReport(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
-            }
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-            return await PrintReport(users, nodes, settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
+            using var snapshot = await store.LoadAsync(cancellationToken);
+            return await PrintReport(snapshot.Users, snapshot.Nodes, snapshot.Settings, groupSortBy, userSortBy, csvOutdir, cancellationToken);
         }
 
         private static async Task<int> PrintReport(Users users, Nodes nodes, Settings settings, SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, CancellationToken cancellationToken)

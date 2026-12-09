@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Services;
@@ -131,7 +130,7 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
             {
                 using var snapshot = await store.LoadAsync(cancellationToken);
                 var config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
-                var data = new DataService(NullLogger<DataService>.Instance, snapshot.Users, snapshot.Nodes, snapshot.Settings);
+                var data = new DataService(snapshot.Users, snapshot.Nodes, snapshot.Settings);
                 result = command switch
                 {
                     "start" => await AuthCommands.StartAsync(botClient, message, config, cancellationToken),

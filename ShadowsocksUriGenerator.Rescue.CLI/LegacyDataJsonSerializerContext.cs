@@ -1,7 +1,8 @@
-﻿using System.Text.Json;
+﻿using ShadowsocksUriGenerator.Data;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace ShadowsocksUriGenerator.Data;
+namespace ShadowsocksUriGenerator.Rescue.CLI;
 
 [JsonSerializable(typeof(Users))]
 [JsonSerializable(typeof(Nodes))]
@@ -11,6 +12,6 @@ namespace ShadowsocksUriGenerator.Data;
     IgnoreReadOnlyProperties = true,
     ReadCommentHandling = JsonCommentHandling.Skip,
     WriteIndented = true)]
-public partial class DataJsonSerializerContext : JsonSerializerContext
+public partial class LegacyDataJsonSerializerContext : JsonSerializerContext
 {
 }

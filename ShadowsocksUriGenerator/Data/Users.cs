@@ -509,38 +509,6 @@ namespace ShadowsocksUriGenerator.Data
             => UserDict.TryGetValue(username, out var user) ? user.SetDataLimitInGroup(group, dataLimit) : -1;
 
         /// <summary>
-        /// Loads users from Users.json.
-        /// </summary>
-        /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
-        /// <returns>
-        /// A ValueTuple containing a <see cref="Users"/> object and an optional error message.
-        /// </returns>
-        public static async Task<(Users users, string? errMsg)> LoadUsersAsync(CancellationToken cancellationToken = default)
-        {
-            var (users, errMsg) = await FileHelper.LoadJsonAsync("Users.json", DataJsonSerializerContext.Default.Users, cancellationToken);
-            if (errMsg is null && (users.Version < 0 || users.Version > DefaultVersion))
-                return (users, $"Error: unsupported Users.json version {users.Version}; supported versions are 0 through {DefaultVersion}.");
-            if (errMsg is null && users.Version != DefaultVersion)
-            {
-                users.UpdateUsers();
-                errMsg = await SaveUsersAsync(users, cancellationToken);
-            }
-            return (users, errMsg);
-        }
-
-        /// <summary>
-        /// Saves users to Users.json.
-        /// </summary>
-        /// <param name="users">The <see cref="Users"/> object to save.</param>
-        /// <param name="cancellationToken">A token that may be used to cancel the write operation.</param>
-        /// <returns>
-        /// An optional error message.
-        /// Null if no errors occurred.
-        /// </returns>
-        public static Task<string?> SaveUsersAsync(Users users, CancellationToken cancellationToken = default)
-            => FileHelper.SaveJsonAsync("Users.json", users, DataJsonSerializerContext.Default.Users, false, false, cancellationToken);
-
-        /// <summary>
         /// Updates the current object to the latest version.
         /// </summary>
         public void UpdateUsers()
