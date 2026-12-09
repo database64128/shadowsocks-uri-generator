@@ -27,13 +27,9 @@ public class TelegramStoreTests
         await Assert.That(await telegram.LinkAsync(1, "Alice-ID")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(1, "Bob-ID")).IsEqualTo(TelegramAssociationResult.AlreadyLinked);
         await Assert.That(await telegram.LinkAsync(2, "Bob-ID")).IsEqualTo(TelegramAssociationResult.Success);
-        await Assert.That(await telegram.ApplyOwnedAsync(1, (manager, user) => manager.CreateGroup(user, "alpha"))).IsEqualTo(OwnedResourceResult.Success);
-        await Assert.That(await telegram.ApplyOwnedAsync(2, (manager, user) => manager.DeleteGroup(user, "alpha"))).IsEqualTo(OwnedResourceResult.Forbidden);
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.Success);
-        await Assert.That(await telegram.ApplyOwnedAsync(1, (manager, user) => manager.DeleteGroup(user, "alpha"))).IsNull();
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.NotLinked);
         using var saved = await store.LoadAsync();
-        await Assert.That(saved.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
         await Assert.That(saved.Bot!.ChatAssociations[2]).IsEqualTo(2);
         await Assert.That(saved.Bot.ChatAssociations.ContainsKey(1)).IsFalse();
     }

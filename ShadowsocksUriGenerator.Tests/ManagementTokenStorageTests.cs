@@ -95,8 +95,6 @@ public class ManagementTokenStorageTests
         var tokens = new ManagementTokenStore(db.Store);
         var telegram = new TelegramStore(db.Store);
         await Assert.That((await telegram.ExecuteLinkedAsync(42, (_, uuid, _) => Task.FromResult((uuid, false)))).Value).IsEqualTo("alice-id");
-        await Assert.That((await telegram.ApplyOwnedDetailedAsync(42, (manager, user) => manager.CreateGroup(user, "g"))).Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(await telegram.ApplyOwnedAsync(42, (manager, user) => manager.CreateGroup(user, "g2"))).IsEqualTo(OwnedResourceResult.Success);
         await Assert.That(await tokens.CreateForTelegramAsync(42, "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) =>
         {

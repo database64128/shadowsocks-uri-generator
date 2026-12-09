@@ -7,27 +7,10 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OnlineConfigCommand
     {
-        public static async Task<int> GetLinks(string[] usernames, SnapshotStore? store = null, CancellationToken cancellationToken = default)
+        public static async Task<int> GetLinks(string[] usernames, SnapshotStore store, CancellationToken cancellationToken = default)
         {
-            if (store is not null)
-            {
-                using var snapshot = await store.LoadAsync(cancellationToken);
-                return PrintLinks(snapshot.Users, snapshot.Settings, usernames);
-            }
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-            return PrintLinks(users, settings, usernames);
+            using var snapshot = await store.LoadAsync(cancellationToken);
+            return PrintLinks(snapshot.Users, snapshot.Settings, usernames);
         }
 
         private static int PrintLinks(Users users, Settings settings, string[] usernames)

@@ -164,8 +164,7 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
             var authenticated = await new ManagementTokenStore(store).ExecuteAuthorizedAsync(hash, async (snapshot, userName, ct) =>
             {
                 userId = snapshot.Users.UserDict[userName].Id;
-                var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
-                var resolution = manager.ResolveOwnedGroupNames(userId.Value, groups, out var groupNames);
+                var resolution = OwnedGroupResolver.Resolve(snapshot.Users, snapshot.Nodes, userId.Value, groups, out var groupNames);
                 if (resolution != OwnedResourceResult.Success)
                     return (new OwnedGroupSyncOutcome(resolution, null), false);
                 if (groupNames.Count == 0)

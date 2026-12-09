@@ -59,7 +59,6 @@ public class JsonMigrationIntegrationTests
             var linked = await telegram.ExecuteLinkedAsync(123, (_, secret, _) => Task.FromResult((secret, false)));
             await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
             await Assert.That(linked.Value).IsEqualTo("user-id");
-            await Assert.That(await telegram.ApplyOwnedAsync(123, (manager, user) => manager.CreateGroup(user, "imported"))).IsEqualTo(OwnedResourceResult.Success);
         }
         finally
         {

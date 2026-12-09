@@ -5,18 +5,6 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class SettingsCommand
     {
-        public static async Task<int> Get(CancellationToken cancellationToken = default)
-        {
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
-            return Print(settings);
-        }
-
         public static int Print(Settings settings)
         {
             ConsoleHelper.PrintTableBorder(42, 40);
@@ -53,31 +41,14 @@ namespace ShadowsocksUriGenerator.CLI
             int? serviceRunIntervalSecs,
             bool? servicePullFromServers,
             bool? serviceDeployToServers,
-            SnapshotStore? store = null,
+            SnapshotStore store,
             CancellationToken cancellationToken = default)
         {
-            if (store is not null)
-                return await store.ExecuteWriteAsync((snapshot, _) =>
-                {
-                    Apply(snapshot.Settings);
-                    return Task.FromResult(0);
-                }, cancellationToken);
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
+            return await store.ExecuteWriteAsync((snapshot, _) =>
             {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
-            Apply(settings);
-            var saveSettingsErrMsg = await Settings.SaveSettingsAsync(settings, cancellationToken);
-            if (saveSettingsErrMsg is not null)
-            {
-                Console.WriteLine(saveSettingsErrMsg);
-                return 1;
-            }
-            return 0;
+                Apply(snapshot.Settings);
+                return Task.FromResult(0);
+            }, cancellationToken);
 
             void Apply(Settings settings)
             {

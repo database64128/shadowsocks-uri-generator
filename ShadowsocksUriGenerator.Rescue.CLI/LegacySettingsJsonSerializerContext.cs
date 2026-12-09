@@ -1,14 +1,15 @@
-﻿using System.Text.Json;
+﻿using ShadowsocksUriGenerator;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace ShadowsocksUriGenerator.Chatbot.Telegram;
+namespace ShadowsocksUriGenerator.Rescue.CLI;
 
-[JsonSerializable(typeof(BotConfig))]
+[JsonSerializable(typeof(Settings))]
 [JsonSourceGenerationOptions(
     AllowTrailingCommas = true,
     IgnoreReadOnlyProperties = true,
     ReadCommentHandling = JsonCommentHandling.Skip,
     WriteIndented = true)]
-public partial class BotConfigJsonSerializerContext : JsonSerializerContext
+public partial class LegacySettingsJsonSerializerContext : JsonSerializerContext
 {
 }

@@ -661,38 +661,6 @@ namespace ShadowsocksUriGenerator.Data
                 : groupEntry.Value.DeployToOutlineServer(groupEntry.Key, users, _httpClient, cancellationToken);
 
         /// <summary>
-        /// Loads nodes from Nodes.json.
-        /// </summary>
-        /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
-        /// <returns>
-        /// A ValueTuple containing a <see cref="Nodes"/> object and an optional error message.
-        /// </returns>
-        public static async Task<(Nodes nodes, string? errMsg)> LoadNodesAsync(CancellationToken cancellationToken = default)
-        {
-            var (nodes, errMsg) = await FileHelper.LoadJsonAsync("Nodes.json", DataJsonSerializerContext.Default.Nodes, cancellationToken);
-            if (errMsg is null && (nodes.Version < 0 || nodes.Version > DefaultVersion))
-                return (nodes, $"Error: unsupported Nodes.json version {nodes.Version}; supported versions are 0 through {DefaultVersion}.");
-            if (errMsg is null && nodes.Version != DefaultVersion)
-            {
-                nodes.UpdateNodes();
-                errMsg = await SaveNodesAsync(nodes, cancellationToken);
-            }
-            return (nodes, errMsg);
-        }
-
-        /// <summary>
-        /// Saves nodes to Nodes.json.
-        /// </summary>
-        /// <param name="nodes">The <see cref="Nodes"/> object to save.</param>
-        /// <param name="cancellationToken">A token that may be used to cancel the write operation.</param>
-        /// <returns>
-        /// An optional error message.
-        /// Null if no errors occurred.
-        /// </returns>
-        public static Task<string?> SaveNodesAsync(Nodes nodes, CancellationToken cancellationToken = default)
-            => FileHelper.SaveJsonAsync("Nodes.json", nodes, DataJsonSerializerContext.Default.Nodes, false, false, cancellationToken);
-
-        /// <summary>
         /// Updates the current object to the latest version.
         /// </summary>
         public void UpdateNodes()

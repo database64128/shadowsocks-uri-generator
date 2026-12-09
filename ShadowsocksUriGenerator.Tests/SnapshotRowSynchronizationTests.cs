@@ -53,6 +53,7 @@ public class SnapshotRowSynchronizationTests
         await connection.OpenAsync();
         var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
+        var userId = 0;
         using (var initial = await store.LoadAsync())
         {
             initial.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
@@ -60,20 +61,16 @@ public class SnapshotRowSynchronizationTests
             initial.Nodes.AddGroup("old", "alice-id");
             initial.Nodes.Groups["old"].NodeDict.Add("node", new Node { OwnerUuid = "alice-id", Host = "example.com", Port = 8388, Tags = ["tag"], IdentityPSKs = ["psk"] });
             await store.SaveAsync(initial);
+            userId = initial.Users.UserDict["alice"].Id;
         }
-        using (var changed = await store.LoadAsync())
-        {
-            var manager = new OwnedResourceManager(changed.Users, changed.Nodes);
-            await Assert.That(manager.RenameGroup("alice-id", "old", "new")).IsEqualTo(OwnedResourceResult.Success);
-            await store.SaveAsync(changed);
-        }
+        var owned = new OwnedResourceDatabase(store.Options);
+        await Assert.That(await owned.RenameGroupAsync(userId, "old", "new")).IsEqualTo(OwnedResourceResult.Success);
         using (var renamed = await store.LoadAsync())
         {
             await Assert.That(renamed.Nodes.Groups.ContainsKey("old")).IsFalse();
             await Assert.That(renamed.Nodes.Groups["new"].NodeDict["node"].IdentityPSKs).IsEquivalentTo(["psk"]);
             await Assert.That(renamed.Users.UserDict["alice"].Memberships["new"].Password).IsEqualTo("password");
-            await Assert.That(new OwnedResourceManager(renamed.Users, renamed.Nodes).DeleteGroup("alice-id", "new")).IsEqualTo(OwnedResourceResult.Success);
-            await store.SaveAsync(renamed);
+            await Assert.That(await owned.DeleteGroupAsync(userId, "new")).IsEqualTo(OwnedResourceResult.Success);
         }
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Nodes.Groups.Count).IsEqualTo(0);

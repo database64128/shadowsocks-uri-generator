@@ -21,10 +21,10 @@ internal static class JsonMigration
             if (!File.Exists(usersPath) && !File.Exists(nodesPath) && !File.Exists(settingsPath) && !File.Exists(botPath))
                 throw new InvalidDataException("The source directory contains no legacy data files.");
 
-            var users = File.Exists(usersPath) ? await ReadAsync(usersPath, DataJsonSerializerContext.Default.Users, x => x.Version = 0, cancellationToken) : new Users();
-            using var nodes = File.Exists(nodesPath) ? await ReadAsync(nodesPath, DataJsonSerializerContext.Default.Nodes, x => x.Version = 0, cancellationToken) : new Nodes();
-            var settings = File.Exists(settingsPath) ? await ReadAsync(settingsPath, SettingsJsonSerializerContext.Default.Settings, x => x.Version = 0, cancellationToken) : new Settings();
-            BotConfig? bot = File.Exists(botPath) ? await ReadAsync(botPath, BotConfigJsonSerializerContext.Default.BotConfig, x => x.Version = 0, cancellationToken) : null;
+            var users = File.Exists(usersPath) ? await ReadAsync(usersPath, LegacyDataJsonSerializerContext.Default.Users, x => x.Version = 0, cancellationToken) : new Users();
+            using var nodes = File.Exists(nodesPath) ? await ReadAsync(nodesPath, LegacyDataJsonSerializerContext.Default.Nodes, x => x.Version = 0, cancellationToken) : new Nodes();
+            var settings = File.Exists(settingsPath) ? await ReadAsync(settingsPath, LegacySettingsJsonSerializerContext.Default.Settings, x => x.Version = 0, cancellationToken) : new Settings();
+            BotConfig? bot = File.Exists(botPath) ? await ReadAsync(botPath, LegacyBotConfigJsonSerializerContext.Default.BotConfig, x => x.Version = 0, cancellationToken) : null;
             users.UpdateUsers();
             users.EnsureIdentityIds();
             users.ValidateLegacyDeliverySecrets();

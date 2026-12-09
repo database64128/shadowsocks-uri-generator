@@ -92,43 +92,6 @@ public sealed class TelegramStore(SnapshotStore store)
         }, cancellationToken);
     }
 
-    /// <summary>Runs a read-only owner query for a linked chat without taking the writer lock.</summary>
-    public Task<ManagementTokenResult<T>> ReadOwnedAsync<T>(long telegramUserId, Func<OwnedResourceManager, int, T> operation, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(operation);
-        return store.ExecuteReadTransactionAsync((_, snapshot, _) =>
-        {
-            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
-            if (status != ManagementTokenStatus.Success)
-                return Task.FromResult(new ManagementTokenResult<T>(status));
-            if (!snapshot.Users.TryGetUserById(userId!.Value, out _))
-                return Task.FromResult(new ManagementTokenResult<T>(ManagementTokenStatus.UserNotFound));
-            var result = operation(new OwnedResourceManager(snapshot.Users, snapshot.Nodes), userId.Value);
-            return Task.FromResult(new ManagementTokenResult<T>(status, result));
-        }, cancellationToken);
-    }
-
-    public async Task<OwnedResourceResult?> ApplyOwnedAsync(long telegramUserId, Func<OwnedResourceManager, string, OwnedResourceResult> operation, CancellationToken cancellationToken = default)
-    {
-        var result = await ApplyOwnedDetailedAsync(telegramUserId, operation, cancellationToken);
-        return result.Status == ManagementTokenStatus.Success ? result.Value : null;
-    }
-
-    public Task<ManagementTokenResult<OwnedResourceResult?>> ApplyOwnedDetailedAsync(long telegramUserId, Func<OwnedResourceManager, string, OwnedResourceResult> operation, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(operation);
-        return store.ExecuteTransactionAsync(async (_, snapshot, ct) =>
-        {
-            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
-            if (status != ManagementTokenStatus.Success)
-                return (new ManagementTokenResult<OwnedResourceResult?>(status), false);
-            if (!snapshot.Users.TryGetUserById(userId!.Value, out var userEntry))
-                return (new ManagementTokenResult<OwnedResourceResult?>(ManagementTokenStatus.UserNotFound), false);
-            var result = operation(new OwnedResourceManager(snapshot.Users, snapshot.Nodes), userEntry.Value.DeliverySecret);
-            return (new ManagementTokenResult<OwnedResourceResult?>(status, result), result == OwnedResourceResult.Success);
-        }, cancellationToken);
-    }
-
     /// <summary>
     /// Resolves the linked user's owned groups and runs pull or deploy for that set.
     /// An empty request targets every group owned by the user.
@@ -147,8 +110,7 @@ public sealed class TelegramStore(SnapshotStore store)
             if (!snapshot.Users.TryGetUserById(userId!.Value, out var _))
                 return (new ManagementTokenResult<OwnedGroupSyncOutcome>(ManagementTokenStatus.UserNotFound), false);
 
-            var manager = new OwnedResourceManager(snapshot.Users, snapshot.Nodes);
-            var resolution = manager.ResolveOwnedGroupNames(userId.Value, requestedGroups, out var groupNames);
+            var resolution = OwnedGroupResolver.Resolve(snapshot.Users, snapshot.Nodes, userId.Value, requestedGroups, out var groupNames);
             if (resolution != OwnedResourceResult.Success)
                 return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, null)), false);
             if (groupNames.Count == 0)
