@@ -154,6 +154,14 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Utils
         public static string EscapeMarkdownV2CodeBlock(string code)
             => EscapeMarkdownV2CodeBlockRegex().Replace(code, @"\$&");
 
+        public static string NormalizeGroupArgument(string argument)
+        {
+            var value = argument.Trim();
+            if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+                value = value[1..^1].Replace("\"\"", "\"");
+            return value;
+        }
+
         /// <summary>
         /// Parses a text message into a command and an argument if applicable.
         /// </summary>

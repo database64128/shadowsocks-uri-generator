@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.Globalization;
@@ -9,80 +9,98 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
-public static class SqliteCommands
+public static class ResourceCommands
 {
     private static readonly string[] CreateNodeOptions =
         ["host", "port", "plugin", "plugin_version", "plugin_options", "plugin_arguments", "deactivated", "tags", "ipsks"];
     private static readonly string[] UpdateNodeOptions = CreateNodeOptions;
     private static readonly string[] SetSsmv1Options = ["method"];
 
-    public static async Task<string> HandleAsync(ITelegramBotClient client, Message message, string command, string? argument, OwnedResourceDatabase store, SnapshotStore snapshots, CancellationToken cancellationToken)
+    public static async Task<string> UnlinkAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        string reply;
-        string result;
-
-        if (message.Chat.Type != ChatType.Private || message.From is null || message.Chat.Id != message.From.Id)
+        var reply = (await context.OwnedDatabase.UnlinkAsync(context.TelegramUserId!.Value, cancellationToken)) switch
         {
-            reply = Plain("This command must be used in a private chat.");
-            result = "not a private chat";
-        }
-        else if (command == "unlink")
-        {
-            reply = (await store.UnlinkAsync(message.From.Id, cancellationToken)) switch
-            {
-                TelegramAssociationResult.Success => Plain("Your account is unlinked."),
-                TelegramAssociationResult.Disabled => Plain("The admin has disabled Telegram association."),
-                TelegramAssociationResult.NotLinked => Plain("Your account is not linked."),
-                _ => throw new InvalidOperationException("Unexpected association result."),
-            };
-            result = "handled";
-        }
-        else
-        {
-            (reply, result) = await ExecuteAsync(command, argument, message.From.Id, store, snapshots, cancellationToken);
-        }
-
-        _ = await client.SendPossiblyLongTextMessageAsync(
-            message.Chat.Id,
-            reply,
-            parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
-            cancellationToken: cancellationToken);
-        return result;
+            TelegramAssociationResult.Success => Plain("Your account is unlinked."),
+            TelegramAssociationResult.Disabled => Plain("The admin has disabled Telegram association."),
+            TelegramAssociationResult.NotLinked => Plain("Your account is not linked."),
+            _ => throw new InvalidOperationException("Unexpected association result."),
+        };
+        return await context.ReplyAsync(reply, cancellationToken, "handled");
     }
 
-    private static async Task<(string Reply, string Result)> ExecuteAsync(string command, string? argument, long telegramUserId, OwnedResourceDatabase store, SnapshotStore snapshots, CancellationToken cancellationToken)
-    {
-        if (!TryTokenize(argument, out var tokens, out var tokenError))
-            return (Plain(tokenError!), "invalid arguments");
-        var user = await store.ResolveTelegramAsync(telegramUserId, cancellationToken);
-        if (user is null)
-            return (Plain("Link your Telegram account first with /link."), "not linked");
+    public static Task<string> GroupCreateAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, CreateGroupAsync, cancellationToken);
 
-        return command switch
-        {
-            "group_create" => await CreateGroupAsync(tokens, user, store, cancellationToken),
-            "group_rename" => await RenameGroupAsync(tokens, user, store, cancellationToken),
-            "group_delete" => await DeleteGroupAsync(tokens, user, store, cancellationToken),
-            "node_create" => await CreateNodeAsync(tokens, user, store, cancellationToken),
-            "node_update" => await UpdateNodeAsync(tokens, user, store, cancellationToken),
-            "node_rename" => await RenameNodeAsync(tokens, user, store, cancellationToken),
-            "node_delete" => await DeleteNodeAsync(tokens, user, store, cancellationToken),
-            "ssmv1_get" => await GetSsmv1Async(tokens, user, store, cancellationToken),
-            "ssmv1_set" => await SetSsmv1Async(tokens, user, store, cancellationToken),
-            "ssmv1_remove" => await RemoveSsmv1Async(tokens, user, store, cancellationToken),
-            "group_credentials" => await GetGroupCredentialsAsync(tokens, user, store, cancellationToken),
-            "group_generate_credentials" => await GenerateGroupCredentialsAsync(tokens, user, store, cancellationToken),
-            "group_list_user_psks" => await ListUserPsksAsync(tokens, user, store, cancellationToken),
-            "group_credential_set" => await SetGroupCredentialAsync(tokens, user, store, cancellationToken),
-            "group_credential_remove" => await RemoveGroupCredentialAsync(tokens, user, store, cancellationToken),
-            "group_member_add" => await AddGroupMembersAsync(tokens, user, store, cancellationToken),
-            "group_member_remove" => await RemoveGroupMembersAsync(tokens, user, store, cancellationToken),
-            "group_type_set" => await SetGroupTypeAsync(tokens, user, store, cancellationToken),
-            "group_pull" => await SyncGroupsAsync(tokens, telegramUserId, snapshots, pull: true, cancellationToken),
-            "group_deploy" => await SyncGroupsAsync(tokens, telegramUserId, snapshots, pull: false, cancellationToken),
-            _ => (Plain("Unknown management command."), "unknown command"),
-        };
+    public static Task<string> GroupRenameAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RenameGroupAsync, cancellationToken);
+
+    public static Task<string> GroupDeleteAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, DeleteGroupAsync, cancellationToken);
+
+    public static Task<string> NodeCreateAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, CreateNodeAsync, cancellationToken);
+
+    public static Task<string> NodeUpdateAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, UpdateNodeAsync, cancellationToken);
+
+    public static Task<string> NodeRenameAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RenameNodeAsync, cancellationToken);
+
+    public static Task<string> NodeDeleteAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, DeleteNodeAsync, cancellationToken);
+
+    public static Task<string> Ssmv1GetAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, GetSsmv1Async, cancellationToken);
+
+    public static Task<string> Ssmv1SetAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, SetSsmv1Async, cancellationToken);
+
+    public static Task<string> Ssmv1RemoveAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RemoveSsmv1Async, cancellationToken);
+
+    public static Task<string> GroupCredentialsAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, GetGroupCredentialsAsync, cancellationToken);
+
+    public static Task<string> GroupGenerateCredentialsAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, GenerateGroupCredentialsAsync, cancellationToken);
+
+    public static Task<string> GroupListUserPsksAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, ListUserPsksAsync, cancellationToken);
+
+    public static Task<string> GroupCredentialSetAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, SetGroupCredentialAsync, cancellationToken);
+
+    public static Task<string> GroupCredentialRemoveAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RemoveGroupCredentialAsync, cancellationToken);
+
+    public static Task<string> GroupMemberAddAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, AddGroupMembersAsync, cancellationToken);
+
+    public static Task<string> GroupMemberRemoveAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RemoveGroupMembersAsync, cancellationToken);
+
+    public static Task<string> GroupTypeSetAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, SetGroupTypeAsync, cancellationToken);
+
+    public static Task<string> GroupPullAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => SyncGroupsAsync(context, pull: true, cancellationToken);
+
+    public static Task<string> GroupDeployAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => SyncGroupsAsync(context, pull: false, cancellationToken);
+
+    private static async Task<string> ExecuteAsync(
+        CommandContext context,
+        Func<List<string>, OwnedUser, OwnedResourceDatabase, CancellationToken, Task<(string Reply, string Result)>> action,
+        CancellationToken cancellationToken)
+    {
+        if (!TryTokenize(context.Argument, out var tokens, out var tokenError))
+            return await context.ReplyAsync(Plain(tokenError!), cancellationToken, "invalid arguments");
+        var user = await context.OwnedDatabase.ResolveTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
+        if (user is null)
+            return await context.ReplyAsync(Plain("Link your Telegram account first with /link."), cancellationToken, "not linked");
+
+        var (reply, result) = await action(tokens, user, context.OwnedDatabase, cancellationToken);
+        return await context.ReplyAsync(reply, cancellationToken, result);
     }
 
     private static async Task<(string Reply, string Result)> CreateGroupAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
@@ -438,17 +456,23 @@ public static class SqliteCommands
         };
     }
 
-    private static async Task<(string Reply, string Result)> SyncGroupsAsync(List<string> tokens, long telegramUserId, SnapshotStore snapshots, bool pull, CancellationToken cancellationToken)
+    private static async Task<string> SyncGroupsAsync(CommandContext context, bool pull, CancellationToken cancellationToken)
     {
-        var authorization = await new TelegramStore(snapshots).SyncOwnedGroupsAsync(telegramUserId, tokens, pull, cancellationToken);
+        if (!TryTokenize(context.Argument, out var tokens, out var tokenError))
+            return await context.ReplyAsync(Plain(tokenError!), cancellationToken, "invalid arguments");
+
+        var authorization = await new TelegramStore(context.Store).SyncOwnedGroupsAsync(context.TelegramUserId!.Value, tokens, pull, cancellationToken);
         if (authorization.Status != ManagementTokenStatus.Success)
-            return AuthorizationFailure(authorization.Status);
+            return await AuthorizationFailureAsync(context, authorization.Status, cancellationToken);
         var outcome = authorization.Value ?? throw new InvalidOperationException("Missing group sync outcome.");
         if (outcome.Resolution != OwnedResourceResult.Success)
-            return ResourceFailure(outcome.Resolution, "Invalid group list.", "Group not found.", "The groups cannot be synchronized.");
+        {
+            var (reply, result) = ResourceFailure(outcome.Resolution, "Invalid group list.", "Group not found.", "The groups cannot be synchronized.");
+            return await context.ReplyAsync(reply, cancellationToken, result);
+        }
         var report = outcome.Report ?? throw new InvalidOperationException("Missing group sync report.");
         if (report.Groups.Count == 0)
-            return (Plain("You do not own any groups."), "no groups");
+            return await context.ReplyAsync(Plain("You do not own any groups."), cancellationToken, "no groups");
 
         var builder = new StringBuilder();
         builder.AppendLine(report.FailedGroups.Count == 0
@@ -465,7 +489,16 @@ public static class SqliteCommands
             foreach (var group in report.FailedGroups)
                 builder.AppendLine(Plain($"- {group}"));
         }
-        return (builder.ToString(), report.FailedGroups.Count == 0 ? "success" : "partial failure");
+        return await context.ReplyAsync(builder.ToString(), cancellationToken, report.FailedGroups.Count == 0 ? "success" : "partial failure");
+    }
+
+    private static async Task<string> AuthorizationFailureAsync(
+        CommandContext context,
+        ManagementTokenStatus status,
+        CancellationToken cancellationToken)
+    {
+        var (reply, result) = AuthorizationFailure(status);
+        return await context.ReplyAsync(reply, cancellationToken, result);
     }
 
     private static string FormatGroupMembers(string title, string group, OwnedGroupDetails details)

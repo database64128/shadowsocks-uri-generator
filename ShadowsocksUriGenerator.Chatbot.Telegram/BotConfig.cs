@@ -7,6 +7,19 @@ public sealed class BotConfig
 {
     public static BotConfig FromDatabase(BotData? data) => FromDatabase(data, null);
 
+    public static BotConfig FromRecord(BotSettingsRecord? record) => record is null
+        ? new()
+        : new()
+        {
+            BotToken = record.BotToken,
+            ServiceName = record.ServiceName,
+            UsersCanSeeAllUsers = record.UsersCanSeeAllUsers,
+            UsersCanSeeAllGroups = record.UsersCanSeeAllGroups,
+            UsersCanSeeGroupDataUsage = record.UsersCanSeeGroupDataUsage,
+            UsersCanSeeGroupDataLimit = record.UsersCanSeeGroupDataLimit,
+            AllowChatAssociation = record.AllowChatAssociation,
+        };
+
     public static BotConfig FromDatabase(BotData? data, Users? users)
     {
         if (data is null)

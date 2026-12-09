@@ -65,6 +65,23 @@ public class ManagementTokenStorageTests
     }
 
     [Test]
+    public async Task DisablingNewAssociationsKeepsExistingLinkedUsersAuthorized()
+    {
+        await using var db = new Database();
+        await db.InitializeAsync();
+        await SeedAsync(db.Store);
+        await db.Store.ExecuteWriteAsync((snapshot, _) =>
+        {
+            snapshot.Bot!.AllowChatAssociation = false;
+            return Task.FromResult(true);
+        });
+
+        var tokens = new ManagementTokenStore(db.Store);
+        await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(await tokens.CreateForTelegramAsync(42, "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
+    }
+
+    [Test]
     public async Task ReopeningRetainsDataAndUsesExistingLinksDirectly()
     {
         await using var db = new Database();

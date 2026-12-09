@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Telegram.Bot;
 using Telegram.Bot.Exceptions;
 using Telegram.Bot.Types;
+using BotDatabase = ShadowsocksUriGenerator.Chatbot.Telegram.Storage.BotDatabase;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
@@ -41,8 +42,7 @@ public abstract partial class BotService : IHostedService
 
         try
         {
-            using var snapshot = await _store.LoadAsync(cancellationToken);
-            config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
+            config = await new BotDatabase(_store.Options).GetConfigAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -85,8 +85,8 @@ public abstract partial class BotService : IHostedService
         {
             try
             {
-                await bot.SetMyCommands(UpdateHandler.BotCommandsPublic, cancellationToken: cancellationToken);
-                LogRegisteredCommandsAllChats(UpdateHandler.BotCommandsPublic.Length);
+                await bot.SetMyCommands(updateHandler.BotCommandsPublic, cancellationToken: cancellationToken);
+                LogRegisteredCommandsAllChats(updateHandler.BotCommandsPublic.Length);
                 break;
             }
             catch (RequestException ex)
@@ -100,7 +100,7 @@ public abstract partial class BotService : IHostedService
         {
             try
             {
-                BotCommand[] privateChatCommands = [.. UpdateHandler.BotCommandsPrivate, .. UpdateHandler.BotCommandsPublic, .. UpdateHandler.BotCommandsSqlitePrivate];
+                BotCommand[] privateChatCommands = updateHandler.BotCommandsPrivate;
                 await bot.SetMyCommands(privateChatCommands, BotCommandScope.AllPrivateChats(), cancellationToken: cancellationToken);
                 LogRegisteredCommandsPrivateChats(privateChatCommands.Length);
                 break;

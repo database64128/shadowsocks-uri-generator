@@ -401,7 +401,12 @@ and Telegram bot chats are not end-to-end encrypted. The command displays this
 warning without generating a token if `confirm` is omitted. If delivery fails,
 revoke the name before trying again. Never submit the plaintext to `/token_add`.
 
-See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandler.cs) for what the bot can do. Some commands can be disabled in the config.
+See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/Commands/CommandRegistry.cs) for what the bot can do. Some commands can be disabled in the config.
+
+`/list_users` lists account names only. `/list_groups` lists every public group
+plus the private groups you own or belong to; group owners are shown, and node
+counts are intentionally omitted because they are not meaningful for private
+groups.
 
 To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 

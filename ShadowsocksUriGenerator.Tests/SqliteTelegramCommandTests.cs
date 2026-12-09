@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
@@ -29,6 +29,57 @@ public class SqliteTelegramCommandTests
         await Assert.That(DataHelper.TryLocateUserFromUuid("secreta", users, out var bob)).IsTrue();
         await Assert.That(bob!.Value.Key).IsEqualTo("bob");
         await Assert.That(DataHelper.TryLocateUserFromUuid("SECRETA", users, out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task ListCommandsUseDirectVisibilityAndDropLegacyCounts()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        using (var snapshot = await store.LoadAsync())
+        {
+            snapshot.Users.AddUser("alice");
+            snapshot.Users.AddUser("bob");
+            snapshot.Nodes.AddGroup("shared", (int?)null);
+            snapshot.Nodes.Groups["shared"].IsPublic = true;
+            snapshot.Nodes.AddGroup("aliceTeam", snapshot.Users.UserDict["alice"].Id);
+            snapshot.Nodes.AddGroup("bobTeam", snapshot.Users.UserDict["bob"].Id);
+            snapshot.Users.AddUserToGroup("alice", "aliceTeam");
+            snapshot.Users.AddUserToGroup("bob", "bobTeam");
+            snapshot.Bot = new BotData { UsersCanSeeAllUsers = true };
+            await store.SaveAsync(snapshot);
+        }
+
+        var telegram = new TelegramStore(store);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = text },
+        });
+        Add("/list_groups");
+        Add("/list_users");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(2);
+        await Assert.That(responses.Replies[0]).Contains("shared");
+        await Assert.That(responses.Replies[0]).Contains("aliceTeam");
+        await Assert.That(responses.Replies[0]).Contains("Type: *public*");
+        await Assert.That(responses.Replies[0]).Contains("Owner: alice");
+        await Assert.That(responses.Replies[0]).DoesNotContain("bobTeam");
+        await Assert.That(responses.Replies[0]).DoesNotContain("Nodes:");
+        await Assert.That(responses.Replies[1]).Contains("Users: 2");
+        await Assert.That(responses.Replies[1]).Contains("alice");
+        await Assert.That(responses.Replies[1]).Contains("bob");
+        await Assert.That(responses.Replies[1]).DoesNotContain("Associated Groups");
     }
 
     [Test]

@@ -6,13 +6,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 internal static class NodeFormatting
 {
-    public static void AppendNode(StringBuilder builder, string group, string nodeName, Node node, Users users) =>
-        AppendNodeDetails(builder, group, nodeName,
-            new OwnedNodeDetails(node.Host, node.Port, node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments,
-                node.Deactivated, [.. node.Tags], [.. node.IdentityPSKs], node.Uuid, node.OwnerId),
-            users);
-
-    public static void AppendNodeDetails(StringBuilder builder, string group, string nodeName, OwnedNodeDetails node, Users? users = null)
+    public static void AppendNodeDetails(StringBuilder builder, string group, string nodeName, OwnedNodeDetails node, string? ownerName = null)
     {
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(group)}*");
         builder.AppendLine($"Node: *{ChatHelper.EscapeMarkdownV2Plaintext(nodeName)}*");
@@ -44,9 +38,9 @@ internal static class NodeFormatting
             builder.AppendLine($"Plugin Arguments: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginArguments)}`");
         }
 
-        if (node.OwnerId is int nodeOwnerId && users is not null && users.TryGetUserById(nodeOwnerId, out var ownerEntry))
+        if (node.OwnerId is not null && ownerName is not null)
         {
-            builder.AppendLine($"Owner: {ChatHelper.EscapeMarkdownV2Plaintext(ownerEntry.Key)}");
+            builder.AppendLine($"Owner: {ChatHelper.EscapeMarkdownV2Plaintext(ownerName)}");
         }
 
         builder.AppendLine($"Tags: {node.Tags.Count}");
