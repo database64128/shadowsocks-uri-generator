@@ -1,11 +1,12 @@
 using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
 /// <summary>Runs one scheduled pull-and-deploy pass for the SQLite-backed server worker.</summary>
 public static class ScheduledUpdateRunner
 {
-    public static async Task<bool> RunOnceAsync(Users users, Nodes nodes, Settings settings, CancellationToken cancellationToken = default)
+    public static async Task<bool> RunOnceAsync(SettingsRecord settings, GroupSyncDatabase database, CancellationToken cancellationToken = default)
     {
         if (settings.ServiceRunIntervalSecs <= 0)
         {
@@ -17,7 +18,8 @@ public static class ScheduledUpdateRunner
         {
             try
             {
-                await nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings, cancellationToken);
+                var report = await database.SyncAllAsync(pull: true, cancellationToken);
+                PrintFailures(report);
                 Console.WriteLine("Pulled from servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -33,7 +35,8 @@ public static class ScheduledUpdateRunner
         {
             try
             {
-                await nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings, cancellationToken);
+                var report = await database.SyncAllAsync(pull: false, cancellationToken);
+                PrintFailures(report);
                 Console.WriteLine("Deployed to servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -46,5 +49,13 @@ public static class ScheduledUpdateRunner
             }
         }
         return true;
+    }
+
+    private static void PrintFailures(GroupSyncReport report)
+    {
+        if (report.Errors is not { Count: > 0 } errors)
+            return;
+        foreach (var (group, message) in errors)
+            Console.Error.WriteLine($"{group}: {message}");
     }
 }

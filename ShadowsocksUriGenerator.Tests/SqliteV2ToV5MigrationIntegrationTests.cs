@@ -15,21 +15,21 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var store = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
         await AssertV5DroppedStaticSettingsAsync(database.DatabasePath);
 
-        using (var session = await store.LoadAsync())
-        {
-            await Assert.That(session.Users.UserDict["alice"].Id).IsEqualTo(1);
-            await Assert.That(session.Users.UserDict["alice"].DeliverySecret).IsEqualTo(AliceSecret);
-            await Assert.That(session.Users.UserDict["bob"].Id).IsEqualTo(2);
-            await Assert.That(session.Users.UserDict["bob"].DeliverySecret).IsEqualTo(BobSecret);
-            await Assert.That(session.Users.TryGetUserByDeliverySecret(AliceSecret, out var alice)).IsTrue();
-            await Assert.That(alice.Key).IsEqualTo("alice");
-            var legacyDelivery = alice.Value.GetShadowsocksServers(session.Users, session.Nodes, [], [], [], []).Single();
-            await Assert.That(legacyDelivery.Host).IsEqualTo("legacy.example.test");
-            await Assert.That(legacyDelivery.Owner).IsEqualTo("bob");
-            await Assert.That(session.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-            await Assert.That(session.Nodes.Groups["alpha"].NodeDict["node"].OwnerId).IsEqualTo(2);
-            await Assert.That(session.Bot!.ChatAssociations[4242]).IsEqualTo(1);
-        }
+        var alice = await store.FindUserAsync("alice");
+        var bob = await store.FindUserAsync("bob");
+        await Assert.That(alice!.Id).IsEqualTo(1);
+        await Assert.That(alice.DeliverySecret).IsEqualTo(AliceSecret);
+        await Assert.That(bob!.Id).IsEqualTo(2);
+        await Assert.That(bob.DeliverySecret).IsEqualTo(BobSecret);
+        var lookup = await new OnlineConfigDatabase(store.Options).LookupAsync(AliceSecret, [], [], [], []);
+        await Assert.That(lookup.Status).IsEqualTo(OnlineConfigLookupStatus.Success);
+        await Assert.That(lookup.UserName).IsEqualTo("alice");
+        var legacyDelivery = lookup.Servers!.Single();
+        await Assert.That(legacyDelivery.Host).IsEqualTo("legacy.example.test");
+        await Assert.That(legacyDelivery.Owner).IsEqualTo("bob");
+        await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
+        await Assert.That((await store.FindNodeAsync("alpha", "node"))!.OwnerUserId).IsEqualTo(2);
+        await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 4242))).UserId).IsEqualTo(1);
 
         var management = new ManagementTokenStore(store.Options);
         var owner = await management.ReadAuthorizedAsync(database.ManagementTokenHash);
@@ -42,23 +42,20 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var registrations = new RegistrationTokenStore(store.Options);
         var firstNewUser = await RegisterAsync(registrations, "carol");
         await Assert.That(firstNewUser).IsEqualTo(3);
-        await store.ExecuteWriteAsync((session, _) => Task.FromResult(session.Users.RemoveUser("carol")));
+        await new AdminDatabase(store.Options).RemoveUsersAsync(["carol"]);
         var nextNewUser = await RegisterAsync(registrations, "dave");
         await Assert.That(nextNewUser).IsEqualTo(4);
 
         var rotated = await registrations.RotateDeliverySecretAuthorizedAsync(database.ManagementBearer);
         await Assert.That(rotated.Status).IsEqualTo(RegistrationTokenStatus.Success);
         await Assert.That(rotated.DeliverySecret).IsNotEqualTo(AliceSecret);
-        using (var afterRotation = await store.LoadAsync())
-        {
-            await Assert.That(afterRotation.Users.UserDict["alice"].Id).IsEqualTo(1);
-            await Assert.That(afterRotation.Users.UserDict["alice"].DeliverySecret).IsEqualTo(rotated.DeliverySecret);
-            await Assert.That(afterRotation.Users.TryGetUserByDeliverySecret(AliceSecret, out _)).IsFalse();
-            await Assert.That(afterRotation.Users.TryGetUserByDeliverySecret(rotated.DeliverySecret!, out var alice)).IsTrue();
-            await Assert.That(alice.Value.Id).IsEqualTo(1);
-            await Assert.That(afterRotation.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-            await Assert.That(afterRotation.Bot!.ChatAssociations[4242]).IsEqualTo(1);
-        }
+        alice = await store.FindUserAsync("alice");
+        await Assert.That(alice!.Id).IsEqualTo(1);
+        await Assert.That(alice.DeliverySecret).IsEqualTo(rotated.DeliverySecret);
+        await Assert.That(await store.ReadAsync(db => db.Users.AsNoTracking().AnyAsync(x => x.DeliverySecret == AliceSecret))).IsFalse();
+        await Assert.That(await store.ReadAsync(db => db.Users.AsNoTracking().SingleAsync(x => x.DeliverySecret == rotated.DeliverySecret))).IsNotNull();
+        await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
+        await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 4242))).UserId).IsEqualTo(1);
         var stillLinked = await new TelegramStore(store.Options).GetLinkedUserAsync(4242);
         await Assert.That(stillLinked.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(stillLinked.Value!.DeliverySecret).IsEqualTo(rotated.DeliverySecret);

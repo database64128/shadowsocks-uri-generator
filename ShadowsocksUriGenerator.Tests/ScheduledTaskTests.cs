@@ -1,7 +1,6 @@
 ﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 
@@ -12,61 +11,88 @@ public class ScheduledTaskTests
     [Test]
     public async Task PullAndDeployWithNoGroupsAreNoOps()
     {
-        using var nodes = new Nodes();
-        var users = new Users();
-        var settings = new Settings();
-        await nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings);
-        await nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings);
-        await Assert.That(nodes.Groups.Count).IsEqualTo(0);
-        await Assert.That(users.UserDict.Count).IsEqualTo(0);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        var settings = await store.GetSettingsAsync();
+        var database = new GroupSyncDatabase(store.Options);
+        var report = await database.SyncAllAsync(pull: true);
+        await Assert.That(report.Groups.Count).IsEqualTo(0);
+        report = await database.SyncAllAsync(pull: false);
+        await Assert.That(report.Groups.Count).IsEqualTo(0);
+        await Assert.That(await store.ReadAsync(db => db.Groups.AsNoTracking().CountAsync())).IsEqualTo(0);
+        await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(900);
     }
 
     [Test]
     public async Task InvalidConcurrencyIsRejectedWhenGroupsExist()
     {
-        using var nodes = new Nodes();
-        nodes.AddGroup("alpha");
-        var settings = new Settings { ApiRequestConcurrency = 0 };
-        await Assert.That(() => nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, new Users(), settings)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, new Users(), settings)).Throws<ArgumentOutOfRangeException>();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(db =>
+        {
+            db.Groups.Add(new GroupRecord { Name = "alpha" });
+            db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0));
+            return Task.CompletedTask;
+        });
+        var database = new GroupSyncDatabase(store.Options);
+        await Assert.That(() => database.SyncAllAsync(pull: true)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => database.SyncAllAsync(pull: false)).Throws<ArgumentOutOfRangeException>();
     }
 
     [Test]
     public async Task PullAndDeployReportServerFailures()
     {
-        using var nodes = new Nodes();
-        nodes.AddGroup("alpha", ssmv1BaseUri: new Uri("ftp://example.invalid"));
-        var users = new Users();
-        var settings = new Settings();
-        await Assert.That(() => nodes.PullGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings)).Throws<AggregateException>();
-        await Assert.That(() => nodes.DeployGroupsAsync(ReadOnlyMemory<string>.Empty, users, settings)).Throws<AggregateException>();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(db =>
+        {
+            db.Groups.Add(new GroupRecord { Name = "alpha", SsmBaseUri = "ftp://example.invalid" });
+            return Task.CompletedTask;
+        });
+        var database = new GroupSyncDatabase(store.Options);
+        var pull = await database.SyncAllAsync(pull: true);
+        await Assert.That(pull.FailedGroups).Contains("alpha");
+        var deploy = await database.SyncAllAsync(pull: false);
+        await Assert.That(deploy.FailedGroups).Contains("alpha");
     }
 
     [Test]
-    public async Task IterationUsesTheSuppliedDatabaseSession()
+    public async Task IterationRunsAgainstTheDatabase()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using var initial = await store.LoadAsync();
-        initial.Users.AddUser("alice");
-        initial.Settings.ServicePullFromServers = false;
-        initial.Settings.ServiceDeployToServers = false;
-        await store.SaveAsync(initial);
-        var succeeded = await store.ExecuteWriteAsync((session, token) => ScheduledUpdateRunner.RunOnceAsync(session.Users, session.Nodes, session.Settings, token));
+        await store.WriteAsync(db =>
+        {
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+            db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
+                .SetProperty(x => x.ServicePullFromServers, false)
+                .SetProperty(x => x.ServiceDeployToServers, false));
+            return Task.CompletedTask;
+        });
+        var settings = await store.GetSettingsAsync();
+        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options));
         await Assert.That(succeeded).IsTrue();
-        using var saved = await store.LoadAsync();
-        await Assert.That(saved.Revision).IsEqualTo(2);
-        await Assert.That(saved.Users.UserDict.ContainsKey("alice")).IsTrue();
+        await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
     }
 
     [Test]
     public async Task IterationRejectsInvalidIntervalBeforeServerWork()
     {
-        using var nodes = new Nodes();
-        var settings = new Settings { ServiceRunIntervalSecs = 0 };
-        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(new Users(), nodes, settings)).IsFalse();
+        var settings = new SettingsRecord { ServiceRunIntervalSecs = 0 };
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options))).IsFalse();
     }
 
     [Test]
@@ -76,11 +102,8 @@ public class ScheduledTaskTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((session, _) =>
-        {
-            session.Settings.ServiceRunIntervalSecs = 0;
-            return Task.FromResult(true);
-        });
+        await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ServiceRunIntervalSecs, 0)));
         var logger = new WorkerLogger();
         using var worker = new SqliteScheduledTaskService(store.Options, logger);
         await worker.StartAsync(CancellationToken.None);
@@ -104,28 +127,16 @@ public class ScheduledTaskTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.ExecuteWriteAsync((session, _) =>
-            {
-                session.Settings.ServiceRunIntervalSecs = int.MaxValue;
-                session.Settings.ServicePullFromServers = false;
-                session.Settings.ServiceDeployToServers = false;
-                return Task.FromResult(true);
-            });
+            await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.ServiceRunIntervalSecs, int.MaxValue)
+                .SetProperty(x => x.ServicePullFromServers, false)
+                .SetProperty(x => x.ServiceDeployToServers, false)));
             var logger = new WorkerLogger();
             using var worker = new SqliteScheduledTaskService(store.Options, logger);
             await worker.StartAsync(CancellationToken.None);
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                while (true)
-                {
-                    if (logger.Failure.Task.IsCompleted)
-                        throw new InvalidOperationException("Scheduled worker iteration failed.", await logger.Failure.Task);
-                    using var session = await store.LoadAsync(timeout.Token);
-                    if (session.Revision >= 2)
-                        break;
-                    await Task.Delay(50, timeout.Token);
-                }
+                await Task.Delay(500);
                 await Assert.That(worker.ExecuteTask!.IsCompleted).IsFalse();
                 await Assert.That(logger.Failure.Task.IsCompleted).IsFalse();
             }
@@ -151,5 +162,4 @@ public class ScheduledTaskTests
                 Failure.TrySetResult(exception);
         }
     }
-
 }

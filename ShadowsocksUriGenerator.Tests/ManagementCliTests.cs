@@ -14,11 +14,13 @@ public class ManagementCliTests
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
-            using (var session = await store.LoadAsync())
+            var alice = await store.FindUserAsync("alice");
+            await store.WriteAsync(db =>
             {
-                session.Bot = new BotData { ChatAssociations = { [42] = session.Users.UserDict["alice"].Id } };
-                await store.SaveAsync(session);
-            }
+                db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
+                db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = alice!.Id });
+                return Task.CompletedTask;
+            });
 
             var (ExitCode, Output) = await Run(directory, "management", "generate", "alice", "phone");
             await Assert.That(ExitCode).IsEqualTo(0);
@@ -78,12 +80,9 @@ public class ManagementCliTests
 
             var added = await Run(directory, "group", "add", "team", "--type", "public");
             await Assert.That(added.ExitCode).IsEqualTo(0);
-            using (var session = await store.LoadAsync())
-            {
-                await Assert.That(session.Nodes.Groups["team"].IsPublic).IsTrue();
-                await Assert.That(session.Users.UserDict["alice"].Memberships.ContainsKey("team")).IsTrue();
-                await Assert.That(session.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsTrue();
-            }
+            await Assert.That((await store.FindGroupAsync("team"))!.IsPublic).IsTrue();
+            await Assert.That(await store.FindMembershipAsync("alice", "team")).IsNotNull();
+            await Assert.That(await store.FindMembershipAsync("bob", "team")).IsNotNull();
 
             var remove = await Run(directory, "group", "remove-users", "team", "alice");
             await Assert.That(remove.ExitCode).IsNotEqualTo(0);
@@ -97,11 +96,8 @@ public class ManagementCliTests
             await Assert.That(edited.Output).Contains("Set group team to private");
             var removed = await Run(directory, "group", "remove-users", "team", "bob");
             await Assert.That(removed.ExitCode).IsEqualTo(0);
-            using (var session = await store.LoadAsync())
-            {
-                await Assert.That(session.Nodes.Groups["team"].IsPublic).IsFalse();
-                await Assert.That(session.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsFalse();
-            }
+            await Assert.That((await store.FindGroupAsync("team"))!.IsPublic).IsFalse();
+            await Assert.That(await store.FindMembershipAsync("bob", "team")).IsNull();
 
             var get = await Run(directory, "group", "get", "team");
             await Assert.That(get.ExitCode).IsEqualTo(0);

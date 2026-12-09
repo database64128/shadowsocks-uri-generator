@@ -384,36 +384,22 @@ namespace ShadowsocksUriGenerator.CLI
             new GroupDatabase(store.Options).SetDataLimitAsync(groups, global, perUser, usernames, cancellationToken);
 
         public static Task<int> PullAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, CancellationToken cancellationToken = default) =>
-            SyncGroups(store, groupNames, true, cancellationToken);
+            SyncGroupsAsync(groupNames, store, pull: true, cancellationToken);
 
         public static Task<int> DeployAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, CancellationToken cancellationToken = default) =>
-            SyncGroups(store, groupNames, false, cancellationToken);
+            SyncGroupsAsync(groupNames, store, pull: false, cancellationToken);
 
-        private static async Task<int> SyncGroups(StorageDatabase store, ReadOnlyMemory<string> groupNames, bool pull, CancellationToken cancellationToken)
+        private static async Task<int> SyncGroupsAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, bool pull, CancellationToken cancellationToken)
         {
-            try
+            var db = new GroupSyncDatabase(store.Options);
+            IReadOnlyList<string> groups = groupNames.IsEmpty ? await db.ListGroupNamesAsync(cancellationToken) : groupNames.ToArray();
+            var report = await db.SyncAsync(groups, pull, cancellationToken);
+            if (report.Errors is { } errors)
             {
-                var syncStore = new GroupSyncStore(store.Options);
-                using var state = await syncStore.LoadAsync(groupNames.IsEmpty ? null : [.. groupNames.ToArray()], cancellationToken);
-                var targets = groupNames.IsEmpty ? state.Nodes.Groups.Keys.ToArray() : groupNames.ToArray();
-                if (targets.Length != 0 && state.Settings.ApiRequestConcurrency <= 0)
-                    throw new ArgumentOutOfRangeException(nameof(state.Settings), "API request concurrency must be greater than zero.");
-                if (pull)
-                    await state.Nodes.PullGroupsAsync(targets, state.Users, state.Settings, cancellationToken);
-                else
-                    await state.Nodes.DeployGroupsAsync(targets, state.Users, state.Settings, cancellationToken);
-                await syncStore.SaveAsync(state, targets, cancellationToken);
-                return 0;
+                foreach (var (group, message) in errors)
+                    Console.Error.WriteLine($"{group}: {message}");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex);
-                return 1;
-            }
+            return report.FailedGroups.Count == 0 ? 0 : 1;
         }
     }
 }

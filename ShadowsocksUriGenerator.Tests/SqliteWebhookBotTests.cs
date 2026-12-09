@@ -21,13 +21,14 @@ public class SqliteWebhookBotTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            session.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = session.Users.UserDict["alice"].Id } };
-            await store.SaveAsync(session);
-        }
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
+            return Task.CompletedTask;
+        });
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -47,8 +48,7 @@ public class SqliteWebhookBotTests
                 Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/group_create alpha" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            using var saved = await store.LoadAsync();
-            await Assert.That(saved.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
+            await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
             await Assert.That(transport.Commands).Contains("group_create");
             await Assert.That(transport.Webhook).Contains(new string('a', 32));
         }
@@ -65,13 +65,14 @@ public class SqliteWebhookBotTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            session.Bot = new BotData { BotToken = "123456:placeholder", ChatAssociations = { [1] = session.Users.UserDict["alice"].Id } };
-            await store.SaveAsync(session);
-        }
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
+            return Task.CompletedTask;
+        });
         var transport = new FakeTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -90,8 +91,7 @@ public class SqliteWebhookBotTests
                 Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Alice" }, Text = "/group_create polling" },
             });
             await transport.Replied.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            using var saved = await store.LoadAsync();
-            await Assert.That(saved.Nodes.Groups["polling"].OwnerId).IsEqualTo(1);
+            await Assert.That((await store.FindGroupAsync("polling"))!.OwnerUserId).IsEqualTo(1);
             await Assert.That(transport.Commands).Contains("group_create");
         }
         finally

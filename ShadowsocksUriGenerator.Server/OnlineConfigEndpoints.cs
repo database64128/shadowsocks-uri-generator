@@ -16,7 +16,7 @@ public sealed partial class OnlineConfigEndpoints(
     private sealed record UserServersResult(
         bool Success,
         string? Username,
-        User? User,
+        OnlineConfigUser? User,
         IEnumerable<ShadowsocksServerConfig>? Servers,
         IResult? Error);
 

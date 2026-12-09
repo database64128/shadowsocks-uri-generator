@@ -1,5 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -13,10 +12,12 @@ public enum OnlineConfigLookupStatus
     InvalidNodeOwner,
 }
 
+public sealed record OnlineConfigUser(int Id, ulong BytesUsed, ulong BytesRemaining);
+
 public sealed record OnlineConfigLookupResult(
     OnlineConfigLookupStatus Status,
     string? UserName = null,
-    User? User = null,
+    OnlineConfigUser? User = null,
     IReadOnlyList<ShadowsocksServerConfig>? Servers = null);
 
 /// <summary>
@@ -147,13 +148,10 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         return new(OnlineConfigLookupStatus.Success, userRow.Name, CreateUser(userRow), servers);
     }
 
-    private static User CreateUser(UserRecordView row) => new()
-    {
-        Id = row.Id,
-        DataLimitInBytes = row.DataLimitInBytes,
-        PerGroupDataLimitInBytes = row.PerGroupDataLimitInBytes,
-        BytesUsed = row.BytesUsed,
-    };
+    private static OnlineConfigUser CreateUser(UserRecordView row) => new(
+        row.Id,
+        row.BytesUsed,
+        row.DataLimitInBytes > row.BytesUsed ? row.DataLimitInBytes - row.BytesUsed : 0UL);
 
     private static async Task<int[]?> ResolveUserIdsAsync(StorageContext db, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {

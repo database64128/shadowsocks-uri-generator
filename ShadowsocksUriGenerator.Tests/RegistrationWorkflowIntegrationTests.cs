@@ -99,11 +99,9 @@ public class RegistrationWorkflowIntegrationTests
                     await Assert.That(botLinkToken).IsNotNullOrEmpty();
                 }
 
-                using (var session = await store.LoadAsync(timeout.Token))
-                {
-                    apiInitialSecret = session.Users.UserDict["alice"].DeliverySecret;
-                    await Assert.That(session.Users.UserDict["alice"].Id).IsEqualTo(aliceId);
-                }
+                var alice = await store.FindUserAsync("alice", timeout.Token);
+                apiInitialSecret = alice!.DeliverySecret;
+                await Assert.That(alice.Id).IsEqualTo(aliceId);
                 using (var beforeRotation = await client.GetAsync($"/sip008/{apiInitialSecret}", timeout.Token))
                     await Assert.That(beforeRotation.StatusCode).IsEqualTo(HttpStatusCode.OK);
 
@@ -114,8 +112,7 @@ public class RegistrationWorkflowIntegrationTests
                 var handler = new UpdateHandler("examplebot", logger, bot, store.Options);
                 await SendBotCommand(handler, 12345, $"/link {botLinkToken}");
                 await Assert.That(botReplies.Texts[^1]).IsEqualTo("Your account is linked.");
-                using (var linked = await store.LoadAsync(timeout.Token))
-                    await Assert.That(linked.Bot!.ChatAssociations[12345]).IsEqualTo(linked.Users.UserDict["alice"].Id);
+                await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 12345, timeout.Token))).UserId).IsEqualTo(aliceId);
 
                 using (var rotated = await Send(client, HttpMethod.Post, "/manage/v1/delivery-secret/rotate", apiManagementToken, true, null, timeout.Token))
                 {
@@ -129,11 +126,9 @@ public class RegistrationWorkflowIntegrationTests
                     await Assert.That(invalidated.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
                 using (var replacement = await client.GetAsync($"/sip008/{apiRotatedSecret}", timeout.Token))
                     await Assert.That(replacement.StatusCode).IsEqualTo(HttpStatusCode.OK);
-                using (var afterRotation = await store.LoadAsync(timeout.Token))
-                {
-                    await Assert.That(afterRotation.Users.UserDict["alice"].Id).IsEqualTo(aliceId);
-                    await Assert.That(afterRotation.Users.UserDict["alice"].DeliverySecret).IsEqualTo(apiRotatedSecret);
-                }
+                alice = await store.FindUserAsync("alice", timeout.Token);
+                await Assert.That(alice!.Id).IsEqualTo(aliceId);
+                await Assert.That(alice.DeliverySecret).IsEqualTo(apiRotatedSecret);
 
                 await SendBotCommand(handler, 67890, $"/register bob {botIssue.Token}");
                 var registrationReply = botReplies.Texts[^1];
@@ -142,14 +137,11 @@ public class RegistrationWorkflowIntegrationTests
                 var markerIndex = registrationReply.IndexOf(managementMarker, StringComparison.Ordinal);
                 await Assert.That(markerIndex >= 0).IsTrue();
                 botManagementToken = registrationReply.Split('\n')[0][(markerIndex + managementMarker.Length)..];
-                using (var registeredByBot = await store.LoadAsync(timeout.Token))
-                {
-                    var user = registeredByBot.Users.UserDict["bob"];
-                    bobId = user.Id;
-                    botInitialSecret = user.DeliverySecret;
-                    await Assert.That(bobId > 0).IsTrue();
-                    await Assert.That(registeredByBot.Bot!.ChatAssociations[67890]).IsEqualTo(bobId);
-                }
+                var bob = await store.FindUserAsync("bob", timeout.Token);
+                bobId = bob!.Id;
+                botInitialSecret = bob.DeliverySecret;
+                await Assert.That(bobId > 0).IsTrue();
+                await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 67890, timeout.Token))).UserId).IsEqualTo(bobId);
                 using (var beforeBotRotation = await client.GetAsync($"/sip008/{botInitialSecret}", timeout.Token))
                     await Assert.That(beforeBotRotation.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 using (var botManagementLink = await Send(client, HttpMethod.Post, "/manage/v1/bot-link", botManagementToken, true, null, timeout.Token))
@@ -168,11 +160,9 @@ public class RegistrationWorkflowIntegrationTests
                     await Assert.That(invalidated.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
                 using (var replacement = await client.GetAsync($"/sip008/{botRotatedSecret}", timeout.Token))
                     await Assert.That(replacement.StatusCode).IsEqualTo(HttpStatusCode.OK);
-                using (var afterRotation = await store.LoadAsync(timeout.Token))
-                {
-                    await Assert.That(afterRotation.Users.UserDict["bob"].Id).IsEqualTo(bobId);
-                    await Assert.That(afterRotation.Users.UserDict["bob"].DeliverySecret).IsEqualTo(botRotatedSecret);
-                }
+                bob = await store.FindUserAsync("bob", timeout.Token);
+                await Assert.That(bob!.Id).IsEqualTo(bobId);
+                await Assert.That(bob.DeliverySecret).IsEqualTo(botRotatedSecret);
 
                 var botLogs = string.Join(Environment.NewLine, logger.Messages);
                 foreach (var secret in new[] { Token, botIssue.Token, botLinkToken!, apiManagementToken!, apiInitialSecret!, apiRotatedSecret!, botManagementToken!, botInitialSecret!, botRotatedSecret! })

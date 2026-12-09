@@ -22,12 +22,14 @@ public class OwnedApiIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var session = await store.LoadAsync())
+            await store.WriteAsync(db =>
             {
-                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                session.Users.UserDict.Add("bob", new User { Uuid = "bob-id" });
-                await store.SaveAsync(session);
-            }
+                db.Users.AddRange(
+                    new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                    new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+                return Task.CompletedTask;
+            });
             var (aliceToken, aliceHash) = MakeToken();
             var (bobToken, bobHash) = MakeToken();
             var tokens = new ManagementTokenStore(store.Options);
@@ -225,15 +227,12 @@ public class OwnedApiIntegrationTests
                     await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 using (var renamed = await Send(client, HttpMethod.Patch, "/manage/v1/groups/alpha", aliceToken, true, new { name = "new-group" }, timeout.Token))
                     await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-                using (var session = await store.LoadAsync())
-                {
-                    await Assert.That(session.Nodes.Groups["new-group"].NodeDict["new-node"].Port).IsEqualTo(443);
-                    await Assert.That(session.Nodes.Groups["new-group"].NodeDict["new-node"].OwnerId).IsEqualTo(1);
-                }
+                var newNode = await store.FindNodeAsync("new-group", "new-node");
+                await Assert.That(newNode!.Port).IsEqualTo(443);
+                await Assert.That(newNode.OwnerUserId).IsEqualTo(1);
                 using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/new-group", aliceToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-                using var final = await store.LoadAsync();
-                await Assert.That(final.Nodes.Groups.Count).IsEqualTo(0);
+                await Assert.That(await store.ReadAsync(db => db.Groups.AsNoTracking().CountAsync())).IsEqualTo(0);
             }
             finally
             {

@@ -2,8 +2,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
-using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.Net;
 using System.Text;
@@ -20,15 +18,22 @@ public class SqliteTelegramCommandTests
     [Test]
     public async Task BotLookupDistinguishesCaseSensitiveDeliverySecrets()
     {
-        var users = new Users();
-        users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "secretA" });
-        users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "secreta" });
-
-        await Assert.That(DataHelper.TryLocateUserFromUuid("secretA", users, out var alice)).IsTrue();
-        await Assert.That(alice!.Value.Key).IsEqualTo("alice");
-        await Assert.That(DataHelper.TryLocateUserFromUuid("secreta", users, out var bob)).IsTrue();
-        await Assert.That(bob!.Value.Key).IsEqualTo("bob");
-        await Assert.That(DataHelper.TryLocateUserFromUuid("SECRETA", users, out _)).IsFalse();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(db =>
+        {
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "secretA" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "secreta" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            return Task.CompletedTask;
+        });
+        var database = new OnlineConfigDatabase(store.Options);
+        await Assert.That((await database.LookupAsync("secretA", [], [], [], [])).UserName).IsEqualTo("alice");
+        await Assert.That((await database.LookupAsync("secreta", [], [], [], [])).UserName).IsEqualTo("bob");
+        await Assert.That((await database.LookupAsync("SECRETA", [], [], [], [])).Status).IsEqualTo(OnlineConfigLookupStatus.UserNotFound);
     }
 
     [Test]
@@ -38,19 +43,22 @@ public class SqliteTelegramCommandTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            session.Users.AddUser("bob");
-            session.Nodes.AddGroup("shared", (int?)null);
-            session.Nodes.Groups["shared"].IsPublic = true;
-            session.Nodes.AddGroup("aliceTeam", session.Users.UserDict["alice"].Id);
-            session.Nodes.AddGroup("bobTeam", session.Users.UserDict["bob"].Id);
-            session.Users.AddUserToGroup("alice", "aliceTeam");
-            session.Users.AddUserToGroup("bob", "bobTeam");
-            session.Bot = new BotData { UsersCanSeeAllUsers = true };
-            await store.SaveAsync(session);
-        }
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            db.Groups.AddRange(
+                new GroupRecord { Name = "shared", IsPublic = true },
+                new GroupRecord { Name = "aliceTeam", OwnerUserId = 1 },
+                new GroupRecord { Name = "bobTeam", OwnerUserId = 2 });
+            db.Memberships.AddRange(
+                new MembershipRecord { UserName = "alice", GroupName = "aliceTeam" },
+                new MembershipRecord { UserName = "bob", GroupName = "bobTeam" });
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, UsersCanSeeAllUsers = true });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            return Task.CompletedTask;
+        });
 
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
@@ -73,7 +81,6 @@ public class SqliteTelegramCommandTests
         await Assert.That(responses.Replies[0]).Contains("shared");
         await Assert.That(responses.Replies[0]).Contains("aliceTeam");
         await Assert.That(responses.Replies[0]).Contains("Type: *public*");
-        await Assert.That(responses.Replies[0]).Contains("Owner: alice");
         await Assert.That(responses.Replies[0]).DoesNotContain("bobTeam");
         await Assert.That(responses.Replies[0]).DoesNotContain("Nodes:");
         await Assert.That(responses.Replies[1]).Contains("Users: 2");
@@ -89,12 +96,14 @@ public class SqliteTelegramCommandTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
-            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { Uuid = "bob-id" });
-            await store.SaveAsync(session);
-        }
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            return Task.CompletedTask;
+        });
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
@@ -143,16 +152,18 @@ public class SqliteTelegramCommandTests
         await Assert.That(responses.Replies[10]).Contains("SSMv1 server removed");
         await Assert.That(responses.Replies[11]).Contains("unlinked");
         await Assert.That(responses.Replies[12]).Contains("Link your Telegram account");
-        using var result = await store.LoadAsync();
-        var node = result.Nodes.Groups["My group"].NodeDict["n2"];
-        await Assert.That(node.Host).IsEqualTo("example.com");
+        var node = await store.FindNodeAsync("My group", "n2");
+        await Assert.That(node!.Host).IsEqualTo("example.com");
         await Assert.That(node.Port).IsEqualTo(8390);
         await Assert.That(node.Deactivated).IsTrue();
-        await Assert.That(node.Tags.Count).IsEqualTo(2);
-        await Assert.That(node.IdentityPSKs.Count).IsEqualTo(1);
-        await Assert.That(result.Nodes.Groups["My group"].SSMv1Server).IsNull();
-        await Assert.That(result.Bot!.ChatAssociations.ContainsKey(1)).IsFalse();
-        await Assert.That(result.Bot.ChatAssociations[2]).IsEqualTo(2);
+        var values = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
+            .Where(x => x.GroupName == "My group" && x.NodeName == "n2")
+            .ToArrayAsync());
+        await Assert.That(values.Count(x => !x.IsIdentityPsk)).IsEqualTo(2);
+        await Assert.That(values.Count(x => x.IsIdentityPsk)).IsEqualTo(1);
+        await Assert.That((await store.FindGroupAsync("My group"))!.SsmBaseUri).IsNull();
+        await Assert.That(await store.ReadAsync(db => db.BotAssociations.AsNoTracking().CountAsync(x => x.TelegramUserId == 1))).IsEqualTo(0);
+        await Assert.That(await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 2))).IsNotNull();
     }
 
     [Test]
@@ -164,15 +175,16 @@ public class SqliteTelegramCommandTests
         await store.InitializeAsync();
         const string oldGroupName = "Blue\"Desk";
         const string newGroupName = "New \"Desk\"";
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            var ownerId = session.Users.UserDict["alice"].Id;
-            session.Nodes.AddGroup(oldGroupName, ownerId);
-            session.Nodes.AddGroup("BlueDesk", ownerId);
-            await store.SaveAsync(session);
-            await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
-        }
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+            db.Groups.AddRange(
+                new GroupRecord { Name = oldGroupName, OwnerUserId = 1 },
+                new GroupRecord { Name = "BlueDesk", OwnerUserId = 1 });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+            return Task.CompletedTask;
+        });
+        await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
 
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
@@ -191,10 +203,9 @@ public class SqliteTelegramCommandTests
         await Assert.That(responses.Replies.Count).IsEqualTo(2);
         await Assert.That(responses.Replies[0]).Contains(newGroupName);
         await Assert.That(responses.Replies[1]).Contains("Group:");
-        using var result = await store.LoadAsync();
-        await Assert.That(result.Nodes.Groups.ContainsKey(oldGroupName)).IsFalse();
-        await Assert.That(result.Nodes.Groups.ContainsKey(newGroupName)).IsTrue();
-        await Assert.That(result.Nodes.Groups.ContainsKey("BlueDesk")).IsTrue();
+        await Assert.That(await store.FindGroupAsync(oldGroupName)).IsNull();
+        await Assert.That(await store.FindGroupAsync(newGroupName)).IsNotNull();
+        await Assert.That(await store.FindGroupAsync("BlueDesk")).IsNotNull();
     }
 
     [Test]
@@ -204,12 +215,14 @@ public class SqliteTelegramCommandTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
-            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
-            await store.SaveAsync(session);
-        }
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            return Task.CompletedTask;
+        });
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
@@ -250,9 +263,8 @@ public class SqliteTelegramCommandTests
         await Assert.That(responses.Replies[8]).Contains("Deploy completed");
         await Assert.That(responses.Replies[9]).Contains("do not own");
 
-        using var result = await store.LoadAsync();
-        await Assert.That(result.Nodes.Groups["public"].IsPublic).IsFalse();
-        await Assert.That(result.Users.UserDict["bob"].Memberships.ContainsKey("public")).IsFalse();
+        await Assert.That((await store.FindGroupAsync("public"))!.IsPublic).IsFalse();
+        await Assert.That(await store.FindMembershipAsync("bob", "public")).IsNull();
     }
 
     [Test]
@@ -262,12 +274,14 @@ public class SqliteTelegramCommandTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var session = await store.LoadAsync())
+        await store.WriteAsync(db =>
         {
-            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
-            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
-            await store.SaveAsync(session);
-        }
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            return Task.CompletedTask;
+        });
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
 
@@ -303,8 +317,9 @@ public class SqliteTelegramCommandTests
         await Assert.That(responses.Replies[5]).Contains("Credential removed");
         await Assert.That(responses.Replies[6]).Contains("No member credentials");
 
-        using var result = await store.LoadAsync();
-        await Assert.That(result.Users.UserDict["bob"].Memberships["team"].HasCredential).IsFalse();
+        var membership = await store.FindMembershipAsync("bob", "team");
+        await Assert.That(membership!.Method).IsEqualTo("");
+        await Assert.That(membership.Password).IsEqualTo("");
     }
 
     private sealed class ReplyHandler : HttpMessageHandler

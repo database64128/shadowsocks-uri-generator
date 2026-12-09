@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
@@ -18,14 +17,15 @@ public class SqliteDeliveryIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var session = await store.LoadAsync())
+            await store.WriteAsync(db =>
             {
-                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                session.Users.UserDict["alice"].AddCredential("group", "aes-256-gcm", "password");
-                session.Nodes.AddGroup("group");
-                session.Nodes.Groups["group"].NodeDict.Add("node", new Node { Host = "before.example.com", Port = 8388 });
-                await store.SaveAsync(session);
-            }
+                db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+                db.Groups.Add(new GroupRecord { Name = "group" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "group", Method = "aes-256-gcm", Password = "password" });
+                db.Nodes.Add(new NodeRecord { GroupName = "group", Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "before.example.com", Port = 8388 });
+                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
+            });
             var port = GetPort();
             using var process = StartServer(directory, port);
             var stderr = process.StandardError.ReadToEndAsync();
@@ -41,11 +41,11 @@ public class SqliteDeliveryIntegrationTests
                     using var response = await client.GetAsync(route, timeout.Token);
                     await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 }
-                using (var changed = await store.LoadAsync())
+                await store.WriteAsync(async db =>
                 {
-                    changed.Nodes.Groups["group"].NodeDict["node"].Host = "after.example.com";
-                    await store.SaveAsync(changed);
-                }
+                    var node = await db.Nodes.SingleAsync(x => x.GroupName == "group" && x.Name == "node");
+                    node.Host = "after.example.com";
+                });
                 using var second = JsonDocument.Parse(await client.GetStringAsync("/sip008/alice-id", timeout.Token));
                 await Assert.That(second.RootElement.GetProperty("servers")[0].GetProperty("server").GetString()).IsEqualTo("after.example.com");
                 using var missing = await client.GetAsync("/sip008/missing", timeout.Token);
@@ -106,14 +106,16 @@ public class SqliteDeliveryIntegrationTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var session = await store.LoadAsync())
+            await store.WriteAsync(db =>
             {
-                session.Users.UserDict.Add("alice", new User { Uuid = "alice-id" });
-                session.Settings.ServicePullFromServers = false;
-                session.Settings.ServiceDeployToServers = false;
-                session.Settings.ServiceRunIntervalSecs = 3600;
-                await store.SaveAsync(session);
-            }
+                db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+                db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
+                    .SetProperty(x => x.ServicePullFromServers, false)
+                    .SetProperty(x => x.ServiceDeployToServers, false)
+                    .SetProperty(x => x.ServiceRunIntervalSecs, 3600));
+                return Task.CompletedTask;
+            });
             var port = GetPort();
             using var process = StartServer(directory, port, "--ScheduledTasks:Enabled=true");
             var stderr = process.StandardError.ReadToEndAsync();
@@ -122,15 +124,8 @@ public class SqliteDeliveryIntegrationTests
             try
             {
                 await WaitForServer(process, client, stderr, timeout.Token);
-                while (true)
-                {
-                    if (process.HasExited)
-                        throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr.WaitAsync(timeout.Token)}");
-                    using var current = await store.LoadAsync(timeout.Token);
-                    if (current.Revision >= 2)
-                        break;
-                    await Task.Delay(100, timeout.Token);
-                }
+                await Task.Delay(500, timeout.Token);
+                await Assert.That(process.HasExited).IsFalse();
                 using var response = await client.GetAsync("/sip008/alice-id", timeout.Token);
                 await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();

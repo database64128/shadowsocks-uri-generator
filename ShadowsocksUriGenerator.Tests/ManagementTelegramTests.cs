@@ -22,14 +22,17 @@ public class ManagementTelegramTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((session, _) =>
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            session.Users.UserDict["alice"].DeliverySecret = "alice-id";
-            session.Users.AddUser("bob");
-            session.Users.UserDict["bob"].DeliverySecret = "bob-id";
-            session.Bot = new BotData { ChatAssociations = { [1] = 1, [2] = 2 } };
-            return Task.FromResult(true);
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
+            db.BotAssociations.AddRange(
+                new BotAssociationRecord { TelegramUserId = 1, UserId = 1 },
+                new BotAssociationRecord { TelegramUserId = 2, UserId = 2 });
+            return Task.CompletedTask;
         });
         var replies = new ReplyHandler();
         using var http = new HttpClient(replies);

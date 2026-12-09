@@ -465,7 +465,7 @@ public static class ResourceCommands
         if (user is null)
             return await AuthorizationFailureAsync(context, ManagementTokenStatus.NotLinked, cancellationToken);
 
-        var outcome = await new GroupSyncStore(context.DatabaseOptions).SyncForUserAsync(user.Id, tokens, pull, cancellationToken);
+        var outcome = await new GroupSyncDatabase(context.DatabaseOptions).SyncForUserAsync(user.Id, tokens, pull, cancellationToken);
         if (outcome.Resolution != OwnedResourceResult.Success)
         {
             var (reply, result) = ResourceFailure(outcome.Resolution, "Invalid group list.", "Group not found.", "The groups cannot be synchronized.");

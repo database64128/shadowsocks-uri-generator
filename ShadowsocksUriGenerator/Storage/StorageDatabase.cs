@@ -18,7 +18,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         if (created)
         {
             db.Revisions.Add(new RevisionRecord { Id = 1, SchemaVersion = CurrentSchemaVersion, NextUserId = 1 });
-            db.Settings.Add(RecordMapper.ToRecord(new Settings()));
+            db.Settings.Add(new SettingsRecord { Id = 1 });
             await db.SaveChangesAsync(cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
         }
