@@ -1339,8 +1339,7 @@ internal class Program
         settingsGetCommand.SetAction(async (_, cancellationToken) =>
         {
             var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
-            using var session = await store.LoadAsync(cancellationToken);
-            return SettingsCommand.Print(session.Settings);
+            return SettingsCommand.Print(await new SettingsDatabase(store.Options).GetAsync(cancellationToken));
         });
 
         settingsSetCommand.Options.Add(settingsUserDataUsageDefaultSortByOption);

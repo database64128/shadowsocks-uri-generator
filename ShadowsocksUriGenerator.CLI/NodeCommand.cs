@@ -21,10 +21,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool hasPluginOptions = commandResult.GetResult(pluginOptionsOption) is not null;
             bool hasPluginArguments = commandResult.GetResult(pluginArgumentsOption) is not null;
             bool hasUnsetPlugin = commandResult.GetValue(unsetPluginOption);
-
             if (!hasPluginName && (hasPluginVersion || hasPluginOptions || hasPluginArguments))
                 commandResult.AddError("You didn't specify a plugin.");
-
             if (hasPluginName && hasUnsetPlugin)
                 commandResult.AddError("You can't set and unset plugin at the same time.");
         };
@@ -44,43 +42,27 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(AddNode(session.Nodes, session.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs)), cancellationToken);
-        }
-
-        private static int AddNode(Nodes nodes, Users? users, string group, string nodename, string host, int port, string? pluginName, string? pluginVersion, string? pluginOptions, string? pluginArguments, string? owner, string[] tags, string[] identityPSKs)
-        {
-            int? ownerId = null;
-            if (!string.IsNullOrEmpty(owner))
+            var result = await new NodeDatabase(store.Options).AddAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs, cancellationToken);
+            switch (result.Status)
             {
-                if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
-                    ownerId = targetUser.Id;
-                else
-                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-            }
-
-            // Deduplicate tags.
-            tags = [.. tags.Distinct(StringComparer.OrdinalIgnoreCase)];
-
-            var result = nodes.AddNodeToGroupByOwnerId(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, ownerId, tags, identityPSKs);
-            switch (result)
-            {
-                case 0:
+                case NodeMutationStatus.Success:
                     Console.WriteLine($"Added {nodename} to group {group}.");
-                    break;
-                case -1:
+                    return 0;
+                case NodeMutationStatus.Conflict:
                     Console.WriteLine($"Error: A node with the name {nodename} already exists in group {group}.");
-                    break;
-                case -2:
+                    return -1;
+                case NodeMutationStatus.GroupNotFound:
                     Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    break;
-                case -3:
+                    return -2;
+                case NodeMutationStatus.InvalidInput:
                     Console.WriteLine($"Error: Invalid port number: {port}.");
-                    break;
+                    return -3;
+                case NodeMutationStatus.OwnerNotFound:
+                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
+                    return -4;
                 default:
-                    Console.WriteLine($"Unknown error.");
-                    break;
+                    return -1;
             }
-            return result;
         }
 
         public static async Task<int> Edit(
@@ -103,443 +85,173 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(EditNode(session.Nodes, session.Users, group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs)), cancellationToken);
-        }
-
-        private static int EditNode(Nodes nodes, Users? users, string group, string nodename, string? host, int port, string? pluginName, string? pluginVersion, string? pluginOptions, string? pluginArguments, bool unsetPlugin, string? owner, bool unsetOwner, bool clearTags, string[] addTags, string[] removeTags, string[] identityPSKs, bool clearIPSKs)
-        {
-            if (nodes.Groups.TryGetValue(group, out var targetGroup))
+            var result = await new NodeDatabase(store.Options).EditAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs, cancellationToken);
+            switch (result.Status)
             {
-                if (targetGroup.NodeDict.TryGetValue(nodename, out var node))
-                {
-                    if (!string.IsNullOrEmpty(host))
-                        node.Host = host;
-
-                    if (port > 0)
-                        node.Port = port;
-
-                    if (!string.IsNullOrEmpty(pluginName))
-                        node.Plugin = pluginName;
-
-                    if (!string.IsNullOrEmpty(pluginVersion))
-                        node.PluginVersion = pluginVersion;
-
-                    if (!string.IsNullOrEmpty(pluginOptions))
-                        node.PluginOpts = pluginOptions;
-
-                    if (!string.IsNullOrEmpty(pluginArguments))
-                        node.PluginArguments = pluginArguments;
-
-                    if (unsetPlugin)
-                    {
-                        node.Plugin = null;
-                        node.PluginVersion = null;
-                        node.PluginOpts = null;
-                        node.PluginArguments = null;
-                    }
-
-                    if (!string.IsNullOrEmpty(owner))
-                    {
-                        if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
-                        {
-                            node.OwnerId = targetUser.Id;
-                            node.OwnerUuid = null;
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-                        }
-                    }
-
-                    if (unsetOwner)
-                    {
-                        node.OwnerId = null;
-                        node.OwnerUuid = null;
-                    }
-
-                    if (clearTags)
-                    {
-                        node.Tags.Clear();
-                    }
-
-                    if (addTags.Length > 0)
-                    {
-                        foreach (var tag in addTags)
-                        {
-                            if (node.Tags.Exists(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)))
-                            {
-                                Console.WriteLine($"Warning: Tag {tag} already exists. Skipping.");
-                            }
-                            else
-                            {
-                                node.Tags.Add(tag);
-                            }
-                        }
-                    }
-
-                    if (removeTags.Length > 0)
-                    {
-                        foreach (var tag in removeTags)
-                        {
-                            if (node.Tags.RemoveAll(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)) == 0)
-                            {
-                                Console.WriteLine($"Warning: Tag {tag} doesn't exist.");
-                            }
-                        }
-                    }
-
-                    if (identityPSKs.Length > 0)
-                    {
-                        node.IdentityPSKs = [.. identityPSKs];
-                    }
-
-                    if (clearIPSKs)
-                    {
-                        node.IdentityPSKs.Clear();
-                    }
-
+                case NodeMutationStatus.Success:
                     return 0;
-                }
-                else
-                {
+                case NodeMutationStatus.NodeNotFound:
                     Console.WriteLine($"Error: Node {nodename} doesn't exist.");
                     return -1;
-                }
-            }
-            else
-            {
-                Console.WriteLine($"Error: Group {group} doesn't exist.");
-                return -2;
+                case NodeMutationStatus.GroupNotFound:
+                    Console.WriteLine($"Error: Group {group} doesn't exist.");
+                    return -2;
+                case NodeMutationStatus.OwnerNotFound:
+                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
+                    return 0;
+                default:
+                    return -1;
             }
         }
 
         public static async Task<int> Rename(string group, string oldName, string newName, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(RenameNode(session.Nodes, group, oldName, newName)), cancellationToken);
-        }
-
-        private static int RenameNode(Nodes nodes, string group, string oldName, string newName)
-        {
-            var result = nodes.RenameNodeInGroup(group, oldName, newName);
-            switch (result)
+            var result = await new NodeDatabase(store.Options).RenameAsync(group, oldName, newName, cancellationToken);
+            switch (result.Status)
             {
-                case 0:
+                case NodeMutationStatus.Success:
                     Console.WriteLine($"Renamed {oldName} to {newName}.");
-                    break;
-                case -1:
+                    return 0;
+                case NodeMutationStatus.NodeNotFound:
                     Console.WriteLine($"Error: Node {oldName} doesn't exist.");
-                    break;
-                case -2:
+                    return -1;
+                case NodeMutationStatus.Conflict:
                     Console.WriteLine($"Error: A node with the same name already exists: {newName}");
-                    break;
-                case -3:
+                    return -2;
+                case NodeMutationStatus.GroupNotFound:
                     Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    break;
+                    return -3;
                 default:
-                    Console.WriteLine($"Unknown error.");
-                    break;
+                    return -1;
             }
-
-            return result;
         }
 
         public static async Task<int> Remove(string group, string[] nodenames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(RemoveNodes(session.Nodes, group, nodenames)), cancellationToken);
-        }
-
-        private static int RemoveNodes(Nodes nodes, string group, string[] nodenames)
-        {
-            var commandResult = 0;
-            foreach (var nodename in nodenames)
+            var results = await new NodeDatabase(store.Options).RemoveAsync(group, nodenames, cancellationToken);
+            int result = 0;
+            foreach (var mutation in results)
             {
-                var result = nodes.RemoveNodeFromGroup(group, nodename);
-                switch (result)
+                switch (mutation.Status)
                 {
-                    case 0:
-                        Console.WriteLine($"Removed {nodename} from {group}.");
+                    case NodeMutationStatus.Success:
+                        Console.WriteLine($"Removed {mutation.Name} from {group}.");
                         break;
-                    case -1:
-                        Console.WriteLine($"Error: node {nodename} doesn't exist.");
+                    case NodeMutationStatus.NodeNotFound:
+                        Console.WriteLine($"Error: node {mutation.Name} doesn't exist.");
+                        result--;
                         break;
-                    case -2:
+                    case NodeMutationStatus.GroupNotFound:
                         Console.WriteLine($"Error: Group {group} doesn't exist.");
-                        break;
-                    default:
-                        Console.WriteLine($"Unknown error.");
+                        result -= 2;
                         break;
                 }
-                commandResult += result;
             }
-
-            return commandResult;
+            return result;
         }
 
         public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var session = await store.LoadAsync(cancellationToken);
-            return PrintNodes(session.Nodes, groups, namesOnly, onePerLine);
-        }
-
-        private static int PrintNodes(Nodes nodes, string[] groups, bool namesOnly, bool onePerLine)
-        {
+            var nodes = await new NodeDatabase(store.Options).ListAsync(groups, cancellationToken);
             if (namesOnly)
             {
-                foreach (var groupEntry in nodes.Groups)
+                foreach (var group in nodes.GroupBy(x => x.Group).OrderBy(x => x.Key, StringComparer.Ordinal))
                 {
-                    if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
-                        continue;
-
-                    var keys = groupEntry.Value.NodeDict.Keys;
-
-                    Console.WriteLine($"Group: {groupEntry.Key}");
-                    Console.WriteLine($"Nodes: {keys.Count}");
-                    ConsoleHelper.PrintNameList(keys, onePerLine);
+                    Console.WriteLine($"Group: {group.Key}");
+                    Console.WriteLine($"Nodes: {group.Count()}");
+                    ConsoleHelper.PrintNameList(group.Select(x => x.Name), onePerLine);
                     Console.WriteLine();
                 }
-
                 return 0;
             }
-
-            List<(string group, string nodeName, Node node)> filteredNodes = [];
-
-            foreach (var groupEntry in nodes.Groups)
-            {
-                if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
-                    continue;
-
-                foreach (var node in groupEntry.Value.NodeDict)
-                    filteredNodes.Add((groupEntry.Key, node.Key, node.Value));
-            }
-
-            Console.WriteLine($"Nodes: {filteredNodes.Count}");
-
-            if (filteredNodes.Count == 0)
-            {
+            Console.WriteLine($"Nodes: {nodes.Count}");
+            if (nodes.Count == 0)
                 return 0;
-            }
-
-            var maxNodeNameLength = filteredNodes.Max(x => x.nodeName.Length);
-            var maxGroupNameLength = filteredNodes.Max(x => x.group.Length);
-            var maxHostnameLength = filteredNodes.Max(x => x.node.Host.Length);
-            var maxPluginLength = filteredNodes.Max(x => x.node.Plugin?.Length);
-            var maxPluginVersionLength = filteredNodes.Max(x => x.node.PluginVersion?.Length);
-            var maxPluginOptsLength = filteredNodes.Max(x => x.node.PluginOpts?.Length);
-            var maxPluginArgumentsLength = filteredNodes.Max(x => x.node.PluginArguments?.Length);
-
-            var nodeNameFieldWidth = maxNodeNameLength > 4 ? maxNodeNameLength + 2 : 6;
-            var groupNameFieldWidth = maxGroupNameLength > 5 ? maxGroupNameLength + 2 : 7;
-            var hostnameFieldWidth = maxHostnameLength > 4 ? maxHostnameLength + 2 : 6;
-
-            // Nodes have no plugins. Do not display plugin and plugin options columns.
-            if (maxPluginLength is null && maxPluginVersionLength is null && maxPluginOptsLength is null && maxPluginArgumentsLength is null)
+            int nameWidth = Math.Max(4, nodes.Max(x => x.Name.Length)) + 2;
+            int groupWidth = Math.Max(5, nodes.Max(x => x.Group.Length)) + 2;
+            int hostWidth = Math.Max(4, nodes.Max(x => x.Host.Length)) + 2;
+            bool hasPlugin = nodes.Any(x => x.Plugin is not null || x.PluginVersion is not null || x.PluginArguments is not null || x.PluginOptions is not null);
+            if (!hasPlugin)
             {
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5);
-                Console.WriteLine($"|Status|{"Node".PadRight(nodeNameFieldWidth)}|{"Group".PadRight(groupNameFieldWidth)}|{"UUID",36}|{"Host".PadLeft(hostnameFieldWidth)}|{"Port",5}|");
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5);
-
-                foreach (var (group, nodeName, node) in filteredNodes)
-                {
-                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{nodeName.PadRight(nodeNameFieldWidth)}|{group.PadRight(groupNameFieldWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostnameFieldWidth)}|{node.Port,5}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5);
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|");
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                foreach (var node in nodes)
+                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|");
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
             }
-            else // Nodes have plugins.
+            else
             {
-                var pluginInfoLengths = new int?[] { maxPluginLength, maxPluginVersionLength, maxPluginArgumentsLength, };
-                var pluginInfoLength = pluginInfoLengths.Sum();
-                var pluginFieldWidth = pluginInfoLength > 6 ? pluginInfoLength.Value + 2 : 8;
-                var pluginOptsFieldWidth = maxPluginOptsLength > 14 ? maxPluginOptsLength.Value + 2 : 16;
-
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5, pluginFieldWidth, pluginOptsFieldWidth);
-                Console.WriteLine($"|Status|{"Node".PadRight(nodeNameFieldWidth)}|{"Group".PadRight(groupNameFieldWidth)}|{"UUID",36}|{"Host".PadLeft(hostnameFieldWidth)}|{"Port",5}|{"Plugin".PadLeft(pluginFieldWidth)}|{"Plugin Options".PadLeft(pluginOptsFieldWidth)}|");
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5, pluginFieldWidth, pluginOptsFieldWidth);
-
-                foreach (var (group, nodeName, node) in filteredNodes)
+                int pluginInfoLength = nodes.Max(x => (x.Plugin?.Length ?? 0) + (x.PluginVersion?.Length ?? 0) + (x.PluginArguments?.Length ?? 0));
+                int pluginWidth = pluginInfoLength > 6 ? pluginInfoLength + 2 : 8;
+                int pluginOptionsWidth = nodes.Max(x => x.PluginOptions?.Length ?? 0) > 14 ? nodes.Max(x => x.PluginOptions?.Length ?? 0) + 2 : 16;
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|{"Plugin".PadLeft(pluginWidth)}|{"Plugin Options".PadLeft(pluginOptionsWidth)}|");
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                foreach (var node in nodes)
                 {
-                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{nodeName.PadRight(nodeNameFieldWidth)}|{group.PadRight(groupNameFieldWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostnameFieldWidth)}|{node.Port,5}|{($"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}").PadLeft(pluginFieldWidth)}|{(node.PluginOpts ?? string.Empty).PadLeft(pluginOptsFieldWidth)}|");
+                    string plugin = $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}";
+                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|{plugin.PadLeft(pluginWidth)}|{(node.PluginOptions ?? "").PadLeft(pluginOptionsWidth)}|");
                 }
-
-                ConsoleHelper.PrintTableBorder(6, nodeNameFieldWidth, groupNameFieldWidth, 36, hostnameFieldWidth, 5, pluginFieldWidth, pluginOptsFieldWidth);
+                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
             }
-
             return 0;
         }
 
         public static async Task<int> ListAnnotations(string[] groups, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            using var session = await store.LoadAsync(cancellationToken);
-            return PrintAnnotations(session.Users, session.Nodes, groups, onePerLine);
-        }
-
-        private static int PrintAnnotations(Users users, Nodes nodes, string[] groups, bool onePerLine)
-        {
-            users.MigrateLegacyOwnerReferences(nodes);
-            foreach (var groupEntry in nodes.Groups)
+            var nodes = await new NodeDatabase(store.Options).ListAsync(groups, cancellationToken);
+            foreach (var node in nodes)
             {
-                if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
-                    continue;
-
-                foreach (var nodeEntry in groupEntry.Value.NodeDict)
+                if (!onePerLine)
                 {
-                    var ownerId = nodeEntry.Value.OwnerId;
-                    var owner = ownerId is null
-                        ? "N/A"
-                        : users.TryGetUserById(ownerId.Value, out var userEntry)
-                        ? userEntry.Key
-                        : "N/A";
-                    var tags = nodeEntry.Value.Tags;
-                    var iPSKs = nodeEntry.Value.IdentityPSKs;
-
-                    if (!onePerLine) // Full format
-                    {
-                        Console.WriteLine($"Group: {groupEntry.Key}");
-                        Console.WriteLine($"Node:  {nodeEntry.Key}");
-
-                        if (ownerId is not null)
-                        {
-                            Console.WriteLine($"Owner: {owner} (user ID {ownerId.Value})");
-                        }
-                        else
-                        {
-                            Console.WriteLine("Owner: N/A");
-                        }
-
-                        Console.WriteLine($"Tags:  {tags.Count}");
-
-                        foreach (var tag in tags)
-                        {
-                            Console.WriteLine($"- {tag}");
-                        }
-
-                        Console.WriteLine($"iPSKs: {iPSKs.Count}");
-
-                        foreach (var iPSK in iPSKs)
-                        {
-                            Console.WriteLine($"- {iPSK}");
-                        }
-
-                        Console.WriteLine();
-                    }
-                    else // One node per line
-                    {
-                        Console.Write($"Group {groupEntry.Key} Node {nodeEntry.Key} Owner {owner} Tags {tags.Count}");
-
-                        foreach (var tag in tags)
-                        {
-                            Console.Write($" {tag}");
-                        }
-
-                        Console.Write($" iPSKs {iPSKs.Count}");
-
-                        foreach (var iPSK in iPSKs)
-                        {
-                            Console.Write($" {iPSK}");
-                        }
-
-                        Console.WriteLine();
-                    }
+                    Console.WriteLine($"Group: {node.Group}");
+                    Console.WriteLine($"Node:  {node.Name}");
+                    Console.WriteLine(node.OwnerUserId is null ? "Owner: N/A" : $"Owner: {node.Owner} (user ID {node.OwnerUserId})");
+                    Console.WriteLine($"Tags:  {node.Tags.Count}");
+                    foreach (string tag in node.Tags)
+                        Console.WriteLine($"- {tag}");
+                    Console.WriteLine($"iPSKs: {node.IdentityPsks.Count}");
+                    foreach (string psk in node.IdentityPsks)
+                        Console.WriteLine($"- {psk}");
+                    Console.WriteLine();
+                }
+                else
+                {
+                    Console.Write($"Group {node.Group} Node {node.Name} Owner {node.Owner} Tags {node.Tags.Count}");
+                    foreach (string tag in node.Tags)
+                        Console.Write($" {tag}");
+                    Console.Write($" iPSKs {node.IdentityPsks.Count}");
+                    foreach (string psk in node.IdentityPsks)
+                        Console.Write($" {psk}");
+                    Console.WriteLine();
                 }
             }
-
             return 0;
         }
 
         public static async Task<int> Activate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(ActivateNodes(session.Nodes, group, nodenames, allNodes)), cancellationToken);
-        }
-
-        private static int ActivateNodes(Nodes nodes, string group, string[] nodenames, bool allNodes)
-        {
-            var commandResult = 0;
-            if (allNodes)
-            {
-                var result = nodes.ActivateAllNodesInGroup(group);
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Successfully activated all nodes in {group}");
-                        break;
-                    case -2:
-                        Console.WriteLine($"Error: {group} is not found.");
-                        break;
-                }
-                commandResult += result;
-            }
-
-            foreach (var nodename in nodenames)
-            {
-                var result = nodes.ActivateNodeInGroup(group, nodename);
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Successfully activated {nodename} in {group}.");
-                        break;
-                    case 1:
-                        Console.WriteLine($"{nodename} in {group} is already activated.");
-                        break;
-                    case -1:
-                        Console.WriteLine($"Error: {nodename} is not found in {group}.");
-                        commandResult += result;
-                        break;
-                    case -2:
-                        Console.WriteLine($"Error: {group} is not found.");
-                        commandResult += result;
-                        break;
-                }
-            }
-
-            return commandResult;
+            int result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, true, cancellationToken);
+            if (result == -2)
+                Console.WriteLine($"Error: {group} is not found.");
+            else if (result == -1)
+                Console.WriteLine($"Error: node is not found in {group}.");
+            else
+                Console.WriteLine(allNodes ? $"Successfully activated all nodes in {group}" : $"Successfully activated nodes in {group}.");
+            return result;
         }
 
         public static async Task<int> Deactivate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(DeactivateNodes(session.Nodes, group, nodenames, allNodes)), cancellationToken);
-        }
-
-        private static int DeactivateNodes(Nodes nodes, string group, string[] nodenames, bool allNodes)
-        {
-            var commandResult = 0;
-            if (allNodes)
-            {
-                var result = nodes.DeactivateAllNodesInGroup(group);
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Successfully deactivated all nodes in {group}");
-                        break;
-                    case -2:
-                        Console.WriteLine($"Error: {group} is not found.");
-                        break;
-                }
-                commandResult += result;
-            }
-
-            foreach (var nodename in nodenames)
-            {
-                var result = nodes.DeactivateNodeInGroup(group, nodename);
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Successfully deactivated {nodename} in {group}.");
-                        break;
-                    case 1:
-                        Console.WriteLine($"{nodename} in {group} is already deactivated.");
-                        break;
-                    case -1:
-                        Console.WriteLine($"Error: {nodename} is not found in {group}.");
-                        commandResult += result;
-                        break;
-                    case -2:
-                        Console.WriteLine($"Error: {group} is not found.");
-                        commandResult += result;
-                        break;
-                }
-            }
-
-            return commandResult;
+            int result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, false, cancellationToken);
+            if (result == -2)
+                Console.WriteLine($"Error: {group} is not found.");
+            else if (result == -1)
+                Console.WriteLine($"Error: node is not found in {group}.");
+            else
+                Console.WriteLine(allNodes ? $"Successfully deactivated all nodes in {group}" : $"Successfully deactivated nodes in {group}.");
+            return result;
         }
 
         public static Task<int> AddTags(
@@ -548,8 +260,9 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            StorageDatabase store, CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], store, cancellationToken);
+            StorageDatabase store,
+            CancellationToken cancellationToken = default) =>
+            EditTags(groups, allGroups, nodenames, allNodes, false, tags, [], store, cancellationToken);
 
         public static async Task<int> EditTags(
             string[] groups,
@@ -559,65 +272,10 @@ namespace ShadowsocksUriGenerator.CLI
             bool clearTags,
             string[] addTags,
             string[] removeTags,
-            StorageDatabase store, CancellationToken cancellationToken = default)
+            StorageDatabase store,
+            CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(EditNodeTags(session.Nodes, groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags)), cancellationToken);
-        }
-
-        private static int EditNodeTags(Nodes nodes, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool clearTags, string[] addTags, string[] removeTags)
-        {
-            foreach (var groupEntry in nodes.Groups)
-            {
-                if (!allGroups && !groups.Contains(groupEntry.Key))
-                    continue;
-
-                foreach (var nodeEntry in groupEntry.Value.NodeDict)
-                {
-                    if (!allNodes && !nodenames.Contains(nodeEntry.Key))
-                        continue;
-
-                    var nodename = nodeEntry.Key;
-                    var node = nodeEntry.Value;
-
-                    if (clearTags)
-                    {
-                        node.Tags.Clear();
-                        Console.WriteLine($"Cleared all tags on node {nodename}.");
-                    }
-
-                    if (addTags.Length > 0)
-                    {
-                        foreach (var tag in addTags)
-                        {
-                            if (node.Tags.Exists(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)))
-                            {
-                                Console.WriteLine($"Warning: Tag {tag} already exists on node {nodename} in group {groupEntry.Key}. Skipping.");
-                            }
-                            else
-                            {
-                                node.Tags.Add(tag);
-                                Console.WriteLine($"Added tag {tag} to node {nodename} in group {groupEntry.Key}.");
-                            }
-                        }
-                    }
-
-                    if (removeTags.Length > 0)
-                    {
-                        foreach (var tag in removeTags)
-                        {
-                            if (node.Tags.RemoveAll(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)) == 0)
-                            {
-                                Console.WriteLine($"Warning: Tag {tag} doesn't exist on node {nodename} in group {groupEntry.Key}.");
-                            }
-                            else
-                            {
-                                Console.WriteLine($"Removed tag {tag} from node {nodename} in group {groupEntry.Key}.");
-                            }
-                        }
-                    }
-                }
-            }
-
+            await new NodeDatabase(store.Options).EditTagsAsync(groups, allGroups, nodenames, allNodes, clearTags, addTags, removeTags, cancellationToken);
             return 0;
         }
 
@@ -627,16 +285,18 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            StorageDatabase store, CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, store, cancellationToken);
+            StorageDatabase store,
+            CancellationToken cancellationToken = default) =>
+            EditTags(groups, allGroups, nodenames, allNodes, false, [], tags, store, cancellationToken);
 
         public static Task<int> ClearTags(
             string[] groups,
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            StorageDatabase store, CancellationToken cancellationToken = default)
-            => EditTags(groups, allGroups, nodenames, allNodes, true, [], [], store, cancellationToken);
+            StorageDatabase store,
+            CancellationToken cancellationToken = default) =>
+            EditTags(groups, allGroups, nodenames, allNodes, true, [], [], store, cancellationToken);
 
         public static Task<int> SetOwner(
             string owner,
@@ -644,8 +304,9 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            StorageDatabase store, CancellationToken cancellationToken = default)
-            => EditOwner(groups, allGroups, nodenames, allNodes, owner, false, store, cancellationToken);
+            StorageDatabase store,
+            CancellationToken cancellationToken = default) =>
+            EditOwner(groups, allGroups, nodenames, allNodes, owner, false, store, cancellationToken);
 
         public static async Task<int> EditOwner(
             string[] groups,
@@ -654,49 +315,10 @@ namespace ShadowsocksUriGenerator.CLI
             bool allNodes,
             string owner,
             bool unsetOwner,
-            StorageDatabase store, CancellationToken cancellationToken = default)
+            StorageDatabase store,
+            CancellationToken cancellationToken = default)
         {
-                return await store.ExecuteWriteAsync((session, _) => Task.FromResult(EditNodeOwner(session.Nodes, session.Users, groups, allGroups, nodenames, allNodes, owner, unsetOwner)), cancellationToken);
-        }
-
-        private static int EditNodeOwner(Nodes nodes, Users? users, string[] groups, bool allGroups, string[] nodenames, bool allNodes, string owner, bool unsetOwner)
-        {
-            foreach (var groupEntry in nodes.Groups)
-            {
-                if (!allGroups && !groups.Contains(groupEntry.Key))
-                    continue;
-
-                foreach (var nodeEntry in groupEntry.Value.NodeDict)
-                {
-                    if (!allNodes && !nodenames.Contains(nodeEntry.Key))
-                        continue;
-
-                    var nodename = nodeEntry.Key;
-                    var node = nodeEntry.Value;
-
-                    if (!string.IsNullOrEmpty(owner))
-                    {
-                        if (users is not null && users.UserDict.TryGetValue(owner, out var targetUser))
-                        {
-                            node.OwnerId = targetUser.Id;
-                            node.OwnerUuid = null;
-                            Console.WriteLine($"Set user {owner} as owner of node {nodename} in group {groupEntry.Key}.");
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-                        }
-                    }
-
-                    if (unsetOwner)
-                    {
-                        node.OwnerId = null;
-                        node.OwnerUuid = null;
-                        Console.WriteLine($"Cleared ownership of node {nodename} in group {groupEntry.Key}.");
-                    }
-                }
-            }
-
+            await new NodeDatabase(store.Options).SetOwnerAsync(groups, allGroups, nodenames, allNodes, owner, unsetOwner, cancellationToken);
             return 0;
         }
 
@@ -705,7 +327,8 @@ namespace ShadowsocksUriGenerator.CLI
             bool allGroups,
             string[] nodenames,
             bool allNodes,
-            StorageDatabase store, CancellationToken cancellationToken = default)
-            => EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, store, cancellationToken);
+            StorageDatabase store,
+            CancellationToken cancellationToken = default) =>
+            EditOwner(groups, allGroups, nodenames, allNodes, string.Empty, true, store, cancellationToken);
     }
 }
