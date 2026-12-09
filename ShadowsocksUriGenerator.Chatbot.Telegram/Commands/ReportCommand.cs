@@ -1,5 +1,5 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using Telegram.Bot;
@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class ReportCommand
 {
-    public static async Task<string> GenerateReportAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GenerateReportAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -24,10 +24,10 @@ public static class ReportCommand
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out _))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out _))
         {
-            var users = dataService.UsersData;
-            var nodes = dataService.NodesData;
+            var users = snapshot.Users;
+            var nodes = snapshot.Nodes;
 
             // collect data
             var totalBytesUsed = nodes.Groups.Select(x => x.Value.BytesUsed).Aggregate(0UL, (x, y) => x + y);

@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -18,7 +17,7 @@ public sealed class SqliteScheduledTaskService(SnapshotStore store, ILogger<Sqli
                 {
                     try
                     {
-                        if (!await ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, stoppingToken))
+                        if (!await ScheduledUpdateRunner.RunOnceAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, stoppingToken))
                             throw new InvalidOperationException("Scheduled worker settings are invalid.");
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -1,6 +1,6 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using Telegram.Bot;
@@ -11,7 +11,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class DataCommands
 {
-    public static async Task<string> GetUserDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetUserDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2 = @"An error occurred\."; // the initial value is only used when there's an error in the logic
         string result = "error_unknown";
@@ -21,7 +21,7 @@ public static class DataCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             if (argument is not null && userEntry.Value.Key != argument) // look up specified user
             {
@@ -30,7 +30,7 @@ public static class DataCommands
                     replyMarkdownV2 = @"The admin won't let you view other user's data usage\.";
                     result = "permission denied";
                 }
-                else if (dataService.UsersData.UserDict.TryGetValue(argument, out var user))
+                else if (snapshot.Users.UserDict.TryGetValue(argument, out var user))
                 {
                     userEntry = new(argument, user);
                 }
@@ -46,7 +46,7 @@ public static class DataCommands
                 var username = userEntry.Value.Key;
                 var user = userEntry.Value.Value;
 
-                var records = userEntry.Value.Value.GetDataUsage(username, dataService.NodesData);
+                var records = userEntry.Value.Value.GetDataUsage(username, snapshot.Nodes);
 
                 // sort records
                 records = [.. records.OrderByDescending(x => x.bytesUsed)];
@@ -123,7 +123,7 @@ public static class DataCommands
         return result;
     }
 
-    public static async Task<string> GetUserDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetUserDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2 = @"An error occurred\."; // the initial value is only used when there's an error in the logic
         string result = "error_unknown";
@@ -133,7 +133,7 @@ public static class DataCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             if (argument is not null && userEntry.Value.Key != argument) // look up specified user
             {
@@ -142,7 +142,7 @@ public static class DataCommands
                     replyMarkdownV2 = @"The admin won't let you view other user's data limit\.";
                     result = "permission denied";
                 }
-                else if (dataService.UsersData.UserDict.TryGetValue(argument, out var user))
+                else if (snapshot.Users.UserDict.TryGetValue(argument, out var user))
                 {
                     userEntry = new(argument, user);
                 }
@@ -209,7 +209,7 @@ public static class DataCommands
         return result;
     }
 
-    public static async Task<string> GetGroupDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetGroupDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -223,20 +223,20 @@ public static class DataCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             var replyBuilder = new StringBuilder();
 
             if (string.IsNullOrEmpty(argument)) // target the user's groups
             {
-                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerId == userEntry.Value.Value.Id);
+                var ownedGroupEntries = snapshot.Nodes.Groups.Where(x => x.Value.OwnerId == userEntry.Value.Value.Id);
 
                 replyBuilder.AppendLine($"Owned Groups: {ownedGroupEntries.Count()}");
                 replyBuilder.AppendLine();
 
                 foreach (var groupEntry in ownedGroupEntries)
                 {
-                    GetGroupDataUsageCore(replyBuilder, groupEntry, dataService.UsersData);
+                    GetGroupDataUsageCore(replyBuilder, groupEntry, snapshot.Users);
                 }
 
                 replyMarkdownV2 = replyBuilder.ToString();
@@ -244,9 +244,9 @@ public static class DataCommands
             }
             else if (userEntry.Value.Value.Memberships.ContainsKey(argument) || config.UsersCanSeeAllGroups) // user is allowed to view it
             {
-                if (dataService.NodesData.Groups.TryGetValue(argument, out var targetGroup))
+                if (snapshot.Nodes.Groups.TryGetValue(argument, out var targetGroup))
                 {
-                    GetGroupDataUsageCore(replyBuilder, new(argument, targetGroup), dataService.UsersData);
+                    GetGroupDataUsageCore(replyBuilder, new(argument, targetGroup), snapshot.Users);
                     replyMarkdownV2 = replyBuilder.ToString();
                     result = "success";
                 }
@@ -334,7 +334,7 @@ public static class DataCommands
         replyBuilder.AppendLine("```");
     }
 
-    public static async Task<string> GetGroupDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetGroupDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -353,11 +353,11 @@ public static class DataCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             if (userEntry.Value.Value.Memberships.ContainsKey(argument) || config.UsersCanSeeAllGroups) // user is allowed to view it
             {
-                if (dataService.NodesData.Groups.TryGetValue(argument, out var targetGroup))
+                if (snapshot.Nodes.Groups.TryGetValue(argument, out var targetGroup))
                 {
                     var replyBuilder = new StringBuilder();
 

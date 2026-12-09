@@ -1,9 +1,8 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -55,7 +54,7 @@ public class ScheduledTaskTests
         initial.Settings.ServicePullFromServers = false;
         initial.Settings.ServiceDeployToServers = false;
         await store.SaveAsync(initial);
-        var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ServiceCommand.RunIterationAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
+        var succeeded = await store.ExecuteWriteAsync((snapshot, token) => ScheduledUpdateRunner.RunOnceAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, token));
         await Assert.That(succeeded).IsTrue();
         using var saved = await store.LoadAsync();
         await Assert.That(saved.Revision).IsEqualTo(2);
@@ -67,7 +66,7 @@ public class ScheduledTaskTests
     {
         using var nodes = new Nodes();
         var settings = new Settings { ServiceRunIntervalSecs = 0 };
-        await Assert.That(await ServiceCommand.RunIterationAsync(new Users(), nodes, settings)).IsFalse();
+        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(new Users(), nodes, settings)).IsFalse();
     }
 
     [Test]

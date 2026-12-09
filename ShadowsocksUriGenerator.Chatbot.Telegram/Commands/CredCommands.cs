@@ -1,6 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.OnlineConfig;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using System.Text.Json;
@@ -12,7 +12,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class CredCommands
 {
-    public static async Task<string> GetSsLinksAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetSsLinksAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string reply, result;
 
@@ -21,11 +21,11 @@ public static class CredCommands
             reply = "Retrieval of sensitive information is only allowed in private chats.";
             result = "not in private chat";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             var user = userEntry.Value.Value;
 
-            var uris = string.IsNullOrEmpty(argument) ? user.GetSSUris(dataService.UsersData, dataService.NodesData) : user.GetSSUris(dataService.UsersData, dataService.NodesData, argument);
+            var uris = string.IsNullOrEmpty(argument) ? user.GetSSUris(snapshot.Users, snapshot.Nodes) : user.GetSSUris(snapshot.Users, snapshot.Nodes, argument);
             if (uris.Any())
             {
                 var replyBuilder = new StringBuilder();
@@ -58,7 +58,7 @@ public static class CredCommands
         return result;
     }
 
-    public static async Task<string> GetOnlineConfigLinksAsync(ITelegramBotClient botClient, Message message, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetOnlineConfigLinksAsync(ITelegramBotClient botClient, Message message, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -67,9 +67,9 @@ public static class CredCommands
             replyMarkdownV2 = @"Retrieval of sensitive information is only allowed in private chats\.";
             result = "not in private chat";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
-            var settings = dataService.SettingsData;
+            var settings = snapshot.Settings;
             var user = userEntry.Value.Value;
 
             var replyBuilder = new StringBuilder();
@@ -112,7 +112,7 @@ public static class CredCommands
         return result;
     }
 
-    public static async Task<string> GetCredentialsAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetCredentialsAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -121,7 +121,7 @@ public static class CredCommands
             replyMarkdownV2 = @"Retrieval of sensitive information is only allowed in private chats\.";
             result = "not in private chat";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             var username = userEntry.Value.Key;
             var user = userEntry.Value.Value;

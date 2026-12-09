@@ -1,6 +1,5 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
@@ -12,7 +11,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class ListCommands
 {
-    public static async Task<string> ListUsersAsync(ITelegramBotClient botClient, Message message, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> ListUsersAsync(ITelegramBotClient botClient, Message message, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -26,9 +25,9 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out _))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out _))
         {
-            var users = dataService.UsersData;
+            var users = snapshot.Users;
 
             var maxNameLength = users.UserDict.Select(x => x.Key.Length)
                                               .DefaultIfEmpty()
@@ -66,7 +65,7 @@ public static class ListCommands
         return result;
     }
 
-    public static async Task<string> ListNodesAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> ListNodesAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -75,11 +74,11 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             List<(string group, string nodeName, Node node)> filteredNodes = [];
 
-            foreach (var groupEntry in dataService.NodesData.Groups)
+            foreach (var groupEntry in snapshot.Nodes.Groups)
             {
                 if ((argument is null || argument == groupEntry.Key) && (config.UsersCanSeeAllGroups || groupEntry.Value.OwnerId == userEntry.Value.Value.Id || userEntry.Value.Value.Memberships.ContainsKey(groupEntry.Key)))
                 {
@@ -100,7 +99,7 @@ public static class ListCommands
 
                 foreach (var (group, nodeName, node) in filteredNodes)
                 {
-                    NodeFormatting.AppendNode(replyBuilder, group, nodeName, node, dataService.UsersData);
+                    NodeFormatting.AppendNode(replyBuilder, group, nodeName, node, snapshot.Users);
                     replyBuilder.AppendLine();
                 }
             }
@@ -124,7 +123,7 @@ public static class ListCommands
         return result;
     }
 
-    public static async Task<string> ListOwnedNodesAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> ListOwnedNodesAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -138,7 +137,7 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             int? targetUserId = null;
 
@@ -146,7 +145,7 @@ public static class ListCommands
             {
                 targetUserId = userEntry.Value.Value.Id;
             }
-            else if (dataService.UsersData.UserDict.TryGetValue(argument, out var targetUser))
+            else if (snapshot.Users.UserDict.TryGetValue(argument, out var targetUser))
             {
                 targetUserId = targetUser.Id;
             }
@@ -157,7 +156,7 @@ public static class ListCommands
 
                 var totalCount = 0;
 
-                foreach (var groupEntry in dataService.NodesData.Groups)
+                foreach (var groupEntry in snapshot.Nodes.Groups)
                 {
                     var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerId == targetUserId);
 
@@ -203,7 +202,7 @@ public static class ListCommands
         return result;
     }
 
-    public static async Task<string> ListGroupsAsync(ITelegramBotClient botClient, Message message, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> ListGroupsAsync(ITelegramBotClient botClient, Message message, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -212,11 +211,11 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             List<(string group, int nodeCount, string owner)> tableEntries = [];
 
-            foreach (var groupEntry in dataService.NodesData.Groups)
+            foreach (var groupEntry in snapshot.Nodes.Groups)
             {
                 // Add group if either:
                 // 1. Explicitly allowed by setting.
@@ -228,7 +227,7 @@ public static class ListCommands
                     {
                         tableEntries.Add((groupEntry.Key, groupEntry.Value.NodeDict.Count, userEntry.Value.Key));
                     }
-                    else if (groupEntry.Value.OwnerId is int groupOwnerId && dataService.UsersData.TryGetUserById(groupOwnerId, out var ownerEntry))
+                    else if (groupEntry.Value.OwnerId is int groupOwnerId && snapshot.Users.TryGetUserById(groupOwnerId, out var ownerEntry))
                     {
                         tableEntries.Add((groupEntry.Key, groupEntry.Value.NodeDict.Count, ownerEntry.Key));
                     }
@@ -283,7 +282,7 @@ public static class ListCommands
         return result;
     }
 
-    public static async Task<string> ListOwnedGroupsAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> ListOwnedGroupsAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
 
@@ -297,7 +296,7 @@ public static class ListCommands
             replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
             result = "missing message sender";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out var userEntry))
         {
             int? targetUserId = null;
 
@@ -305,7 +304,7 @@ public static class ListCommands
             {
                 targetUserId = userEntry.Value.Value.Id;
             }
-            else if (dataService.UsersData.UserDict.TryGetValue(argument, out var targetUser))
+            else if (snapshot.Users.UserDict.TryGetValue(argument, out var targetUser))
             {
                 targetUserId = targetUser.Id;
             }
@@ -314,7 +313,7 @@ public static class ListCommands
             {
                 var replyBuilder = new StringBuilder();
 
-                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerId == targetUserId);
+                var ownedGroupEntries = snapshot.Nodes.Groups.Where(x => x.Value.OwnerId == targetUserId);
 
                 replyBuilder.AppendLine($"*Owned Groups: {ownedGroupEntries.Count()}*");
 
@@ -371,7 +370,7 @@ public static class ListCommands
         return owned.Result;
     }
 
-    public static async Task<string> ListGroupMembersAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, OwnedResourceDatabase ownedDatabase, CancellationToken cancellationToken = default)
+    public static async Task<string> ListGroupMembersAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, StorageSnapshot snapshot, OwnedResourceDatabase ownedDatabase, CancellationToken cancellationToken = default)
     {
         string replyMarkdownV2, result;
         var group = argument is null ? "" : NormalizeGroupArgument(argument);
@@ -395,12 +394,12 @@ public static class ListCommands
             replyMarkdownV2 = @"The admin has disabled the command\.";
             result = "permission denied";
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out _))
+        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, snapshot.Users, out _))
         {
             var memberCount = 0;
             var memberListBuilder = new StringBuilder();
 
-            foreach (var user in dataService.UsersData.UserDict)
+            foreach (var user in snapshot.Users.UserDict)
             {
                 if (user.Value.Memberships.ContainsKey(group))
                 {

@@ -1,10 +1,11 @@
-﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Data;
 
-namespace ShadowsocksUriGenerator.Services;
+namespace ShadowsocksUriGenerator.Server;
 
-public static class ServiceCommand
+/// <summary>Runs one scheduled pull-and-deploy pass for the SQLite-backed server worker.</summary>
+public static class ScheduledUpdateRunner
 {
-    public static async Task<bool> RunIterationAsync(Users users, Nodes nodes, Settings settings, CancellationToken cancellationToken = default)
+    public static async Task<bool> RunOnceAsync(Users users, Nodes nodes, Settings settings, CancellationToken cancellationToken = default)
     {
         if (settings.ServiceRunIntervalSecs <= 0)
         {
