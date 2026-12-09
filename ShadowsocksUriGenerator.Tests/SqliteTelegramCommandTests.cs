@@ -52,13 +52,13 @@ public class SqliteTelegramCommandTests
             await store.SaveAsync(snapshot);
         }
 
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
 
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(string text) => updates.Writer.TryWrite(new Update
         {
@@ -98,7 +98,7 @@ public class SqliteTelegramCommandTests
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(long sender, ChatType chatType, string text) => updates.Writer.TryWrite(new Update
         {
@@ -108,7 +108,7 @@ public class SqliteTelegramCommandTests
         Add(1, ChatType.Private, "/group_create \"My group\"");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
         updates = Channel.CreateUnbounded<Update>();
@@ -171,13 +171,13 @@ public class SqliteTelegramCommandTests
             snapshot.Nodes.AddGroup(oldGroupName, ownerId);
             snapshot.Nodes.AddGroup("BlueDesk", ownerId);
             await store.SaveAsync(snapshot);
-            await Assert.That(await new TelegramStore(store).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
+            await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
         }
 
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(string text) => updates.Writer.TryWrite(new Update
         {
@@ -210,14 +210,14 @@ public class SqliteTelegramCommandTests
             snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
             await store.SaveAsync(snapshot);
         }
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
 
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(long sender, string text) => updates.Writer.TryWrite(new Update
         {
@@ -268,13 +268,13 @@ public class SqliteTelegramCommandTests
             snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
             await store.SaveAsync(snapshot);
         }
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
 
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
         var updates = Channel.CreateUnbounded<Update>();
         void Add(long sender, string text) => updates.Writer.TryWrite(new Update
         {

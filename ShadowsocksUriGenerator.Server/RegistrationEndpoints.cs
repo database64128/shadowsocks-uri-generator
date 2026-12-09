@@ -1,3 +1,4 @@
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -7,7 +8,7 @@ public sealed record RegisteredUserResponse(int UserId, string AccessToken);
 public sealed record IssuedBotLinkResponse(string Token, DateTimeOffset ExpiresAt);
 public sealed record DeliverySecretResponse(string DeliverySecret);
 
-public sealed class RegistrationEndpoints(SnapshotStore store, ManagementCredentials credentials)
+public sealed class RegistrationEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials)
 {
     public async Task<IResult> Register(HttpContext context, RegisterUserRequest request, CancellationToken cancellationToken)
     {
@@ -16,7 +17,7 @@ public sealed class RegistrationEndpoints(SnapshotStore store, ManagementCredent
             return Results.Unauthorized();
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.RegistrationToken))
             return Results.BadRequest("A username and registration token are required.");
-        var result = await new RegistrationTokenStore(store).RedeemRegistrationAsync(request.RegistrationToken, request.Username, cancellationToken: cancellationToken);
+        var result = await new RegistrationTokenStore(databaseOptions).RedeemRegistrationAsync(request.RegistrationToken, request.Username, cancellationToken: cancellationToken);
         return result.Status switch
         {
             RegistrationTokenStatus.Success => Results.Ok(new RegisteredUserResponse(result.UserId!.Value, result.ManagementToken!)),
@@ -33,7 +34,7 @@ public sealed class RegistrationEndpoints(SnapshotStore store, ManagementCredent
         var bearer = credentials.GetBearerToken(context);
         if (bearer is null)
             return Results.Unauthorized();
-        var result = await new RegistrationTokenStore(store).IssueBotLinkAuthorizedAsync(bearer, cancellationToken);
+        var result = await new RegistrationTokenStore(databaseOptions).IssueBotLinkAuthorizedAsync(bearer, cancellationToken);
         return result.Status switch
         {
             RegistrationTokenStatus.Success => Results.Ok(new IssuedBotLinkResponse(result.Value!.Token, result.Value.ExpiresAt)),
@@ -48,7 +49,7 @@ public sealed class RegistrationEndpoints(SnapshotStore store, ManagementCredent
         var bearer = credentials.GetBearerToken(context);
         if (bearer is null)
             return Results.Unauthorized();
-        var result = await new RegistrationTokenStore(store).RotateDeliverySecretAuthorizedAsync(bearer, cancellationToken);
+        var result = await new RegistrationTokenStore(databaseOptions).RotateDeliverySecretAuthorizedAsync(bearer, cancellationToken);
         return result.Status switch
         {
             RegistrationTokenStatus.Success => Results.Ok(new DeliverySecretResponse(result.DeliverySecret!)),

@@ -1,32 +1,36 @@
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class SqliteScheduledTaskService(SnapshotStore store, ILogger<SqliteScheduledTaskService> logger) : BackgroundService
+public sealed class SqliteScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<SqliteScheduledTaskService> logger) : BackgroundService
 {
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var syncStore = new GroupSyncStore(databaseOptions);
         while (!stoppingToken.IsCancellationRequested)
         {
             var delay = FailureRetryDelay;
             try
             {
-                int interval = await store.ExecuteWriteAsync(async (snapshot, _) =>
-                {
-                    try
-                    {
-                        if (!await ScheduledUpdateRunner.RunOnceAsync(snapshot.Users, snapshot.Nodes, snapshot.Settings, stoppingToken))
-                            throw new InvalidOperationException("Scheduled worker settings are invalid.");
-                    }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                    {
-                        // Commit completed partial results before honoring shutdown.
-                    }
-                    return snapshot.Settings.ServiceRunIntervalSecs;
-                }, CancellationToken.None);
+                var settings = await syncStore.GetSettingsAsync(CancellationToken.None);
+                var interval = settings.ServiceRunIntervalSecs;
+                if (interval <= 0)
+                    throw new InvalidOperationException("Scheduled worker settings are invalid.");
                 delay = TimeSpan.FromSeconds(interval);
+
+                using var state = await syncStore.LoadAsync(null, CancellationToken.None);
+                try
+                {
+                    await ScheduledUpdateRunner.RunOnceAsync(state.Users, state.Nodes, state.Settings, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    // Persist completed partial results before honoring shutdown.
+                }
+                await syncStore.SaveAsync(state, [.. state.Nodes.Groups.Keys], CancellationToken.None);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {

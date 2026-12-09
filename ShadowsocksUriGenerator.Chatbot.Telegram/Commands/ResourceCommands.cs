@@ -461,10 +461,11 @@ public static class ResourceCommands
         if (!TryTokenize(context.Argument, out var tokens, out var tokenError))
             return await context.ReplyAsync(Plain(tokenError!), cancellationToken, "invalid arguments");
 
-        var authorization = await new TelegramStore(context.Store).SyncOwnedGroupsAsync(context.TelegramUserId!.Value, tokens, pull, cancellationToken);
-        if (authorization.Status != ManagementTokenStatus.Success)
-            return await AuthorizationFailureAsync(context, authorization.Status, cancellationToken);
-        var outcome = authorization.Value ?? throw new InvalidOperationException("Missing group sync outcome.");
+        var user = await context.Database.ResolveTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
+        if (user is null)
+            return await AuthorizationFailureAsync(context, ManagementTokenStatus.NotLinked, cancellationToken);
+
+        var outcome = await new GroupSyncStore(context.DatabaseOptions).SyncForUserAsync(user.Id, tokens, pull, cancellationToken);
         if (outcome.Resolution != OwnedResourceResult.Success)
         {
             var (reply, result) = ResourceFailure(outcome.Resolution, "Invalid group list.", "Group not found.", "The groups cannot be synchronized.");

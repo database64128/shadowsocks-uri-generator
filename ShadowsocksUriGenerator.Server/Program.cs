@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http.Json;
+﻿using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
@@ -46,6 +46,7 @@ var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebh
 var sqliteStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
 var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
+builder.Services.AddSingleton(sqliteStore.Options);
 if (scheduledTasksEnabled)
     builder.Services.AddHostedService<SqliteScheduledTaskService>();
 
@@ -136,14 +137,14 @@ app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).WithTags("SIP008").Produces<S
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
-var registration = new RegistrationEndpoints(sqliteStore, managementCredentials);
+var registration = new RegistrationEndpoints(sqliteStore.Options, managementCredentials);
 app.MapPost("/registration/v1/users", registration.Register).WithTags("Registration")
     .WithSummary("Register a user with a single-use registration token")
     .WithDescription("Requires HTTPS. The response contains a newly generated management token shown only once.")
     .Produces<RegisteredUserResponse>().Produces(400).Produces(401).Produces(409).Produces(503);
 
 {
-    var owned = new OwnedResourceEndpoints(sqliteStore, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
+    var owned = new OwnedResourceEndpoints(sqliteStore.Options, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
         .WithDescription("Requires HTTPS and a management bearer token. User IDs and delivery secrets are not management credentials.");
     management.MapPost("/bot-link", registration.CreateBotLink).WithSummary("Create a single-use Telegram linking token")

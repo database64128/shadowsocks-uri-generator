@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -31,16 +31,15 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
             await Assert.That(snapshot.Bot!.ChatAssociations[4242]).IsEqualTo(1);
         }
 
-        var management = new ManagementTokenStore(store);
-        var owner = await management.ReadAuthorizedAsync(database.ManagementTokenHash, (_, username) => username);
+        var management = new ManagementTokenStore(store.Options);
+        var owner = await management.ReadAuthorizedAsync(database.ManagementTokenHash);
         await Assert.That(owner.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(owner.Value).IsEqualTo("alice");
-        var linked = await new TelegramStore(store).ExecuteLinkedAsync(4242,
-            (_, secret, _) => Task.FromResult((secret, false)));
+        var linked = await new TelegramStore(store.Options).GetLinkedUserAsync(4242);
         await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(linked.Value).IsEqualTo(AliceSecret);
+        await Assert.That(linked.Value!.DeliverySecret).IsEqualTo(AliceSecret);
 
-        var registrations = new RegistrationTokenStore(store);
+        var registrations = new RegistrationTokenStore(store.Options);
         var firstNewUser = await RegisterAsync(registrations, "carol");
         await Assert.That(firstNewUser).IsEqualTo(3);
         await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(snapshot.Users.RemoveUser("carol")));
@@ -60,10 +59,9 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
             await Assert.That(afterRotation.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
             await Assert.That(afterRotation.Bot!.ChatAssociations[4242]).IsEqualTo(1);
         }
-        var stillLinked = await new TelegramStore(store).ExecuteLinkedAsync(4242,
-            (_, secret, _) => Task.FromResult((secret, false)));
+        var stillLinked = await new TelegramStore(store.Options).GetLinkedUserAsync(4242);
         await Assert.That(stillLinked.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(stillLinked.Value).IsEqualTo(rotated.DeliverySecret);
+        await Assert.That(stillLinked.Value!.DeliverySecret).IsEqualTo(rotated.DeliverySecret);
     }
 
     [Test]

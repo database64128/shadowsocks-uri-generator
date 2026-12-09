@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Data;
+﻿using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -14,110 +14,128 @@ public enum TelegramAssociationResult
 
 public sealed record TelegramAssociationInfo(long TelegramUserId, int UserId, string? UserName);
 
-/// <summary>Applies Telegram associations and owner operations under a serialized SQLite transaction.</summary>
-public sealed class TelegramStore(SnapshotStore store)
+public sealed record TelegramLinkedUser(int Id, string Name, string DeliverySecret);
+
+/// <summary>Applies Telegram associations and ownership checks directly against the database.</summary>
+public sealed class TelegramStore(DbContextOptions<StorageContext> options)
 {
-    public Task<TelegramAssociationResult> LinkAsync(long telegramUserId, string deliverySecret, CancellationToken cancellationToken = default) =>
-        store.ExecuteWriteIfChangedAsync((snapshot, _) =>
-        {
-            var bot = snapshot.Bot ??= new BotData();
-            if (!bot.AllowChatAssociation)
-                return Task.FromResult((TelegramAssociationResult.Disabled, false));
-            if (!snapshot.Users.TryGetUserByDeliverySecret(deliverySecret, out var userEntry))
-            {
-                bool ambiguous = snapshot.Users.UserDict.Values.Count(user => string.Equals(user.DeliverySecret, deliverySecret, StringComparison.OrdinalIgnoreCase)) > 1;
-                return Task.FromResult((ambiguous ? TelegramAssociationResult.AmbiguousUser : TelegramAssociationResult.UserNotFound, false));
-            }
-            if (!bot.ChatAssociations.TryAdd(telegramUserId, userEntry.Value.Id))
-                return Task.FromResult((TelegramAssociationResult.AlreadyLinked, false));
-            return Task.FromResult((TelegramAssociationResult.Success, true));
-        }, cancellationToken);
+    public async Task<ManagementTokenResult<TelegramLinkedUser>> GetLinkedUserAsync(long telegramUserId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        var user = await FindLinkedUserAsync(db, telegramUserId, cancellationToken);
+        return user is null
+            ? new(ManagementTokenStatus.NotLinked)
+            : new(ManagementTokenStatus.Success, user);
+    }
 
-    public Task<TelegramAssociationResult> LinkByUserIdAsync(long telegramUserId, int userId, CancellationToken cancellationToken = default) =>
-        store.ExecuteWriteIfChangedAsync((snapshot, _) =>
-        {
-            var bot = snapshot.Bot ??= new BotData();
-            if (!bot.AllowChatAssociation)
-                return Task.FromResult((TelegramAssociationResult.Disabled, false));
-            if (!snapshot.Users.TryGetUserById(userId, out var _))
-                return Task.FromResult((TelegramAssociationResult.UserNotFound, false));
-            if (!bot.ChatAssociations.TryAdd(telegramUserId, userId))
-                return Task.FromResult((TelegramAssociationResult.AlreadyLinked, false));
-            return Task.FromResult((TelegramAssociationResult.Success, true));
-        }, cancellationToken);
-
-    public Task<TelegramAssociationResult> UnlinkAsync(long telegramUserId, CancellationToken cancellationToken = default) =>
-        store.ExecuteWriteIfChangedAsync((snapshot, _) =>
-        {
-            var bot = snapshot.Bot ??= new BotData();
-            if (!bot.AllowChatAssociation)
-                return Task.FromResult((TelegramAssociationResult.Disabled, false));
-            bool removed = bot.ChatAssociations.Remove(telegramUserId);
-            return Task.FromResult((removed ? TelegramAssociationResult.Success : TelegramAssociationResult.NotLinked, removed));
-        }, cancellationToken);
-
-    /// <summary>Lists all Telegram associations for operator inspection. Reading is independent of the bot's self-service switch.</summary>
-    public Task<IReadOnlyList<TelegramAssociationInfo>> ListAssociationsAsync(CancellationToken cancellationToken = default) =>
-        store.ExecuteReadTransactionAsync((_, snapshot, _) =>
-        {
-            if (snapshot.Bot is null)
-                return Task.FromResult<IReadOnlyList<TelegramAssociationInfo>>([]);
-            var result = snapshot.Bot.ChatAssociations
-                .OrderBy(pair => pair.Key)
-                .Select(pair => new TelegramAssociationInfo(pair.Key, pair.Value,
-                    snapshot.Users.TryGetUserById(pair.Value, out var user) ? user.Key : null))
-                .ToArray();
-            return Task.FromResult<IReadOnlyList<TelegramAssociationInfo>>(result);
-        }, cancellationToken);
-
-    /// <summary>Removes an association on behalf of an operator. This is not gated by the bot's self-service switch.</summary>
-    public Task<bool> RemoveAssociationAsync(long telegramUserId, CancellationToken cancellationToken = default) =>
-        store.ExecuteWriteIfChangedAsync((snapshot, _) =>
-        {
-            bool removed = snapshot.Bot?.ChatAssociations.Remove(telegramUserId) == true;
-            return Task.FromResult((removed, removed));
-        }, cancellationToken);
-
-    /// <summary>Runs a callback with a linked chat's delivery secret and snapshot under the same write transaction.</summary>
-    public Task<ManagementTokenResult<T>> ExecuteLinkedAsync<T>(long telegramUserId, Func<StorageSnapshot, string, CancellationToken, Task<(T Result, bool Changed)>> action, CancellationToken cancellationToken = default)
+    /// <summary>Resolves the linked user and runs a callback while holding a write transaction.</summary>
+    public async Task<ManagementTokenResult<T>> ExecuteLinkedAsync<T>(long telegramUserId, Func<TelegramLinkedUser, CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
-        return store.ExecuteTransactionAsync(async (_, snapshot, ct) =>
-        {
-            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
-            if (status != ManagementTokenStatus.Success) return (new ManagementTokenResult<T>(status), false);
-            if (!snapshot.Users.TryGetUserById(userId!.Value, out var userEntry)) return (new ManagementTokenResult<T>(ManagementTokenStatus.UserNotFound), false);
-            var (result, changed) = await action(snapshot, userEntry.Value.DeliverySecret, ct);
-            return (new ManagementTokenResult<T>(status, result), changed);
-        }, cancellationToken);
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await FindLinkedUserAsync(db, telegramUserId, cancellationToken);
+        if (user is null)
+            return new(ManagementTokenStatus.NotLinked);
+        var value = await action(user, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(ManagementTokenStatus.Success, value);
     }
 
-    /// <summary>
-    /// Resolves the linked user's owned groups and runs pull or deploy for that set.
-    /// An empty request targets every group owned by the user.
-    /// </summary>
-    public Task<ManagementTokenResult<OwnedGroupSyncOutcome>> SyncOwnedGroupsAsync(
-        long telegramUserId,
-        IReadOnlyList<string>? requestedGroups,
-        bool pull,
-        CancellationToken cancellationToken = default)
+    private static Task<TelegramLinkedUser?> FindLinkedUserAsync(StorageContext db, long telegramUserId, CancellationToken cancellationToken) =>
+        (from association in db.BotAssociations.AsNoTracking()
+         join candidate in db.Users.AsNoTracking() on association.UserId equals candidate.Id
+         where association.TelegramUserId == telegramUserId
+         select new TelegramLinkedUser(candidate.Id, candidate.Name, candidate.DeliverySecret))
+        .SingleOrDefaultAsync(cancellationToken)!;
+
+    public async Task<TelegramAssociationResult> LinkAsync(long telegramUserId, string deliverySecret, CancellationToken cancellationToken = default)
     {
-        return store.ExecuteTransactionAsync(async (_, snapshot, ct) =>
-        {
-            var (status, userId) = ManagementTokenStore.ResolveTelegram(snapshot, telegramUserId);
-            if (status != ManagementTokenStatus.Success)
-                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status), false);
-            if (!snapshot.Users.TryGetUserById(userId!.Value, out var _))
-                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(ManagementTokenStatus.UserNotFound), false);
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is { AllowChatAssociation: false })
+            return TelegramAssociationResult.Disabled;
+        if (settings is null)
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
 
-            var resolution = OwnedGroupResolver.Resolve(snapshot.Users, snapshot.Nodes, userId.Value, requestedGroups, out var groupNames);
-            if (resolution != OwnedResourceResult.Success)
-                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, null)), false);
-            if (groupNames.Count == 0)
-                return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, new GroupSyncReport([], []))), false);
+        var users = await db.Users.AsNoTracking()
+            .Where(x => EF.Functions.Collate(x.DeliverySecret, "NOCASE") == deliverySecret)
+            .Select(x => new { x.Id, x.DeliverySecret })
+            .Take(2)
+            .ToArrayAsync(cancellationToken);
+        if (users.Length == 0)
+            return TelegramAssociationResult.UserNotFound;
+        if (users.Length > 1)
+            return TelegramAssociationResult.AmbiguousUser;
 
-            var report = await GroupSyncService.RunAsync(snapshot.Nodes, snapshot.Users, snapshot.Settings, groupNames, pull, ct);
-            return (new ManagementTokenResult<OwnedGroupSyncOutcome>(status, new OwnedGroupSyncOutcome(resolution, report)), true);
-        }, cancellationToken);
+        int userId = users[0].Id;
+        if (await db.BotAssociations.AsNoTracking().AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken))
+            return TelegramAssociationResult.AlreadyLinked;
+        db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramUserId, UserId = userId });
+        await BumpRevisionAsync(db, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return TelegramAssociationResult.Success;
     }
+
+    public async Task<TelegramAssociationResult> LinkByUserIdAsync(long telegramUserId, int userId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is { AllowChatAssociation: false })
+            return TelegramAssociationResult.Disabled;
+        if (settings is null)
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
+        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId, cancellationToken))
+            return TelegramAssociationResult.UserNotFound;
+        if (await db.BotAssociations.AsNoTracking().AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken))
+            return TelegramAssociationResult.AlreadyLinked;
+
+        db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramUserId, UserId = userId });
+        await BumpRevisionAsync(db, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return TelegramAssociationResult.Success;
+    }
+
+    public async Task<TelegramAssociationResult> UnlinkAsync(long telegramUserId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is { AllowChatAssociation: false })
+            return TelegramAssociationResult.Disabled;
+        int removed = await db.BotAssociations.Where(x => x.TelegramUserId == telegramUserId).ExecuteDeleteAsync(cancellationToken);
+        if (removed == 0)
+            return TelegramAssociationResult.NotLinked;
+        await BumpRevisionAsync(db, cancellationToken);
+        return TelegramAssociationResult.Success;
+    }
+
+    /// <summary>Lists all Telegram associations for operator inspection. Reading is independent of the bot's self-service switch.</summary>
+    public async Task<IReadOnlyList<TelegramAssociationInfo>> ListAssociationsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        return await (from association in db.BotAssociations.AsNoTracking()
+                      join user in db.Users.AsNoTracking() on association.UserId equals user.Id
+                      orderby association.TelegramUserId
+                      select new TelegramAssociationInfo(association.TelegramUserId, user.Id, user.Name))
+            .ToArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Removes an association on behalf of an operator. This is not gated by the bot's self-service switch.</summary>
+    public async Task<bool> RemoveAssociationAsync(long telegramUserId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        int removed = await db.BotAssociations.Where(x => x.TelegramUserId == telegramUserId).ExecuteDeleteAsync(cancellationToken);
+        if (removed == 0)
+            return false;
+        await BumpRevisionAsync(db, cancellationToken);
+        return true;
+    }
+
+    private static Task BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
+        db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 }

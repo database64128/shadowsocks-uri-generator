@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -33,6 +33,7 @@ public class SqliteWebhookBotTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(store);
+        services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
         services.AddSingleton(Options.Create(new TelegramBotWebhookOptions { Url = "https://example.com/webhook", SecretToken = new string('a', 32) }));
         services.AddSingleton<TelegramBotWebhookService>();
@@ -76,6 +77,7 @@ public class SqliteWebhookBotTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(store);
+        services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
         services.AddSingleton<LongPollingBotService>();
         using var provider = services.BuildServiceProvider();

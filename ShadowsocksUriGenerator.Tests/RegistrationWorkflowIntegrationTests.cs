@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
@@ -111,7 +111,7 @@ public class RegistrationWorkflowIntegrationTests
                 using var telegramHttp = new HttpClient(botReplies);
                 var logger = new RecordingLogger();
                 var bot = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), telegramHttp);
-                var handler = new UpdateHandler("examplebot", logger, bot, store);
+                var handler = new UpdateHandler("examplebot", logger, bot, store.Options);
                 await SendBotCommand(handler, 12345, $"/link {botLinkToken}");
                 await Assert.That(botReplies.Texts[^1]).IsEqualTo("Your account is linked.");
                 using (var linked = await store.LoadAsync(timeout.Token))
@@ -177,7 +177,7 @@ public class RegistrationWorkflowIntegrationTests
                 var botLogs = string.Join(Environment.NewLine, logger.Messages);
                 foreach (var secret in new[] { Token, botIssue.Token, botLinkToken!, apiManagementToken!, apiInitialSecret!, apiRotatedSecret!, botManagementToken!, botInitialSecret!, botRotatedSecret! })
                     await Assert.That(botLogs.Contains(secret, StringComparison.Ordinal)).IsFalse();
-                await Assert.That(botLogs).Contains("[sensitive command redacted]");
+                await Assert.That(botLogs).Contains("/rotate_delivery");
             }
             finally
             {

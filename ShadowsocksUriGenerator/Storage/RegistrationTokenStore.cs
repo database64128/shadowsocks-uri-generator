@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using ShadowsocksUriGenerator.Data;
 using System.Data.Common;
@@ -15,7 +15,7 @@ public sealed record RegistrationTokenResult(RegistrationTokenStatus Status, int
 public sealed record DeliverySecretRotationResult(RegistrationTokenStatus Status, string? DeliverySecret = null);
 
 /// <summary>Single-use registration and Telegram linking credentials. Authorization of administrator operations is the caller's responsibility.</summary>
-public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? timeProvider = null)
+public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> options, TimeProvider? timeProvider = null)
 {
     private const string Registration = "registration";
     private const string BotLink = "bot-link";
@@ -42,14 +42,14 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
         var duration = lifetime ?? DefaultRegistrationLifetime;
         if (duration < TimeSpan.FromSeconds(1) || duration > MaximumRegistrationLifetime)
             throw new ArgumentOutOfRangeException(nameof(lifetime));
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         return await IssueCoreAsync(db, Registration, null, duration, cancellationToken);
     }
 
     /// <summary>Creates a link credential for an already authenticated user. Caller must authenticate and authorize the ID.</summary>
     public async Task<RegistrationTokenResultWithToken> IssueBotLinkAsync(int authenticatedUserId, CancellationToken cancellationToken = default)
     {
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == authenticatedUserId, cancellationToken))
             return new(RegistrationTokenStatus.UserNotFound);
         return new(RegistrationTokenStatus.Success, await IssueCoreAsync(db, BotLink, authenticatedUserId, BotLinkLifetime, cancellationToken));
@@ -61,7 +61,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
         var hash = managementBearer is null ? null : ManagementToken.HashBearer(managementBearer);
         if (hash is null)
             return new(RegistrationTokenStatus.InvalidToken);
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         var userId = await (from token in db.ManagementTokens.AsNoTracking()
                             join user in db.Users.AsNoTracking() on token.UserId equals user.Id
                             where token.Hash == hash
@@ -77,7 +77,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
         var bearerHash = managementBearer is null ? null : ManagementToken.HashBearer(managementBearer);
         if (bearerHash is null)
             return new(RegistrationTokenStatus.InvalidToken);
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var userId = await (from token in db.ManagementTokens.AsNoTracking()
                             join user in db.Users.AsNoTracking() on token.UserId equals user.Id
@@ -93,7 +93,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
     {
         if (telegramUserId <= 0)
             return new(RegistrationTokenStatus.InvalidTelegramId);
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var userId = await (from association in db.BotAssociations.AsNoTracking()
                             join user in db.Users.AsNoTracking() on association.UserId equals user.Id
@@ -123,7 +123,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
             return new(RegistrationTokenStatus.InvalidUsername);
         if (telegramUserId is <= 0)
             return new(RegistrationTokenStatus.InvalidTelegramId);
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (status, hash, _) = await FindAsync(db, token, Registration, cancellationToken);
         if (status != RegistrationTokenStatus.Success)
@@ -171,7 +171,7 @@ public sealed class RegistrationTokenStore(SnapshotStore store, TimeProvider? ti
     {
         if (telegramUserId <= 0)
             return new(RegistrationTokenStatus.InvalidTelegramId);
-        await using var db = new StorageContext(store.Options);
+        await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (status, hash, ownerId) = await FindAsync(db, token, BotLink, cancellationToken);
         if (status != RegistrationTokenStatus.Success)

@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
@@ -86,7 +86,7 @@ public class DatabaseSchemaStartupLockTests
             snapshot.Settings.ServiceRunIntervalSecs = 123;
             return Task.FromResult(true);
         });
-        await new RegistrationTokenStore(store).IssueRegistrationAsync();
+        await new RegistrationTokenStore(store.Options).IssueRegistrationAsync();
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
         await ExecuteAsync(connection, """

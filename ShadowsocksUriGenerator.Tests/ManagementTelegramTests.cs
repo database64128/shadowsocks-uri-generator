@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
@@ -34,7 +34,7 @@ public class ManagementTelegramTests
         var replies = new ReplyHandler();
         using var http = new HttpClient(replies);
         var logger = new RecordingLogger();
-        var handler = new UpdateHandler("examplebot", logger, new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http), store);
+        var handler = new UpdateHandler("examplebot", logger, new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http), store.Options);
         async Task Run(params (long user, ChatType chat, string text)[] commands)
         {
             var updates = Channel.CreateUnbounded<Update>();
@@ -43,7 +43,7 @@ public class ManagementTelegramTests
             updates.Writer.Complete();
             await handler.RunAsync(updates.Reader);
         }
-        var tokens = new ManagementTokenStore(store);
+        var tokens = new ManagementTokenStore(store.Options);
         var (_, hash) = ManagementToken.Generate();
         var otherHash = new string('c', 64);
         await Run((1, ChatType.Group, "/token_add shared " + hash),
@@ -62,7 +62,7 @@ public class ManagementTelegramTests
         var generated = replies.Texts[5].Split('\n')[0]["Management token (shown once): ".Length..];
         var generatedHash = ManagementToken.HashBearer(generated);
         await Assert.That(generatedHash).IsNotNull();
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(generatedHash!, (_, user, _) => Task.FromResult((user, false)))).Value).IsEqualTo("alice");
+        await Assert.That((await tokens.ReadAuthorizedAsync(generatedHash!)).Value).IsEqualTo("alice");
         await Assert.That(replies.Texts[6]).IsEqualTo("Token not found.");
         await Assert.That(replies.Texts[7]).Contains("novice");
         await Assert.That(replies.Texts[7]).Contains("shared");
@@ -71,12 +71,12 @@ public class ManagementTelegramTests
         await Assert.That(replies.FailedToken).IsNotNull();
         await Assert.That(replies.Texts[^1]).Contains("outcome is uncertain");
         await Run((1, ChatType.Private, "/token_revoke novice"), (1, ChatType.Private, "/token_revoke shared"), (1, ChatType.Private, "/token_revoke lost"));
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(generatedHash!, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That((await tokens.ReadAuthorizedAsync(generatedHash!)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
         var logs = string.Join("\n", logger.Messages);
         await Assert.That(logs.Contains(hash, StringComparison.OrdinalIgnoreCase)).IsFalse();
         await Assert.That(logs.Contains(generated, StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains(replies.FailedToken!, StringComparison.Ordinal)).IsFalse();
-        await Assert.That(logs).Contains("Sensitive command failed");
+        await Assert.That(logs).Contains("Sensitive command /token_generate failed");
     }
 
     private sealed class ReplyHandler : HttpMessageHandler

@@ -82,7 +82,7 @@ public class ScheduledTaskTests
             return Task.FromResult(true);
         });
         var logger = new WorkerLogger();
-        using var worker = new SqliteScheduledTaskService(store, logger);
+        using var worker = new SqliteScheduledTaskService(store.Options, logger);
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -112,7 +112,7 @@ public class ScheduledTaskTests
                 return Task.FromResult(true);
             });
             var logger = new WorkerLogger();
-            using var worker = new SqliteScheduledTaskService(store, logger);
+            using var worker = new SqliteScheduledTaskService(store.Options, logger);
             await worker.StartAsync(CancellationToken.None);
             try
             {

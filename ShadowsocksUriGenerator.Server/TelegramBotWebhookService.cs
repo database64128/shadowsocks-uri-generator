@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Options;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;
 using Telegram.Bot;
@@ -11,7 +12,7 @@ public sealed partial class TelegramBotWebhookService(
     ILogger<TelegramBotWebhookService> logger,
     IOptions<TelegramBotWebhookOptions> options,
     IHttpClientFactory httpClientFactory,
-    SnapshotStore store) : BotService(logger, httpClientFactory.CreateClient(), store)
+    DbContextOptions<StorageContext> databaseOptions) : BotService(logger, httpClientFactory.CreateClient(), databaseOptions)
 {
     private readonly TelegramBotWebhookOptions _options = options.Value;
 

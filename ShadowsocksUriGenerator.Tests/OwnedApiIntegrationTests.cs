@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
@@ -30,7 +30,7 @@ public class OwnedApiIntegrationTests
             }
             var (aliceToken, aliceHash) = MakeToken();
             var (bobToken, bobHash) = MakeToken();
-            var tokens = new ManagementTokenStore(store);
+            var tokens = new ManagementTokenStore(store.Options);
             await Assert.That(await tokens.CreateAsync("alice", "primary", aliceHash)).IsEqualTo(ManagementTokenStatus.Success);
             await Assert.That(await tokens.CreateAsync("bob", "primary", bobHash)).IsEqualTo(ManagementTokenStatus.Success);
             var listener = new TcpListener(IPAddress.Loopback, 0);
