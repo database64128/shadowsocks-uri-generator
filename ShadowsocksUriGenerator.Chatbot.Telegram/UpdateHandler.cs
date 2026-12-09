@@ -1,7 +1,6 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Services;
 using ShadowsocksUriGenerator.Storage;
 using System.Threading.Channels;
 using Telegram.Bot;
@@ -130,25 +129,25 @@ public sealed partial class UpdateHandler(string botUsername, ILogger logger, IT
             {
                 using var snapshot = await store.LoadAsync(cancellationToken);
                 var config = BotConfig.FromDatabase(snapshot.Bot, snapshot.Users);
-                var data = new DataService(snapshot.Users, snapshot.Nodes, snapshot.Settings);
+
                 result = command switch
                 {
                     "start" => await AuthCommands.StartAsync(botClient, message, config, cancellationToken),
-                    "list_users" => await ListCommands.ListUsersAsync(botClient, message, config, data, cancellationToken),
-                    "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, config, data, cancellationToken),
-                    "list_groups" => await ListCommands.ListGroupsAsync(botClient, message, config, data, cancellationToken),
-                    "list_group_members" => await ListCommands.ListGroupMembersAsync(botClient, message, argument, config, data, _ownedDatabase, cancellationToken),
-                    "list_owned_nodes" => await ListCommands.ListOwnedNodesAsync(botClient, message, argument, config, data, cancellationToken),
-                    "list_owned_groups" => await ListCommands.ListOwnedGroupsAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_user_data_usage" => await DataCommands.GetUserDataUsageAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_user_data_limit" => await DataCommands.GetUserDataLimitAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_group_data_usage" => await DataCommands.GetGroupDataUsageAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_group_data_limit" => await DataCommands.GetGroupDataLimitAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_ss_links" => await CredCommands.GetSsLinksAsync(botClient, message, argument, config, data, cancellationToken),
-                    "get_online_config_links" => await CredCommands.GetOnlineConfigLinksAsync(botClient, message, config, data, cancellationToken),
-                    "get_credentials" => await CredCommands.GetCredentialsAsync(botClient, message, argument, config, data, cancellationToken),
-                    "report" => await ReportCommand.GenerateReportAsync(botClient, message, argument, config, data, cancellationToken),
-                    "report_csv" => await ReportCommand.GenerateReportAsync(botClient, message, "csv", config, data, cancellationToken),
+                    "list_users" => await ListCommands.ListUsersAsync(botClient, message, config, snapshot, cancellationToken),
+                    "list_nodes" => await ListCommands.ListNodesAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "list_groups" => await ListCommands.ListGroupsAsync(botClient, message, config, snapshot, cancellationToken),
+                    "list_group_members" => await ListCommands.ListGroupMembersAsync(botClient, message, argument, config, snapshot, _ownedDatabase, cancellationToken),
+                    "list_owned_nodes" => await ListCommands.ListOwnedNodesAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "list_owned_groups" => await ListCommands.ListOwnedGroupsAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_user_data_usage" => await DataCommands.GetUserDataUsageAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_user_data_limit" => await DataCommands.GetUserDataLimitAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_group_data_usage" => await DataCommands.GetGroupDataUsageAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_group_data_limit" => await DataCommands.GetGroupDataLimitAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_ss_links" => await CredCommands.GetSsLinksAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "get_online_config_links" => await CredCommands.GetOnlineConfigLinksAsync(botClient, message, config, snapshot, cancellationToken),
+                    "get_credentials" => await CredCommands.GetCredentialsAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "report" => await ReportCommand.GenerateReportAsync(botClient, message, argument, config, snapshot, cancellationToken),
+                    "report_csv" => await ReportCommand.GenerateReportAsync(botClient, message, "csv", config, snapshot, cancellationToken),
                     _ => "unknown command",
                 };
             }
