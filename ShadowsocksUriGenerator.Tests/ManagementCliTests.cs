@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -26,8 +26,8 @@ public class ManagementCliTests
             var token = secretLine["Management token: ".Length..].Trim();
             var tokenHash = ManagementToken.HashBearer(token);
             await Assert.That(tokenHash).IsNotNull();
-            var tokens = new ManagementTokenStore(store);
-            var authenticated = await tokens.ExecuteAuthorizedAsync(tokenHash!.ToLowerInvariant(), (_, username, _) => Task.FromResult((username, false)));
+            var tokens = new ManagementTokenStore(store.Options);
+            var authenticated = await tokens.ReadAuthorizedAsync(tokenHash!.ToLowerInvariant());
             await Assert.That(authenticated.Status).IsEqualTo(ManagementTokenStatus.Success);
             await Assert.That(authenticated.Value).IsEqualTo("alice");
             var list = await Run(directory, "management", "list", "alice");
@@ -45,7 +45,7 @@ public class ManagementCliTests
             await Assert.That((await Run(directory, "management", "generate", "missing", "new")).ExitCode).IsNotEqualTo(0);
             await Assert.That((await Run(directory, "management", "revoke", "alice", "phone")).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, "management", "revoke", "alice", "phone")).ExitCode).IsNotEqualTo(0);
-            var revoked = await tokens.ExecuteAuthorizedAsync(tokenHash!.ToLowerInvariant(), (_, username, _) => Task.FromResult((username, false)));
+            var revoked = await tokens.ReadAuthorizedAsync(tokenHash!.ToLowerInvariant());
             await Assert.That(revoked.Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
             await Assert.That((await Run(directory, "management", "list", "bob")).Output.Trim()).IsEqualTo("manual");
 

@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -22,7 +22,7 @@ public class TelegramStoreTests
             snapshot.Users.UserDict["bob"].DeliverySecret = "Bob-ID";
             await store.SaveAsync(snapshot);
         }
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkAsync(1, "missing")).IsEqualTo(TelegramAssociationResult.UserNotFound);
         await Assert.That(await telegram.LinkAsync(1, "Alice-ID")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(1, "Bob-ID")).IsEqualTo(TelegramAssociationResult.AlreadyLinked);
@@ -48,7 +48,7 @@ public class TelegramStoreTests
             snapshot.Bot = new BotData { AllowChatAssociation = false, ChatAssociations = { [1] = 1 } };
             await store.SaveAsync(snapshot);
         }
-        var telegram = new TelegramStore(store);
+        var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkAsync(2, "alice-id")).IsEqualTo(TelegramAssociationResult.Disabled);
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.Disabled);
         using var saved = await store.LoadAsync();

@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -28,9 +28,9 @@ public sealed record GroupMembersView(string Group, string Type, GroupMemberView
 public sealed record GroupSyncRequest(string[]? Groups);
 public sealed record GroupSyncView(string[] Groups, string[] FailedGroups);
 
-public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
+public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
-    private readonly OwnedResourceDatabase _database = new(store.Options);
+    private readonly OwnedResourceDatabase _database = new(databaseOptions);
 
     public async Task<IResult> ListGroups(HttpContext context)
     {
@@ -152,44 +152,29 @@ public sealed class OwnedResourceEndpoints(SnapshotStore store, ManagementCreden
 
     private async Task<IResult> SyncGroups(HttpContext context, IReadOnlyList<string>? groups, bool pull, CancellationToken cancellationToken)
     {
-        // Pull/deploy are batch operations with external server calls. They use the snapshot
-        // writer so the remote results and the subsequent save are serialized as one change.
-        var hash = credentials.GetTokenHash(context);
-        if (hash is null)
-            return Results.Unauthorized();
+        var (user, failure) = await AuthenticateAsync(context);
+        if (failure is not null)
+        {
+            LogMutation(context, null, "unauthorized");
+            return failure;
+        }
 
-        int? userId = null;
+        int userId = user!.Id;
         try
         {
-            var authenticated = await new ManagementTokenStore(store).ExecuteAuthorizedAsync(hash, async (snapshot, userName, ct) =>
-            {
-                userId = snapshot.Users.UserDict[userName].Id;
-                var resolution = OwnedGroupResolver.Resolve(snapshot.Users, snapshot.Nodes, userId.Value, groups, out var groupNames);
-                if (resolution != OwnedResourceResult.Success)
-                    return (new OwnedGroupSyncOutcome(resolution, null), false);
-                if (groupNames.Count == 0)
-                    return (new OwnedGroupSyncOutcome(resolution, new GroupSyncReport([], [])), false);
-
-                var report = await GroupSyncService.RunAsync(snapshot.Nodes, snapshot.Users, snapshot.Settings, groupNames, pull, ct);
-                return (new OwnedGroupSyncOutcome(resolution, report), true);
-            }, cancellationToken);
-
-            if (authenticated.Status != ManagementTokenStatus.Success)
-            {
-                LogMutation(context, null, "unauthorized");
-                return Results.Unauthorized();
-            }
-
-            var outcome = authenticated.Value ?? throw new InvalidOperationException("Missing owner sync result.");
+            var outcome = await new GroupSyncStore(databaseOptions).SyncForUserAsync(userId, groups, pull, cancellationToken);
             LogMutation(context, userId, outcome.Resolution.ToString());
-            return outcome.Resolution switch
-            {
-                OwnedResourceResult.Success => Results.Ok(new GroupSyncView([.. outcome.Report!.Groups], [.. outcome.Report.FailedGroups])),
-                OwnedResourceResult.NotFound => Results.NotFound(),
-                OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
-                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
-                _ => Results.BadRequest("Invalid group list."),
-            };
+            if (outcome.Resolution != OwnedResourceResult.Success)
+                return outcome.Resolution switch
+                {
+                    OwnedResourceResult.NotFound => Results.NotFound(),
+                    OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+                    OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                    _ => Results.BadRequest("Invalid group list."),
+                };
+
+            var report = outcome.Report ?? throw new InvalidOperationException("Missing group sync report.");
+            return Results.Ok(new GroupSyncView([.. report.Groups], [.. report.FailedGroups]));
         }
         catch (DbUpdateConcurrencyException)
         {

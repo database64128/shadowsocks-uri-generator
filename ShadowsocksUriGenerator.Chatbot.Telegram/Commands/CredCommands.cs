@@ -20,7 +20,7 @@ public static class CredCommands
 
         string? group = context.Argument is null ? null : ChatHelper.NormalizeGroupArgument(context.Argument);
         string[] groups = string.IsNullOrEmpty(group) ? [] : [group];
-        var lookup = await new OnlineConfigDatabase(context.Store.Options).LookupAsync(
+        var lookup = await new OnlineConfigDatabase(context.DatabaseOptions).LookupAsync(
             user.DeliverySecret, groups, [], [], [], cancellationToken);
         if (lookup.Status == OnlineConfigLookupStatus.InvalidGroup)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");

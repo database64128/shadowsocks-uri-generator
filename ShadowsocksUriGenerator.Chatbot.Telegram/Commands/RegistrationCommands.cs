@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
@@ -10,7 +10,7 @@ public static class RegistrationCommands
         if (parts.Length != 2)
             return await context.ReplyPlainAsync("Invalid request. Use /register <username> <registration-token>.", cancellationToken, "invalid arguments");
 
-        var result = await new RegistrationTokenStore(context.Store)
+        var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RedeemRegistrationAsync(parts[1], parts[0], context.TelegramUserId!.Value, cancellationToken);
         var reply = result.Status == RegistrationTokenStatus.Success
             ? $"Registration complete; your account is linked. User ID: {result.UserId}. Management token (shown once): {result.ManagementToken}\nKeep it secure. The token was generated on the server and sent through Telegram, whose bot chats are not end-to-end encrypted."
@@ -24,7 +24,7 @@ public static class RegistrationCommands
         if (parts.Length != 1)
             return await context.ReplyPlainAsync("Invalid request. Use /link <link-token>.", cancellationToken, "invalid arguments");
 
-        var result = await new RegistrationTokenStore(context.Store)
+        var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RedeemBotLinkAsync(parts[0], context.TelegramUserId!.Value, cancellationToken);
         var reply = result.Status == RegistrationTokenStatus.Success ? "Your account is linked." : Describe(result.Status);
         return await context.ReplyPlainAsync(reply, cancellationToken, "handled");
@@ -32,7 +32,7 @@ public static class RegistrationCommands
 
     public static async Task<string> RotateDeliveryAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        var result = await new RegistrationTokenStore(context.Store)
+        var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RotateDeliverySecretForTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
         var reply = result.Status == RegistrationTokenStatus.Success
             ? $"Your delivery secret is now {result.DeliverySecret}. Existing online config links no longer work. Use /get_online_config_links for replacement URLs."

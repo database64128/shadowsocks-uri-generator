@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Hosting;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Storage;
 using System.Threading.Channels;
@@ -13,14 +14,14 @@ public abstract partial class BotService : IHostedService
 {
     private readonly ILogger<BotService> _logger;
     private readonly HttpClient _httpClient;
-    private readonly SnapshotStore _store;
+    private readonly DbContextOptions<StorageContext> _databaseOptions;
     private readonly ChannelReader<Update> _updateReader;
 
-    public BotService(ILogger<BotService> logger, HttpClient httpClient, SnapshotStore store)
+    public BotService(ILogger<BotService> logger, HttpClient httpClient, DbContextOptions<StorageContext> databaseOptions)
     {
         _logger = logger;
         _httpClient = httpClient;
-        _store = store;
+        _databaseOptions = databaseOptions;
         Channel<Update> updateChannel = Channel.CreateBounded<Update>(new BoundedChannelOptions(64)
         {
             SingleReader = true,
@@ -42,7 +43,7 @@ public abstract partial class BotService : IHostedService
 
         try
         {
-            config = await new BotDatabase(_store.Options).GetConfigAsync(cancellationToken);
+            config = await new BotDatabase(_databaseOptions).GetConfigAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -79,14 +80,15 @@ public abstract partial class BotService : IHostedService
         if (string.IsNullOrEmpty(me.Username))
             throw new Exception("Bot username is null or empty.");
 
-        UpdateHandler updateHandler = new(me.Username, _logger, bot, _store);
+        UpdateHandler updateHandler = new(me.Username, _logger, bot, _databaseOptions);
 
+        BotCommand[] publicCommands = updateHandler.CreateBotCommands(includePrivateOnly: false);
         while (true)
         {
             try
             {
-                await bot.SetMyCommands(updateHandler.BotCommandsPublic, cancellationToken: cancellationToken);
-                LogRegisteredCommandsAllChats(updateHandler.BotCommandsPublic.Length);
+                await bot.SetMyCommands(publicCommands, cancellationToken: cancellationToken);
+                LogRegisteredCommandsAllChats(publicCommands.Length);
                 break;
             }
             catch (RequestException ex)
@@ -96,11 +98,11 @@ public abstract partial class BotService : IHostedService
             }
         }
 
+        BotCommand[] privateChatCommands = updateHandler.CreateBotCommands(includePrivateOnly: true);
         while (true)
         {
             try
             {
-                BotCommand[] privateChatCommands = updateHandler.BotCommandsPrivate;
                 await bot.SetMyCommands(privateChatCommands, BotCommandScope.AllPrivateChats(), cancellationToken: cancellationToken);
                 LogRegisteredCommandsPrivateChats(privateChatCommands.Length);
                 break;

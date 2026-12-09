@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
@@ -16,31 +17,27 @@ public sealed partial class UpdateHandler
     private readonly string _botUsername;
     private readonly ILogger _logger;
     private readonly ITelegramBotClient _botClient;
-    private readonly SnapshotStore _store;
+    private readonly DbContextOptions<StorageContext> _databaseOptions;
     private readonly BotDatabase _database;
     private readonly OwnedResourceDatabase _ownedDatabase;
     private readonly FrozenDictionary<string, BotCommandDefinition> _commands;
 
-    public UpdateHandler(string botUsername, ILogger logger, ITelegramBotClient botClient, SnapshotStore store)
+    public UpdateHandler(string botUsername, ILogger logger, ITelegramBotClient botClient, DbContextOptions<StorageContext> databaseOptions)
     {
         _botUsername = botUsername;
         _logger = logger;
         _botClient = botClient;
-        _store = store;
-        _database = new(store.Options);
-        _ownedDatabase = new(store.Options);
+        _databaseOptions = databaseOptions;
+        _database = new(databaseOptions);
+        _ownedDatabase = new(databaseOptions);
 
         var definitions = CommandRegistry.CreateDefinitions();
         _commands = definitions.ToFrozenDictionary(x => x.Name, StringComparer.Ordinal);
-        BotCommandsPublic = [.. definitions.Where(x => !x.PrivateOnly).Select(x => x.ToBotCommand())];
-        BotCommandsPrivate = [.. definitions.Select(x => x.ToBotCommand())];
     }
 
-    /// <summary>Gets public bot commands that are available to all types of chats.</summary>
-    public BotCommand[] BotCommandsPublic { get; }
-
-    /// <summary>Gets all bot commands, including private-chat-only commands.</summary>
-    public BotCommand[] BotCommandsPrivate { get; }
+    /// <summary>Creates the command list for Telegram registration without retaining it for the process lifetime.</summary>
+    public BotCommand[] CreateBotCommands(bool includePrivateOnly) =>
+        [.. _commands.Values.Where(x => includePrivateOnly || !x.PrivateOnly).Select(x => x.ToBotCommand())];
 
     public async Task RunAsync(ChannelReader<Update> reader, CancellationToken cancellationToken = default)
     {
@@ -70,7 +67,8 @@ public sealed partial class UpdateHandler
         bool isPrivateChat = message.Chat.Type == ChatType.Private
             && message.From is not null
             && message.Chat.Id == message.From.Id;
-        string? loggedText = definition.Sensitive ? "[sensitive command redacted]" : message.Text;
+        // Commands with secret arguments are still logged, but only by their command name.
+        string? loggedText = definition.Sensitive ? $"/{command}" : message.Text;
 
         try
         {
@@ -94,7 +92,7 @@ public sealed partial class UpdateHandler
                 config,
                 _database,
                 _ownedDatabase,
-                _store);
+                _databaseOptions);
             string result = await definition.HandlerAsync(context, cancellationToken);
             LogHandledCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, result);
         }
@@ -105,7 +103,7 @@ public sealed partial class UpdateHandler
         catch (Exception ex)
         {
             if (definition.Sensitive)
-                LogSensitiveCommandFailure(ex.GetType().FullName ?? ex.GetType().Name);
+                LogSensitiveCommandFailure(command, ex.GetType().FullName ?? ex.GetType().Name);
             else
                 LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, ex);
             try
@@ -119,7 +117,7 @@ public sealed partial class UpdateHandler
             catch (Exception replyException) when (replyException is not OperationCanceledException)
             {
                 if (definition.Sensitive)
-                    LogSensitiveCommandFailure(replyException.GetType().FullName ?? replyException.GetType().Name);
+                    LogSensitiveCommandFailure(command, replyException.GetType().FullName ?? replyException.GetType().Name);
                 else
                     LogFailedToHandleCommand(loggedText, message.From, message.Chat.Type, message.Chat.Title, message.Chat.Id, replyException);
             }
@@ -129,8 +127,8 @@ public sealed partial class UpdateHandler
     [LoggerMessage(Level = LogLevel.Trace, Message = "Ignoring unknown bot command {Command}")]
     private partial void LogUnknownCommand(string command);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Sensitive command failed with {ExceptionType}; details omitted to protect credentials.")]
-    private partial void LogSensitiveCommandFailure(string exceptionType);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sensitive command /{Command} failed with {ExceptionType}; argument details omitted to protect credentials.")]
+    private partial void LogSensitiveCommandFailure(string command, string exceptionType);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Handled command {Text} from {From} in {ChatType} chat {ChatTitle} ({ChatId}): {Result}")]
     private partial void LogHandledCommand(string? text, User? from, ChatType chatType, string? chatTitle, long chatId, string result);

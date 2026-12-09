@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
@@ -35,7 +35,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var issued = await tokens.IssueRegistrationAsync();
         await using (var connection = new SqliteConnection($"Data Source={Path.Combine(db.DirectoryPath, ApplicationDatabase.DefaultFileName)};Pooling=False"))
         {
@@ -52,12 +52,12 @@ public class RegistrationTokenStorageTests
         await Assert.That(result.UserId > 0).IsTrue();
         await Assert.That(result.ManagementToken).IsNotNull();
         await Assert.That((await tokens.RedeemRegistrationAsync(issued.Token, "another")).Status).IsEqualTo(RegistrationTokenStatus.InvalidToken);
-        var authorized = await new ManagementTokenStore(db.Store).ReadAuthorizedAsync(ManagementToken.HashBearer(result.ManagementToken!)!, (_, name) => name);
+        var authorized = await new ManagementTokenStore(db.Store.Options).ReadAuthorizedAsync(ManagementToken.HashBearer(result.ManagementToken!)!);
         await Assert.That(authorized.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(authorized.Value).IsEqualTo("alice");
-        var bot = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == result.UserId, false)));
+        var bot = await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42);
         await Assert.That(bot.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(bot.Value).IsTrue();
+        await Assert.That(bot.Value!.Id).IsEqualTo(result.UserId);
     }
 
     [Test]
@@ -65,7 +65,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var issued = await tokens.IssueRegistrationAsync();
         var result = await tokens.RedeemRegistrationAsync(issued.Token, "CON");
         await Assert.That(result.Status).IsEqualTo(RegistrationTokenStatus.Success);
@@ -79,7 +79,7 @@ public class RegistrationTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         var clock = new Clock();
-        var tokens = new RegistrationTokenStore(db.Store, clock);
+        var tokens = new RegistrationTokenStore(db.Store.Options, clock);
         var aliceToken = await tokens.IssueRegistrationAsync();
         var alice = await tokens.RedeemRegistrationAsync(aliceToken.Token, "alice", 42);
         var pending = await tokens.IssueRegistrationAsync(TimeSpan.FromSeconds(5));
@@ -109,7 +109,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         await db.Store.ExecuteWriteAsync((snapshot, _) =>
         {
             snapshot.Bot = new BotData { AllowChatAssociation = false };
@@ -148,7 +148,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var token = await tokens.IssueRegistrationAsync();
         var results = await Task.WhenAll(
             Task.Run(() => tokens.RedeemRegistrationAsync(token.Token, "alice")),
@@ -164,7 +164,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var issued = await tokens.IssueRegistrationAsync();
         await using var connection = new SqliteConnection($"Data Source={Path.Combine(db.DirectoryPath, ApplicationDatabase.DefaultFileName)};Pooling=False");
         await connection.OpenAsync();
@@ -185,7 +185,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var registered = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice", 42);
         string oldSecret;
         using (var beforeRotation = await db.Store.LoadAsync())
@@ -212,7 +212,7 @@ public class RegistrationTokenStorageTests
     {
         await using var db = new Database();
         await db.InitializeAsync();
-        var tokens = new RegistrationTokenStore(db.Store);
+        var tokens = new RegistrationTokenStore(db.Store.Options);
         var first = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice");
         var second = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "bob");
         await db.Store.ExecuteWriteAsync((snapshot, _) =>
@@ -220,13 +220,13 @@ public class RegistrationTokenStorageTests
             snapshot.Bot = new BotData { ChatAssociations = { [42] = first.UserId!.Value } };
             return Task.FromResult(true);
         });
-        await Assert.That((await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (_, id, _) => Task.FromResult((id, false)))).Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That((await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
         var otherLink = await tokens.IssueBotLinkAuthorizedAsync(second.ManagementToken!);
         await Assert.That((await tokens.RedeemBotLinkAsync(otherLink.Value!.Token, 42)).Status).IsEqualTo(RegistrationTokenStatus.ChatAlreadyLinked);
         var link = await tokens.IssueBotLinkAuthorizedAsync(first.ManagementToken!);
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value!.Token, 42)).Status).IsEqualTo(RegistrationTokenStatus.Success);
-        var linked = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (snapshot, secret, _) => Task.FromResult((snapshot.Users.TryGetUserByDeliverySecret(secret, out var user) && user.Value.Id == first.UserId, false)));
+        var linked = await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42);
         await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(linked.Value).IsTrue();
+        await Assert.That(linked.Value!.Id).IsEqualTo(first.UserId);
     }
 }

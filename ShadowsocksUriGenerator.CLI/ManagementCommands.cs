@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 
 namespace ShadowsocksUriGenerator.CLI;
@@ -95,10 +95,10 @@ internal static class ManagementCommands
     }
 
     private static Task<int> Run(Func<ManagementTokenStore, Task<int>> action, CancellationToken ct) =>
-        RunStore(store => action(new ManagementTokenStore(store)), ct);
+        RunStore(store => action(new ManagementTokenStore(store.Options)), ct);
 
     private static Task<int> RunTelegram(Func<TelegramStore, Task<int>> action, CancellationToken ct) =>
-        RunStore(store => action(new TelegramStore(store)), ct);
+        RunStore(store => action(new TelegramStore(store.Options)), ct);
 
     private static async Task<int> RunStore(Func<SnapshotStore, Task<int>> action, CancellationToken ct)
     {

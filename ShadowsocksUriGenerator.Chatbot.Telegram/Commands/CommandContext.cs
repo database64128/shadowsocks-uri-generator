@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Storage;
@@ -16,7 +17,7 @@ public sealed class CommandContext(
     BotConfig config,
     BotDatabase database,
     OwnedResourceDatabase ownedDatabase,
-    SnapshotStore store)
+    DbContextOptions<StorageContext> databaseOptions)
 {
     public ITelegramBotClient BotClient { get; } = botClient;
     public Message Message { get; } = message;
@@ -25,7 +26,7 @@ public sealed class CommandContext(
     public BotConfig Config { get; } = config;
     public BotDatabase Database { get; } = database;
     public OwnedResourceDatabase OwnedDatabase { get; } = ownedDatabase;
-    public SnapshotStore Store { get; } = store;
+    public DbContextOptions<StorageContext> DatabaseOptions { get; } = databaseOptions;
 
     public long? TelegramUserId => Message.From?.Id;
 

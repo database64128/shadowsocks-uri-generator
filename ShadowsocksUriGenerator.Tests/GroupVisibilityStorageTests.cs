@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -53,7 +53,7 @@ public class GroupVisibilityStorageTests
             await store.SaveAsync(snapshot);
         }
 
-        var registrations = new RegistrationTokenStore(store);
+        var registrations = new RegistrationTokenStore(store.Options);
         var issued = await registrations.IssueRegistrationAsync();
         var result = await registrations.RedeemRegistrationAsync(issued.Token, "new-user");
         await Assert.That(result.Status).IsEqualTo(RegistrationTokenStatus.Success);

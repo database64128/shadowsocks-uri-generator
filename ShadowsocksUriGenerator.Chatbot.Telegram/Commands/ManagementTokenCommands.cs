@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
@@ -9,7 +9,7 @@ public static class ManagementTokenCommands
         if (!string.IsNullOrWhiteSpace(context.Argument))
             return await context.ReplyPlainAsync(context.Usage(), cancellationToken, "invalid arguments");
 
-        var result = await new ManagementTokenStore(context.Store).ListForTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
+        var result = await new ManagementTokenStore(context.DatabaseOptions).ListForTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
         var reply = result.Status == ManagementTokenStatus.Success
             ? result.Value!.Count == 0 ? "No management tokens." : "Management tokens:\n" + string.Join("\n", result.Value)
             : Describe(result.Status);
@@ -22,7 +22,7 @@ public static class ManagementTokenCommands
         if (parts.Length != 2 || parts[1].Length != 64 || !parts[1].All(char.IsAsciiHexDigit))
             return await context.ReplyPlainAsync(context.Usage("<name> <sha256>"), cancellationToken, "invalid arguments");
 
-        var status = await new ManagementTokenStore(context.Store)
+        var status = await new ManagementTokenStore(context.DatabaseOptions)
             .CreateForTelegramAsync(context.TelegramUserId!.Value, parts[0], parts[1].ToLowerInvariant(), cancellationToken);
         return await context.ReplyPlainAsync(Describe(status), cancellationToken, "handled");
     }
@@ -39,7 +39,7 @@ public static class ManagementTokenCommands
         }
 
         var (token, hash) = ManagementToken.Generate();
-        var status = await new ManagementTokenStore(context.Store)
+        var status = await new ManagementTokenStore(context.DatabaseOptions)
             .CreateForTelegramAsync(context.TelegramUserId!.Value, parts[0], hash, cancellationToken);
         var reply = status == ManagementTokenStatus.Success
             ? $"Management token (shown once): {token}\nSave it securely. It was generated on the server and sent through Telegram; revoke it if exposed."
@@ -53,7 +53,7 @@ public static class ManagementTokenCommands
         if (parts.Length != 1)
             return await context.ReplyPlainAsync(context.Usage("<name>"), cancellationToken, "invalid arguments");
 
-        var status = await new ManagementTokenStore(context.Store)
+        var status = await new ManagementTokenStore(context.DatabaseOptions)
             .RevokeForTelegramAsync(context.TelegramUserId!.Value, parts[0], cancellationToken);
         return await context.ReplyPlainAsync(Describe(status), cancellationToken, "handled");
     }

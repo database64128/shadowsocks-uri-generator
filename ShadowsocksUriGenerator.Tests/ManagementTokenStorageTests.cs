@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
@@ -48,7 +48,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That(await tokens.CreateAsync("missing", "one", HashA)).IsEqualTo(ManagementTokenStatus.UserNotFound);
         await Assert.That(() => tokens.CreateAsync("alice", "one", HashA.ToUpperInvariant())).Throws<ArgumentException>();
         await Assert.That(() => tokens.CreateAsync("alice", "one", "plaintext")).Throws<ArgumentException>();
@@ -56,12 +56,12 @@ public class ManagementTokenStorageTests
         await Assert.That(await tokens.CreateAsync("alice", "one", HashB)).IsEqualTo(ManagementTokenStatus.DuplicateName);
         await Assert.That(await tokens.CreateAsync("bob", "two", HashA)).IsEqualTo(ManagementTokenStatus.DuplicateHash);
         var reopened = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
-        var persisted = new ManagementTokenStore(reopened);
+        var persisted = new ManagementTokenStore(reopened.Options);
         await Assert.That((await persisted.ListAsync("alice")).Value!).IsEquivalentTo(["one"]);
-        await Assert.That((await persisted.ExecuteAuthorizedAsync(HashA, (_, user, _) => Task.FromResult((user, false)))).Value).IsEqualTo("alice");
+        await Assert.That((await persisted.ReadAuthorizedAsync(HashA)).Value).IsEqualTo("alice");
         await Assert.That(await persisted.RevokeAsync("alice", "one")).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await persisted.RevokeAsync("alice", "one")).IsEqualTo(ManagementTokenStatus.TokenNotFound);
-        await Assert.That((await persisted.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That((await persisted.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
     }
 
     [Test]
@@ -76,7 +76,7 @@ public class ManagementTokenStorageTests
             return Task.FromResult(true);
         });
 
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await tokens.CreateForTelegramAsync(42, "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
     }
@@ -93,7 +93,7 @@ public class ManagementTokenStorageTests
             await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
             await Assert.That(snapshot.Bot!.ChatAssociations[42]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
         }
-        var tokens = new ManagementTokenStore(upgraded);
+        var tokens = new ManagementTokenStore(upgraded.Options);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await using var verify = new SqliteConnection($"Data Source={db.PathName};Pooling=False");
@@ -109,9 +109,9 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
-        var telegram = new TelegramStore(db.Store);
-        await Assert.That((await telegram.ExecuteLinkedAsync(42, (_, uuid, _) => Task.FromResult((uuid, false)))).Value).IsEqualTo("alice-id");
+        var tokens = new ManagementTokenStore(db.Store.Options);
+        var telegram = new TelegramStore(db.Store.Options);
+        await Assert.That((await telegram.GetLinkedUserAsync(42)).Value!.DeliverySecret).IsEqualTo("alice-id");
         await Assert.That(await tokens.CreateForTelegramAsync(42, "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) =>
         {
@@ -121,12 +121,12 @@ public class ManagementTokenStorageTests
             return Task.FromResult(true);
         });
         await Assert.That((await tokens.ListForTelegramAsync(42)).Value!).IsEquivalentTo(["one"]);
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, user, _) => Task.FromResult((user, false)))).Value).IsEqualTo("renamed");
+        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Value).IsEqualTo("renamed");
         await Assert.That(await telegram.UnlinkAsync(42)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.LinkAsync(42, "alice-id")).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("renamed"); return Task.FromResult(true); });
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Add("renamed", new User { Uuid = "alice-id" }); return Task.FromResult(true); });
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
     }
@@ -137,14 +137,14 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict["bob"].DeliverySecret = "alice-id"; return Task.FromResult(true); });
         await Assert.That(await tokens.CreateAsync("alice", "two", HashB)).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(await new TelegramStore(db.Store).LinkAsync(43, "alice-id")).IsEqualTo(TelegramAssociationResult.AmbiguousUser);
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(await new TelegramStore(db.Store.Options).LinkAsync(43, "alice-id")).IsEqualTo(TelegramAssociationResult.AmbiguousUser);
+        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.Success);
         await db.Store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.UserDict.Remove("alice"); return Task.FromResult(true); });
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, false)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
     }
 
     [Test]
@@ -153,7 +153,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         var attempts = await Task.WhenAll(Task.Run(() => tokens.CreateAsync("alice", "one", HashA)), Task.Run(() => tokens.CreateAsync("bob", "two", HashA)));
         await Assert.That(attempts.Count(x => x == ManagementTokenStatus.Success)).IsEqualTo(1);
         await Assert.That(attempts.Count(x => x == ManagementTokenStatus.DuplicateHash)).IsEqualTo(1);
@@ -161,12 +161,11 @@ public class ManagementTokenStorageTests
         var name = owner == "alice" ? "one" : "two";
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var mutation = Task.Run(() => tokens.ExecuteAuthorizedAsync(HashA, async (snapshot, user, _) =>
+        var mutation = Task.Run(() => tokens.ExecuteAuthorizedAsync(HashA, async (_, _) =>
         {
             entered.SetResult();
             await release.Task;
-            snapshot.Users.UserDict[user].AddBytesUsed(3);
-            return (true, true);
+            return true;
         }));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var revoke = Task.Run(() => tokens.RevokeAsync(owner, name));
@@ -174,9 +173,7 @@ public class ManagementTokenStorageTests
         release.SetResult();
         await Assert.That((await mutation).Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await revoke).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That((await tokens.ExecuteAuthorizedAsync(HashA, (_, _, _) => Task.FromResult((true, true)))).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
-        using var snapshot = await db.Store.LoadAsync();
-        await Assert.That(snapshot.Users.UserDict[owner].BytesUsed).IsEqualTo(3UL);
+        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
     }
 
     [Test]
@@ -185,7 +182,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -198,7 +195,7 @@ public class ManagementTokenStorageTests
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var read = await Task.Run(() => tokens.ReadAuthorizedAsync(HashA, (_, user) => user)).WaitAsync(TimeSpan.FromSeconds(5));
+            var read = await Task.Run(() => tokens.ReadAuthorizedAsync(HashA)).WaitAsync(TimeSpan.FromSeconds(5));
             await Assert.That(read.Value).IsEqualTo("alice");
         }
         finally
@@ -214,7 +211,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var tokens = new ManagementTokenStore(db.Store);
+        var tokens = new ManagementTokenStore(db.Store.Options);
         using var stale = await db.Store.LoadAsync();
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         stale.Users.UserDict.Remove("alice");
@@ -245,9 +242,9 @@ public class ManagementTokenStorageTests
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
-        var linked = await new TelegramStore(db.Store).ExecuteLinkedAsync(42, (_, secret, _) => Task.FromResult((secret, false)));
+        var linked = await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42);
         await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(linked.Value).IsEqualTo("alice-id");
+        await Assert.That(linked.Value!.DeliverySecret).IsEqualTo("alice-id");
     }
 
     [Test]
@@ -276,15 +273,14 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var telegram = new TelegramStore(db.Store);
+        var telegram = new TelegramStore(db.Store.Options);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var operation = Task.Run(() => telegram.ExecuteLinkedAsync(42, async (snapshot, _, _) =>
+        var operation = Task.Run(() => telegram.ExecuteLinkedAsync(42, async (_, _) =>
         {
             entered.SetResult();
             await release.Task;
-            snapshot.Users.UserDict["alice"].AddBytesUsed(4);
-            return (true, true);
+            return true;
         }));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var unlink = Task.Run(() => telegram.UnlinkAsync(42));
@@ -292,9 +288,7 @@ public class ManagementTokenStorageTests
         release.SetResult();
         await Assert.That((await operation).Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await unlink).IsEqualTo(TelegramAssociationResult.Success);
-        await Assert.That((await telegram.ExecuteLinkedAsync(42, (_, _, _) => Task.FromResult((true, true)))).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
-        using var snapshot = await db.Store.LoadAsync();
-        await Assert.That(snapshot.Users.UserDict["alice"].BytesUsed).IsEqualTo(4UL);
+        await Assert.That((await telegram.GetLinkedUserAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
     }
 
     [Test]
@@ -303,7 +297,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        await Assert.That(await new ManagementTokenStore(db.Store).CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
+        await Assert.That(await new ManagementTokenStore(db.Store.Options).CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await using var connection = new SqliteConnection($"Data Source={db.PathName};Pooling=False");
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();

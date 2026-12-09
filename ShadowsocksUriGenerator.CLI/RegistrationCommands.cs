@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 
 namespace ShadowsocksUriGenerator.CLI;
@@ -18,7 +18,7 @@ internal static class RegistrationCommands
                 return 1;
             }
             var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
-            var token = await new RegistrationTokenStore(store).IssueRegistrationAsync(TimeSpan.FromHours(hours), cancellationToken);
+            var token = await new RegistrationTokenStore(store.Options).IssueRegistrationAsync(TimeSpan.FromHours(hours), cancellationToken);
             Console.WriteLine($"Registration token: {token.Token}");
             Console.WriteLine($"Expires at: {token.ExpiresAt:O}");
             Console.WriteLine("Give this single-use token to the intended user through a secure channel.");

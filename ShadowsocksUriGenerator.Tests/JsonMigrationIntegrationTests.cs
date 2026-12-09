@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
@@ -55,10 +55,10 @@ public class JsonMigrationIntegrationTests
             await Assert.That(unchanged.Revision).IsEqualTo(1);
             await Assert.That(unchanged.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
 
-            var telegram = new TelegramStore(store);
-            var linked = await telegram.ExecuteLinkedAsync(123, (_, secret, _) => Task.FromResult((secret, false)));
+            var telegram = new TelegramStore(store.Options);
+            var linked = await telegram.GetLinkedUserAsync(123);
             await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
-            await Assert.That(linked.Value).IsEqualTo("user-id");
+            await Assert.That(linked.Value!.DeliverySecret).IsEqualTo("user-id");
         }
         finally
         {
