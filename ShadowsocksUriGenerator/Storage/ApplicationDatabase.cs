@@ -46,7 +46,6 @@ public static class ApplicationDatabase
             }
         }
         await store.UpgradeAsync(cancellationToken);
-        using var createdSession = await store.LoadAsync(cancellationToken);
         await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: false, cancellationToken);
         return store;
     }

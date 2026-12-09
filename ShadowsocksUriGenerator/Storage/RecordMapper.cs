@@ -2,7 +2,7 @@
 
 namespace ShadowsocksUriGenerator.Storage;
 
-internal static class RecordMapper
+public static class RecordMapper
 {
     public static void AddUsers(StorageContext db, Users users)
     {
