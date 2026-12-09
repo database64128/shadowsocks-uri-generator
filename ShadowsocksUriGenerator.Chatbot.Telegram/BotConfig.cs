@@ -5,8 +5,6 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public sealed class BotConfig
 {
-    public static BotConfig FromDatabase(BotData? data) => FromDatabase(data, null);
-
     public static BotConfig FromRecord(BotSettingsRecord? record) => record is null
         ? new()
         : new()
@@ -19,30 +17,6 @@ public sealed class BotConfig
             UsersCanSeeGroupDataLimit = record.UsersCanSeeGroupDataLimit,
             AllowChatAssociation = record.AllowChatAssociation,
         };
-
-    public static BotConfig FromDatabase(BotData? data, Users? users)
-    {
-        if (data is null)
-            return new();
-
-        var secrets = users?.UserDict.Values
-            .GroupBy(user => user.Id)
-            .Where(group => group.Count() == 1)
-            .ToDictionary(group => group.Key, group => group.Single().DeliverySecret);
-        return new()
-        {
-            BotToken = data.BotToken,
-            ServiceName = data.ServiceName,
-            UsersCanSeeAllUsers = data.UsersCanSeeAllUsers,
-            UsersCanSeeAllGroups = data.UsersCanSeeAllGroups,
-            UsersCanSeeGroupDataUsage = data.UsersCanSeeGroupDataUsage,
-            UsersCanSeeGroupDataLimit = data.UsersCanSeeGroupDataLimit,
-            AllowChatAssociation = data.AllowChatAssociation,
-            ChatAssociations = secrets is null ? [] : data.ChatAssociations
-                .Where(association => secrets.ContainsKey(association.Value))
-                .ToDictionary(association => association.Key, association => secrets[association.Value]),
-        };
-    }
 
     public void UpdateDatabase(BotData data)
     {

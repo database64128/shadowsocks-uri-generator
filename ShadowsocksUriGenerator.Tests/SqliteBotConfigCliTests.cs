@@ -1,4 +1,5 @@
-﻿using ShadowsocksUriGenerator.Storage;
+﻿using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -13,12 +14,14 @@ public class SqliteBotConfigCliTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var session = await store.LoadAsync())
+            await store.WriteAsync(db =>
             {
-                session.Users.AddUser("alice");
-                session.Bot = new BotData { BotToken = "test-token", ChatAssociations = { [42] = 1 } };
-                await store.SaveAsync(session);
-            }
+                db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+                db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "test-token" });
+                db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = 1 });
+                return Task.CompletedTask;
+            });
             var results = await Task.WhenAll(
                 Run(directory, ["config", "set", "--service-name", "Example"]),
                 Run(directory, ["config", "set", "--allow-chat-association", "false"]));
@@ -27,11 +30,11 @@ public class SqliteBotConfigCliTests
             var get = await Run(directory, ["config", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("Example");
-            using var saved = await store.LoadAsync();
-            await Assert.That(saved.Bot!.BotToken).IsEqualTo("test-token");
-            await Assert.That(saved.Bot.ServiceName).IsEqualTo("Example");
-            await Assert.That(saved.Bot.AllowChatAssociation).IsFalse();
-            await Assert.That(saved.Bot.ChatAssociations[42]).IsEqualTo(1);
+            var saved = await store.ReadAsync(db => db.BotSettings.AsNoTracking().SingleAsync(x => x.Id == 1));
+            await Assert.That(saved.BotToken).IsEqualTo("test-token");
+            await Assert.That(saved.ServiceName).IsEqualTo("Example");
+            await Assert.That(saved.AllowChatAssociation).IsFalse();
+            await Assert.That(await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 42))).IsNotNull();
             await Assert.That(File.Exists(Path.Combine(directory, "TelegramBotConfig.json"))).IsFalse();
         }
         finally

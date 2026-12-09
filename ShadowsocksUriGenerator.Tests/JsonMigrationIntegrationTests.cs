@@ -32,18 +32,18 @@ public class JsonMigrationIntegrationTests
 
             var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var session = await store.LoadAsync())
-            {
-                await Assert.That(session.Users.UserDict["alice"].DeliverySecret).IsEqualTo("user-id");
-                await Assert.That(session.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
-                await Assert.That(session.Users.UserDict["alice"].Memberships["alpha"].BytesUsed).IsEqualTo(ulong.MaxValue);
-                await Assert.That(session.Nodes.Groups["alpha"].NodeDict["node"].Plugin).IsNull();
-                await Assert.That(session.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-                await Assert.That(session.Bot!.BotToken).IsEqualTo("test-token");
-                await Assert.That(session.Bot.ChatAssociations[123]).IsEqualTo(session.Users.UserDict["alice"].Id);
-                await Assert.That(session.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
-                await Assert.That(session.Settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
-            }
+            var alice = await store.FindUserAsync("alice");
+            var membership = await store.FindMembershipAsync("alice", "alpha");
+            var node = await store.FindNodeAsync("alpha", "node");
+            var group = await store.FindGroupAsync("alpha");
+            var settings = await store.GetSettingsAsync();
+            await Assert.That(alice!.DeliverySecret).IsEqualTo("user-id");
+            await Assert.That(membership!.Password).IsEqualTo("test-password");
+            await Assert.That(membership.BytesUsed).IsEqualTo(ulong.MaxValue);
+            await Assert.That(node!.Plugin).IsNull();
+            await Assert.That(group!.OwnerUserId).IsEqualTo(1);
+            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
             await using (var context = new StorageContext(options))
             {
                 await Assert.That((await context.BotSettings.SingleAsync()).BotToken).IsEqualTo("test-token");
@@ -51,9 +51,8 @@ public class JsonMigrationIntegrationTests
             }
             var second = await RunMigration(directory, database);
             await Assert.That(second.exitCode).IsNotEqualTo(0);
-            using var unchanged = await store.LoadAsync();
-            await Assert.That(unchanged.Revision).IsEqualTo(1);
-            await Assert.That(unchanged.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
+            await Assert.That(await store.GetRevisionAsync()).IsEqualTo(1);
+            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.Password).IsEqualTo("test-password");
 
             var telegram = new TelegramStore(store.Options);
             var linked = await telegram.GetLinkedUserAsync(123);

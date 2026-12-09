@@ -79,13 +79,10 @@ public class DatabaseSchemaStartupLockTests
     private static async Task CreateV3Async(string root)
     {
         var store = await ApplicationDatabase.OpenAsync(root);
-        await store.ExecuteWriteAsync((session, _) =>
-        {
-            session.Users.AddUser("alice");
-            session.Settings.ApiServerBaseUrl = "https://example.test";
-            session.Settings.ServiceRunIntervalSecs = 123;
-            return Task.FromResult(true);
-        });
+        await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+        await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters
+            .SetProperty(x => x.ApiServerBaseUrl, "https://example.test")
+            .SetProperty(x => x.ServiceRunIntervalSecs, 123)));
         await new RegistrationTokenStore(store.Options).IssueRegistrationAsync();
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
@@ -142,8 +139,7 @@ public class DatabaseSchemaStartupLockTests
             await transaction.RollbackAsync();
             var opened = await opening;
             await Assert.That(completed).IsTrue();
-            using var session = await opened.LoadAsync();
-            await Assert.That(session.Revision).IsEqualTo(0);
+            await Assert.That(await opened.GetRevisionAsync()).IsEqualTo(0);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -196,11 +192,11 @@ public class DatabaseSchemaStartupLockTests
             })).ToArray();
             gate.SetResult();
             var stores = await Task.WhenAll(openings);
-            using var session = await stores[0].LoadAsync();
-            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(session.Revision).IsEqualTo(1);
-            await Assert.That(session.Settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
-            await Assert.That(session.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
+            await Assert.That(await stores[0].FindUserAsync("alice")).IsNotNull();
+            await Assert.That(await stores[0].GetRevisionAsync()).IsEqualTo(1);
+            var settings = await stores[0].GetSettingsAsync();
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
+            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
             await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
@@ -215,8 +211,7 @@ public class DatabaseSchemaStartupLockTests
                 """;
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var again = await reopened.LoadAsync();
-            await Assert.That(again.Settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
+            await Assert.That((await reopened.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://example.test");
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -258,14 +253,13 @@ public class DatabaseSchemaStartupLockTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(root);
-            await store.ExecuteWriteAsync((session, _) => { session.Users.AddUser("alice"); return Task.FromResult(true); });
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var connection = new SqliteConnection(ConnectionString(path));
             await connection.OpenAsync();
             await ExecuteAsync(connection, "DROP TABLE bearer_tokens");
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var session = await reopened.LoadAsync();
-            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
+            await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
@@ -346,10 +340,7 @@ public class DatabaseSchemaStartupLockTests
             gate.SetResult();
             var stores = await Task.WhenAll(starts);
             foreach (var store in stores)
-            {
-                using var session = await store.LoadAsync();
-                await Assert.That(session.Revision).IsEqualTo(0);
-            }
+                await Assert.That(await store.GetRevisionAsync()).IsEqualTo(0);
             await Assert.That(Directory.GetFiles(root, "*.tmp").Length).IsEqualTo(0);
         }
         finally { Directory.Delete(root, recursive: true); }

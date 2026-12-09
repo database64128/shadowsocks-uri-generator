@@ -162,7 +162,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         int userId = user!.Id;
         try
         {
-            var outcome = await new GroupSyncStore(databaseOptions).SyncForUserAsync(userId, groups, pull, cancellationToken);
+            var outcome = await new GroupSyncDatabase(databaseOptions).SyncForUserAsync(userId, groups, pull, cancellationToken);
             LogMutation(context, userId, outcome.Resolution.ToString());
             if (outcome.Resolution != OwnedResourceResult.Success)
                 return outcome.Resolution switch

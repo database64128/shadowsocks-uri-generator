@@ -48,12 +48,7 @@ public sealed record AdminDataUsage(string Name, ulong BytesUsed, ulong BytesRem
 /// </summary>
 public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
 {
-    private static string NewDeliverySecret()
-    {
-        Span<byte> bytes = stackalloc byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        return Base64Url.EncodeToString(bytes);
-    }
+    private static string NewDeliverySecret() => DeliverySecretGenerator.Generate();
 
     public async Task<IReadOnlyList<string>> ListGroupNamesAsync(CancellationToken cancellationToken = default)
     {

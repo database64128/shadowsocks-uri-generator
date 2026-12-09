@@ -518,12 +518,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return result;
     }
 
-    private static string GeneratePassword()
-    {
-        Span<byte> bytes = stackalloc byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        return Convert.ToBase64String(bytes);
-    }
+    private static string GeneratePassword() => CredentialGenerator.GeneratePassword("");
 
     private static async Task<Dictionary<int, string>> GetOwnerNamesAsync(StorageContext db, IEnumerable<int?> ids, CancellationToken cancellationToken)
     {

@@ -9,30 +9,25 @@ public sealed class SqliteScheduledTaskService(DbContextOptions<StorageContext> 
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var syncStore = new GroupSyncStore(databaseOptions);
+        var settingsDatabase = new SettingsDatabase(databaseOptions);
+        var syncDatabase = new GroupSyncDatabase(databaseOptions);
         while (!stoppingToken.IsCancellationRequested)
         {
             var delay = FailureRetryDelay;
             try
             {
-                var settings = await syncStore.GetSettingsAsync(CancellationToken.None);
+                var settings = await settingsDatabase.GetAsync(CancellationToken.None);
                 var interval = settings.ServiceRunIntervalSecs;
                 if (interval <= 0)
                     throw new InvalidOperationException("Scheduled worker settings are invalid.");
                 delay = TimeSpan.FromSeconds(interval);
 
-                using var state = await syncStore.LoadAsync(null, CancellationToken.None);
-                try
-                {
-                    await ScheduledUpdateRunner.RunOnceAsync(state.Users, state.Nodes, state.Settings, stoppingToken);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    // Persist completed partial results before honoring shutdown.
-                }
-                await syncStore.SaveAsync(state, [.. state.Nodes.Groups.Keys], CancellationToken.None);
+                await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
             {
                 logger.LogError(ex, "Scheduled worker iteration failed; retrying in {RetryDelay}.", FailureRetryDelay);
             }

@@ -106,7 +106,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
 
     private async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, CancellationToken ct)
     {
-        var secret = User.GenerateDeliverySecret();
+        var secret = DeliverySecretGenerator.Generate();
         int updated = await db.Users.Where(x => x.Id == userId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DeliverySecret, secret), ct);
         if (updated == 0)
@@ -144,7 +144,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, userId + 1), cancellationToken);
         if (advanced != 1)
             throw new DbUpdateConcurrencyException("The next user ID changed concurrently.");
-        db.Users.Add(new UserRecord { Name = username, Id = userId, DeliverySecret = User.GenerateDeliverySecret() });
+        db.Users.Add(new UserRecord { Name = username, Id = userId, DeliverySecret = DeliverySecretGenerator.Generate() });
         var publicGroups = await db.Groups.AsNoTracking()
             .Where(x => x.IsPublic)
             .Select(x => x.Name)

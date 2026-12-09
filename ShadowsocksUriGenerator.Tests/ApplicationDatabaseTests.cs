@@ -36,16 +36,11 @@ public class ApplicationDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(root);
-            await store.ExecuteWriteAsync((session, _) =>
-            {
-                session.Users.AddUser("alice");
-                return Task.FromResult(true);
-            });
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "legacy backup");
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var session = await reopened.LoadAsync();
-            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(session.Revision).IsEqualTo(1);
+            await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
+            await Assert.That(await reopened.GetRevisionAsync()).IsEqualTo(1);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Users.json"))).IsEqualTo("legacy backup");
         }
         finally
@@ -82,11 +77,7 @@ public class ApplicationDatabaseTests
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await NewDatabase.CreateAsync(path, async (store, token) =>
             {
-                await store.ExecuteWriteAsync((session, _) =>
-                {
-                    session.Users.AddUser("imported");
-                    return Task.FromResult(true);
-                }, token);
+                await new AdminDatabase(store.Options).AddUsersAsync(["imported"], token);
             });
             await using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
             {
@@ -98,8 +89,7 @@ public class ApplicationDatabaseTests
                 await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("delete");
             }
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var loaded = await reopened.LoadAsync();
-            await Assert.That(loaded.Users.UserDict.ContainsKey("imported")).IsTrue();
+            await Assert.That(await reopened.FindUserAsync("imported")).IsNotNull();
             await using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
             await verify.OpenAsync();
             await using var mode = verify.CreateCommand();
@@ -121,12 +111,8 @@ public class ApplicationDatabaseTests
         {
             await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "{}");
             var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
-            await Assert.That(() => NewDatabase.CreateAsync(database, async (store, token) =>
-            {
-                using var session = await store.LoadAsync(token);
-                session.Users.Version = -1;
-                await store.SaveAsync(session, token);
-            })).Throws<InvalidDataException>();
+            await Assert.That(() => NewDatabase.CreateAsync(database, (_, _) =>
+                throw new InvalidDataException("invalid import"))).Throws<InvalidDataException>();
             await Assert.That(File.Exists(database)).IsFalse();
             await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(1);
             await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();

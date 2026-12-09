@@ -1,13 +1,19 @@
 ﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;
 
 internal static class NewDatabaseWriter
 {
-    public static async Task<int> WriteAsync(string databasePath, Users users, Nodes nodes, Settings settings, BotData? bot, CancellationToken cancellationToken)
+    public static async Task<int> WriteAsync(
+        string databasePath,
+        LegacyUsersDocument users,
+        LegacyNodesDocument nodes,
+        LegacySettingsDocument settings,
+        BotData? bot,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -19,10 +25,91 @@ internal static class NewDatabaseWriter
                 var revision = await db.Revisions.SingleAsync(x => x.Id == 1, token);
                 revision.Revision = 1;
                 revision.NextUserId = users.NextUserId;
-                RecordMapper.AddUsers(db, users);
-                RecordMapper.AddNodes(db, nodes, users);
+
+                foreach (var (name, user) in users.Users)
+                    db.Users.Add(new UserRecord
+                    {
+                        Name = name,
+                        Id = user.Id,
+                        DeliverySecret = user.DeliverySecret,
+                        DataLimitInBytes = user.DataLimitInBytes,
+                        PerGroupDataLimitInBytes = user.PerGroupDataLimitInBytes,
+                        BytesUsed = user.BytesUsed,
+                    });
+                foreach (var (name, group) in nodes.Groups)
+                    db.Groups.Add(ToGroupRecord(name, group));
+                await db.SaveChangesAsync(token);
+
+                foreach (var (name, user) in users.Users)
+                    foreach (var (groupName, membership) in user.Memberships)
+                        if (nodes.Groups.ContainsKey(groupName))
+                            db.Memberships.Add(new MembershipRecord
+                            {
+                                UserName = name,
+                                GroupName = groupName,
+                                Method = membership.Method,
+                                Password = membership.Password,
+                                DataLimitInBytes = membership.DataLimitInBytes,
+                                BytesUsed = membership.BytesUsed,
+                                BytesRemaining = membership.BytesRemaining,
+                            });
+
+                foreach (var (groupName, group) in nodes.Groups)
+                {
+                    foreach (var (nodeName, node) in group.Nodes)
+                    {
+                        db.Nodes.Add(new NodeRecord
+                        {
+                            GroupName = groupName,
+                            Name = nodeName,
+                            Uuid = node.Uuid,
+                            Host = node.Host,
+                            Port = node.Port,
+                            Plugin = node.Plugin,
+                            PluginVersion = node.PluginVersion,
+                            PluginOpts = node.PluginOpts,
+                            PluginArguments = node.PluginArguments,
+                            Deactivated = node.Deactivated,
+                            OwnerUserId = node.OwnerId,
+                        });
+                        for (int i = 0; i < node.Tags.Count; i++)
+                            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, Position = i, Value = node.Tags[i] });
+                        for (int i = 0; i < node.IdentityPSKs.Count; i++)
+                            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
+                    }
+
+                    if (group.OutlineAccessKeys is { } keys)
+                        for (int i = 0; i < keys.Count; i++)
+                        {
+                            var key = keys[i];
+                            db.OutlineKeys.Add(new OutlineKeyRecord
+                            {
+                                GroupName = groupName,
+                                Position = i,
+                                Id = key.Id,
+                                Name = key.Name,
+                                Password = key.Password,
+                                Port = key.Port,
+                                Method = key.Method,
+                                DataLimit = key.DataLimit?.Bytes,
+                                AccessUrl = key.AccessUrl,
+                            });
+                        }
+                    if (group.OutlineDataUsage is { } usage)
+                        foreach (var (keyId, bytes) in usage.BytesTransferredByUserId)
+                            db.OutlineUsage.Add(new OutlineUsageRecord { GroupName = groupName, KeyId = keyId, Bytes = bytes });
+
+                    if (group.SSMv1Server is { } ssm)
+                    {
+                        AddStats(db, groupName, -1, ssm.CurrentStats);
+                        int i = 0;
+                        foreach (var stats in ssm.HistoricalStats)
+                            AddStats(db, groupName, i++, stats);
+                    }
+                }
+
                 var settingsRecord = await db.Settings.SingleAsync(x => x.Id == 1, token);
-                db.Entry(settingsRecord).CurrentValues.SetValues(RecordMapper.ToRecord(settings));
+                db.Entry(settingsRecord).CurrentValues.SetValues(settings.ToRecord());
                 if (bot is not null)
                 {
                     db.BotSettings.Add(new BotSettingsRecord
@@ -36,7 +123,7 @@ internal static class NewDatabaseWriter
                         UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
                         AllowChatAssociation = bot.AllowChatAssociation,
                     });
-                    var userIds = users.UserDict.Values.Select(x => x.Id).ToHashSet();
+                    var userIds = users.Users.Values.Select(x => x.Id).ToHashSet();
                     foreach (var (telegramId, userId) in bot.ChatAssociations)
                         if (userIds.Contains(userId))
                             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserId = userId });
@@ -53,5 +140,66 @@ internal static class NewDatabaseWriter
                 Console.Error.WriteLine($"Cause: {ex.InnerException.Message}");
             return 1;
         }
+    }
+
+    private static GroupRecord ToGroupRecord(string name, LegacyGroupDocument group)
+    {
+        var info = group.OutlineServerInfo;
+        var ssm = group.SSMv1Server;
+        return new()
+        {
+            Name = name,
+            OwnerUserId = group.OwnerId,
+            IsPublic = group.IsPublic,
+            DataLimitInBytes = group.DataLimitInBytes,
+            PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
+            BytesUsed = group.BytesUsed,
+            OutlineApiUrl = group.OutlineApiKey?.ApiUrl.ToString(),
+            OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
+            HasOutlineServerInfo = info is not null,
+            OutlineName = info?.Name,
+            OutlineServerId = info?.ServerId,
+            OutlineMetricsEnabled = info?.MetricsEnabled ?? false,
+            OutlineCreatedTimestamp = info?.CreatedTimestampMs ?? default,
+            OutlineVersion = info?.Version,
+            OutlineAccessKeyDataLimit = info?.AccessKeyDataLimit?.Bytes,
+            OutlinePortForNewAccessKeys = info?.PortForNewAccessKeys ?? 0,
+            OutlineHostnameForAccessKeys = info?.HostnameForAccessKeys,
+            HasOutlineAccessKeys = group.OutlineAccessKeys is not null,
+            HasOutlineDataUsage = group.OutlineDataUsage is not null,
+            SsmBaseUri = ssm?.BaseUri.ToString(),
+            SsmServerMethod = ssm?.ServerMethod,
+            SsmServerName = ssm?.ServerInfo?.Server,
+            SsmApiVersion = ssm?.ServerInfo?.ApiVersion,
+        };
+    }
+
+    private static void AddStats(StorageContext db, string groupName, int position, LegacySsmStats stats)
+    {
+        db.SsmStats.Add(new SsmStatsRecord
+        {
+            GroupName = groupName,
+            Position = position,
+            Date = stats.Date,
+            DownlinkPackets = stats.GroupStats.DownlinkPackets,
+            DownlinkBytes = stats.GroupStats.DownlinkBytes,
+            UplinkPackets = stats.GroupStats.UplinkPackets,
+            UplinkBytes = stats.GroupStats.UplinkBytes,
+            TcpSessions = stats.GroupStats.TcpSessions,
+            UdpSessions = stats.GroupStats.UdpSessions,
+        });
+        foreach (var (userName, userStats) in stats.UserStats)
+            db.SsmUserStats.Add(new SsmUserStatsRecord
+            {
+                GroupName = groupName,
+                Position = position,
+                UserName = userName,
+                DownlinkPackets = userStats.DownlinkPackets,
+                DownlinkBytes = userStats.DownlinkBytes,
+                UplinkPackets = userStats.UplinkPackets,
+                UplinkBytes = userStats.UplinkBytes,
+                TcpSessions = userStats.TcpSessions,
+                UdpSessions = userStats.UdpSessions,
+            });
     }
 }

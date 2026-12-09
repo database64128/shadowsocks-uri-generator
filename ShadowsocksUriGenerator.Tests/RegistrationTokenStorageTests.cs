@@ -69,8 +69,7 @@ public class RegistrationTokenStorageTests
         var issued = await tokens.IssueRegistrationAsync();
         var result = await tokens.RedeemRegistrationAsync(issued.Token, "CON");
         await Assert.That(result.Status).IsEqualTo(RegistrationTokenStatus.Success);
-        using var session = await db.Store.LoadAsync();
-        await Assert.That(session.Users.UserDict.ContainsKey("CON")).IsTrue();
+        await Assert.That(await db.Store.FindUserAsync("CON")).IsNotNull();
     }
 
     [Test]
@@ -110,20 +109,17 @@ public class RegistrationTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         var tokens = new RegistrationTokenStore(db.Store.Options);
-        await db.Store.ExecuteWriteAsync((session, _) =>
+        await db.Store.WriteAsync(db =>
         {
-            session.Bot = new BotData { AllowChatAssociation = false };
-            return Task.FromResult(true);
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token", AllowChatAssociation = false });
+            return Task.CompletedTask;
         });
         var registration = await tokens.IssueRegistrationAsync();
         await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", 0)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
         await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", -1)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
         await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", 42)).Status).IsEqualTo(RegistrationTokenStatus.Disabled);
-        using (var session = await db.Store.LoadAsync())
-        {
-            await Assert.That(session.Users.UserDict.Count).IsEqualTo(0);
-            await Assert.That(session.Bot!.ChatAssociations.Count).IsEqualTo(0);
-        }
+        await Assert.That(await db.Store.ReadAsync(db => db.Users.AsNoTracking().CountAsync())).IsEqualTo(0);
+        await Assert.That(await db.Store.ReadAsync(db => db.BotAssociations.AsNoTracking().CountAsync())).IsEqualTo(0);
         var web = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "web");
         await Assert.That(web.Status).IsEqualTo(RegistrationTokenStatus.Success);
         var link = await tokens.IssueBotLinkAuthorizedAsync(web.ManagementToken!);
@@ -131,11 +127,8 @@ public class RegistrationTokenStorageTests
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value.Token, -1)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value.Token, 43)).Status).IsEqualTo(RegistrationTokenStatus.Disabled);
         await Assert.That((await tokens.RotateDeliverySecretForTelegramAsync(0)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
-        await db.Store.ExecuteWriteAsync((session, _) =>
-        {
-            session.Bot!.AllowChatAssociation = true;
-            return Task.FromResult(true);
-        });
+        await db.Store.ExecuteAsync(db => db.BotSettings.Where(x => x.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.AllowChatAssociation, true)));
         var registered = await tokens.RedeemRegistrationAsync(registration.Token, "alice", 42);
         await Assert.That(registered.Status).IsEqualTo(RegistrationTokenStatus.Success);
         var linked = await tokens.RedeemBotLinkAsync(link.Value.Token, 43);
@@ -155,8 +148,7 @@ public class RegistrationTokenStorageTests
             Task.Run(() => tokens.RedeemRegistrationAsync(token.Token, "bob")));
         await Assert.That(results.Count(x => x.Status == RegistrationTokenStatus.Success)).IsEqualTo(1);
         await Assert.That(results.Count(x => x.Status == RegistrationTokenStatus.InvalidToken)).IsEqualTo(1);
-        using var session = await db.Store.LoadAsync();
-        await Assert.That(session.Users.UserDict.Count).IsEqualTo(1);
+        await Assert.That(await db.Store.ReadAsync(db => db.Users.AsNoTracking().CountAsync())).IsEqualTo(1);
     }
 
     [Test]
@@ -174,8 +166,7 @@ public class RegistrationTokenStorageTests
         await Assert.That(() => tokens.RedeemRegistrationAsync(issued.Token, "alice", 42)).Throws<DbUpdateException>();
         command.CommandText = "DROP TRIGGER reject_registration";
         await command.ExecuteNonQueryAsync();
-        using (var session = await db.Store.LoadAsync())
-            await Assert.That(session.Users.UserDict.Count).IsEqualTo(0);
+        await Assert.That(await db.Store.ReadAsync(db => db.Users.AsNoTracking().CountAsync())).IsEqualTo(0);
         var retry = await tokens.RedeemRegistrationAsync(issued.Token, "alice", 42);
         await Assert.That(retry.Status).IsEqualTo(RegistrationTokenStatus.Success);
     }
@@ -187,23 +178,20 @@ public class RegistrationTokenStorageTests
         await db.InitializeAsync();
         var tokens = new RegistrationTokenStore(db.Store.Options);
         var registered = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice", 42);
-        string oldSecret;
-        using (var beforeRotation = await db.Store.LoadAsync())
-            oldSecret = beforeRotation.Users.UserDict["alice"].DeliverySecret;
+        string oldSecret = (await db.Store.FindUserAsync("alice"))!.DeliverySecret;
         await Assert.That((await tokens.RotateDeliverySecretAuthorizedAsync("invalid")).Status).IsEqualTo(RegistrationTokenStatus.InvalidToken);
         await Assert.That((await tokens.RotateDeliverySecretForTelegramAsync(43)).Status).IsEqualTo(RegistrationTokenStatus.NotLinked);
-        using (var unchanged = await db.Store.LoadAsync())
-            await Assert.That(unchanged.Users.UserDict["alice"].DeliverySecret).IsEqualTo(oldSecret);
+        await Assert.That((await db.Store.FindUserAsync("alice"))!.DeliverySecret).IsEqualTo(oldSecret);
         var firstRotation = await tokens.RotateDeliverySecretAuthorizedAsync(registered.ManagementToken!);
         await Assert.That(firstRotation.Status).IsEqualTo(RegistrationTokenStatus.Success);
         await Assert.That(firstRotation.DeliverySecret).IsNotEqualTo(oldSecret);
         var secondRotation = await tokens.RotateDeliverySecretForTelegramAsync(42);
         await Assert.That(secondRotation.Status).IsEqualTo(RegistrationTokenStatus.Success);
         await Assert.That(secondRotation.DeliverySecret).IsNotEqualTo(firstRotation.DeliverySecret);
-        using var session = await db.Store.LoadAsync();
-        await Assert.That(session.Users.UserDict["alice"].Id).IsEqualTo(registered.UserId!.Value);
-        await Assert.That(session.Users.UserDict["alice"].DeliverySecret).IsEqualTo(secondRotation.DeliverySecret);
-        await Assert.That(session.Bot!.ChatAssociations[42]).IsEqualTo(registered.UserId.Value);
+        var user = await db.Store.FindUserAsync("alice");
+        await Assert.That(user!.Id).IsEqualTo(registered.UserId!.Value);
+        await Assert.That(user.DeliverySecret).IsEqualTo(secondRotation.DeliverySecret);
+        await Assert.That((await db.Store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 42))).UserId).IsEqualTo(registered.UserId.Value);
         await Assert.That((await tokens.IssueBotLinkAuthorizedAsync(registered.ManagementToken!)).Status).IsEqualTo(RegistrationTokenStatus.Success);
     }
 
@@ -215,10 +203,11 @@ public class RegistrationTokenStorageTests
         var tokens = new RegistrationTokenStore(db.Store.Options);
         var first = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice");
         var second = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "bob");
-        await db.Store.ExecuteWriteAsync((session, _) =>
+        await db.Store.WriteAsync(db =>
         {
-            session.Bot = new BotData { ChatAssociations = { [42] = first.UserId!.Value } };
-            return Task.FromResult(true);
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = first.UserId!.Value });
+            return Task.CompletedTask;
         });
         await Assert.That((await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);
         var otherLink = await tokens.IssueBotLinkAuthorizedAsync(second.ManagementToken!);

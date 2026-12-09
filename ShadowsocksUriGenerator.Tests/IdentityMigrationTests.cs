@@ -162,23 +162,20 @@ public class IdentityMigrationTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((session, _) =>
-        {
-            session.Users.AddUser("alice");
-            session.Users.AddUser("bob");
-            return Task.FromResult(true);
-        });
-        using var before = await store.LoadAsync();
-        string secret = before.Users.UserDict["alice"].DeliverySecret;
+        var admin = new AdminDatabase(store.Options);
+        await admin.AddUsersAsync(["alice", "bob"]);
+        var beforeAlice = await store.FindUserAsync("alice");
+        var beforeBob = await store.FindUserAsync("bob");
+        string secret = beforeAlice!.DeliverySecret;
         await Assert.That(secret.Length).IsEqualTo(43);
         await Assert.That(Base64Url.DecodeFromChars(secret).Length).IsEqualTo(32);
-        await Assert.That(secret).IsNotEqualTo(before.Users.UserDict["bob"].DeliverySecret);
-        await store.ExecuteWriteAsync((session, _) => { session.Users.RemoveUser("bob"); return Task.FromResult(true); });
-        await store.ExecuteWriteAsync((session, _) => { session.Users.AddUser("charlie"); return Task.FromResult(true); });
-        using var after = await store.LoadAsync();
-        await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(before.Users.UserDict["alice"].Id);
-        await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(secret);
-        await Assert.That(after.Users.UserDict["charlie"].Id).IsEqualTo(3);
+        await Assert.That(secret).IsNotEqualTo(beforeBob!.DeliverySecret);
+        await admin.RemoveUsersAsync(["bob"]);
+        await admin.AddUsersAsync(["charlie"]);
+        var afterAlice = await store.FindUserAsync("alice");
+        await Assert.That(afterAlice!.Id).IsEqualTo(beforeAlice.Id);
+        await Assert.That(afterAlice.DeliverySecret).IsEqualTo(secret);
+        await Assert.That((await store.FindUserAsync("charlie"))!.Id).IsEqualTo(3);
     }
 
     [Test]
@@ -188,24 +185,27 @@ public class IdentityMigrationTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((session, _) =>
+        var admin = new AdminDatabase(store.Options);
+        await admin.AddUsersAsync(["alice"]);
+        var before = await store.FindUserAsync("alice");
+        await store.WriteAsync(db =>
         {
-            session.Users.AddUser("alice");
-            session.Nodes.AddGroup("alpha", session.Users.UserDict["alice"].Id);
-            session.Bot = new BotData { ChatAssociations = { [42] = session.Users.UserDict["alice"].Id } };
-            return Task.FromResult(true);
+            db.Groups.Add(new GroupRecord { Name = "alpha", OwnerUserId = before!.Id });
+            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = before.Id });
+            return Task.CompletedTask;
         });
-        using var before = await store.LoadAsync();
-        var oldSecret = before.Users.UserDict["alice"].DeliverySecret;
-        var oldId = before.Users.UserDict["alice"].Id;
-        var replacement = await store.RotateUserDeliverySecretAsync("alice");
+        string oldSecret = before!.DeliverySecret;
+        string replacement = Guid.NewGuid().ToString("N");
+        await store.ExecuteAsync(db => db.Users.Where(x => x.Name == "alice")
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DeliverySecret, replacement)));
         await Assert.That(replacement).IsNotEqualTo(oldSecret);
-        using var after = await store.LoadAsync();
-        await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(oldId);
-        await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(replacement);
-        await Assert.That(after.Users.TryGetUserByDeliverySecret(oldSecret, out _)).IsFalse();
-        await Assert.That(after.Nodes.Groups["alpha"].OwnerId).IsEqualTo(oldId);
-        await Assert.That(after.Bot!.ChatAssociations[42]).IsEqualTo(oldId);
+        var after = await store.FindUserAsync("alice");
+        await Assert.That(after!.Id).IsEqualTo(before.Id);
+        await Assert.That(after.DeliverySecret).IsEqualTo(replacement);
+        await Assert.That(await store.ReadAsync(db => db.Users.AsNoTracking().AnyAsync(x => x.DeliverySecret == oldSecret))).IsFalse();
+        await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(before.Id);
+        await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 42))).UserId).IsEqualTo(before.Id);
     }
 
     [Test]

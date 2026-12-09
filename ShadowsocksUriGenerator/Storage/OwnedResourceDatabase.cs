@@ -268,9 +268,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             {
                 continue;
             }
-            var generated = new MemberInfo(normalizedMethod);
-            membership.Method = generated.Method;
-            membership.Password = generated.Password;
+            membership.Method = normalizedMethod;
+            membership.Password = CredentialGenerator.GeneratePassword(normalizedMethod);
         }
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
