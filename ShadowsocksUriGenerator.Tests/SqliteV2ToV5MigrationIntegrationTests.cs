@@ -15,20 +15,20 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var store = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
         await AssertV5DroppedStaticSettingsAsync(database.DatabasePath);
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            await Assert.That(snapshot.Users.UserDict["alice"].Id).IsEqualTo(1);
-            await Assert.That(snapshot.Users.UserDict["alice"].DeliverySecret).IsEqualTo(AliceSecret);
-            await Assert.That(snapshot.Users.UserDict["bob"].Id).IsEqualTo(2);
-            await Assert.That(snapshot.Users.UserDict["bob"].DeliverySecret).IsEqualTo(BobSecret);
-            await Assert.That(snapshot.Users.TryGetUserByDeliverySecret(AliceSecret, out var alice)).IsTrue();
+            await Assert.That(session.Users.UserDict["alice"].Id).IsEqualTo(1);
+            await Assert.That(session.Users.UserDict["alice"].DeliverySecret).IsEqualTo(AliceSecret);
+            await Assert.That(session.Users.UserDict["bob"].Id).IsEqualTo(2);
+            await Assert.That(session.Users.UserDict["bob"].DeliverySecret).IsEqualTo(BobSecret);
+            await Assert.That(session.Users.TryGetUserByDeliverySecret(AliceSecret, out var alice)).IsTrue();
             await Assert.That(alice.Key).IsEqualTo("alice");
-            var legacyDelivery = alice.Value.GetShadowsocksServers(snapshot.Users, snapshot.Nodes, [], [], [], []).Single();
+            var legacyDelivery = alice.Value.GetShadowsocksServers(session.Users, session.Nodes, [], [], [], []).Single();
             await Assert.That(legacyDelivery.Host).IsEqualTo("legacy.example.test");
             await Assert.That(legacyDelivery.Owner).IsEqualTo("bob");
-            await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-            await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node"].OwnerId).IsEqualTo(2);
-            await Assert.That(snapshot.Bot!.ChatAssociations[4242]).IsEqualTo(1);
+            await Assert.That(session.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
+            await Assert.That(session.Nodes.Groups["alpha"].NodeDict["node"].OwnerId).IsEqualTo(2);
+            await Assert.That(session.Bot!.ChatAssociations[4242]).IsEqualTo(1);
         }
 
         var management = new ManagementTokenStore(store.Options);
@@ -42,7 +42,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var registrations = new RegistrationTokenStore(store.Options);
         var firstNewUser = await RegisterAsync(registrations, "carol");
         await Assert.That(firstNewUser).IsEqualTo(3);
-        await store.ExecuteWriteAsync((snapshot, _) => Task.FromResult(snapshot.Users.RemoveUser("carol")));
+        await store.ExecuteWriteAsync((session, _) => Task.FromResult(session.Users.RemoveUser("carol")));
         var nextNewUser = await RegisterAsync(registrations, "dave");
         await Assert.That(nextNewUser).IsEqualTo(4);
 
@@ -102,7 +102,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
-            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo((long)SnapshotStore.CurrentSchemaVersion);
+            await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo((long)StorageDatabase.CurrentSchemaVersion);
         }
         await Assert.That(await TableExistsAsync(connection, "TelegramApprovals")).IsFalse();
         foreach (var column in new[]

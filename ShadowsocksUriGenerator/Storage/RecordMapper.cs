@@ -1,8 +1,8 @@
-using ShadowsocksUriGenerator.Data;
+﻿using ShadowsocksUriGenerator.Data;
 
 namespace ShadowsocksUriGenerator.Storage;
 
-internal static class SnapshotMapper
+internal static class RecordMapper
 {
     public static void AddUsers(StorageContext db, Users users)
     {
@@ -14,7 +14,7 @@ internal static class SnapshotMapper
         }
     }
 
-    public static void AddNodes(StorageContext db, Nodes nodes, Users users)
+    public static void AddNodes(StorageContext db, Nodes nodes, Users? users)
     {
         foreach (var (name, group) in nodes.Groups)
         {
@@ -73,10 +73,12 @@ internal static class SnapshotMapper
         }
     }
 
-    private static int? ResolveOwnerId(Users users, int? ownerId, string? legacySecret)
+    private static int? ResolveOwnerId(Users? users, int? ownerId, string? legacySecret)
     {
         if (ownerId is not null || legacySecret is null)
             return ownerId;
+        if (users is null)
+            throw new InvalidDataException("Legacy owner references require users to be loaded.");
         var matches = users.UserDict.Values.Where(user => string.Equals(user.DeliverySecret, legacySecret, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches.Length > 1)
             throw new InvalidDataException("A legacy owner reference matches multiple users.");

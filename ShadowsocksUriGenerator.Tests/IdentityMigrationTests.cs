@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 using System.Buffers.Text;
@@ -61,7 +61,7 @@ public class IdentityMigrationTests
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
         await CreateV2Async(connection);
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.UpgradeAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DeliverySecret FROM Users WHERE Name='alice'";
@@ -71,7 +71,7 @@ public class IdentityMigrationTests
         command.CommandText = "SELECT OwnerUserId FROM Nodes WHERE Name='node'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+        await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         command.CommandText = "SELECT ServiceRunIntervalSecs, ApiServerBaseUrl FROM Settings WHERE Id=1";
         await using (var settings = await command.ExecuteReaderAsync())
         {
@@ -111,7 +111,7 @@ public class IdentityMigrationTests
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
         await CreateV2Async(connection, secondSecret, owner);
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         try
         {
             await store.UpgradeAsync();
@@ -138,7 +138,7 @@ public class IdentityMigrationTests
             command.CommandText = "UPDATE Groups SET OwnerUuid=NULL; UPDATE Nodes SET OwnerUuid=NULL; DELETE FROM BotAssociations; DELETE FROM TelegramApprovals; DELETE FROM ManagementTokens";
             await command.ExecuteNonQueryAsync();
         }
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         try
         {
             await store.UpgradeAsync();
@@ -160,12 +160,12 @@ public class IdentityMigrationTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.AddUser("bob");
+            session.Users.AddUser("alice");
+            session.Users.AddUser("bob");
             return Task.FromResult(true);
         });
         using var before = await store.LoadAsync();
@@ -173,8 +173,8 @@ public class IdentityMigrationTests
         await Assert.That(secret.Length).IsEqualTo(43);
         await Assert.That(Base64Url.DecodeFromChars(secret).Length).IsEqualTo(32);
         await Assert.That(secret).IsNotEqualTo(before.Users.UserDict["bob"].DeliverySecret);
-        await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.RemoveUser("bob"); return Task.FromResult(true); });
-        await store.ExecuteWriteAsync((snapshot, _) => { snapshot.Users.AddUser("charlie"); return Task.FromResult(true); });
+        await store.ExecuteWriteAsync((session, _) => { session.Users.RemoveUser("bob"); return Task.FromResult(true); });
+        await store.ExecuteWriteAsync((session, _) => { session.Users.AddUser("charlie"); return Task.FromResult(true); });
         using var after = await store.LoadAsync();
         await Assert.That(after.Users.UserDict["alice"].Id).IsEqualTo(before.Users.UserDict["alice"].Id);
         await Assert.That(after.Users.UserDict["alice"].DeliverySecret).IsEqualTo(secret);
@@ -186,13 +186,13 @@ public class IdentityMigrationTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteWriteAsync((snapshot, _) =>
+        await store.ExecuteWriteAsync((session, _) =>
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Nodes.AddGroup("alpha", snapshot.Users.UserDict["alice"].Id);
-            snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
+            session.Users.AddUser("alice");
+            session.Nodes.AddGroup("alpha", session.Users.UserDict["alice"].Id);
+            session.Bot = new BotData { ChatAssociations = { [42] = session.Users.UserDict["alice"].Id } };
             return Task.FromResult(true);
         });
         using var before = await store.LoadAsync();
@@ -219,11 +219,11 @@ public class IdentityMigrationTests
             command.CommandText = "DROP TABLE ManagementTokens; DROP TABLE TelegramApprovals; UPDATE Revisions SET SchemaVersion=1";
             await command.ExecuteNonQueryAsync();
         }
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.UpgradeAsync();
         await using var read = connection.CreateCommand();
         read.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+        await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         read.CommandText = "SELECT UserId FROM BotAssociations WHERE TelegramUserId=42";
         await Assert.That(Convert.ToInt32(await read.ExecuteScalarAsync())).IsEqualTo(1);
     }

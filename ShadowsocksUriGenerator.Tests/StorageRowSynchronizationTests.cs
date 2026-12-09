@@ -1,18 +1,18 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SnapshotRowSynchronizationTests
+public class StorageRowSynchronizationTests
 {
     [Test]
     public async Task UpdatingOneUserDoesNotRewriteUnchangedRows()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         using (var initial = await store.LoadAsync())
         {
@@ -51,7 +51,7 @@ public class SnapshotRowSynchronizationTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         var userId = 0;
         using (var initial = await store.LoadAsync())

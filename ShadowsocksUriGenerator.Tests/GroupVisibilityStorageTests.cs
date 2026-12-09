@@ -12,29 +12,29 @@ public class GroupVisibilityStorageTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new User { DeliverySecret = "alice-id" });
-            snapshot.Nodes.AddGroup("public");
-            snapshot.Nodes.Groups["public"].IsPublic = true;
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", new User { DeliverySecret = "alice-id" });
+            session.Nodes.AddGroup("public");
+            session.Nodes.Groups["public"].IsPublic = true;
+            await store.SaveAsync(session);
         }
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            await Assert.That(snapshot.Users.UserDict["alice"].Memberships.ContainsKey("public")).IsTrue();
-            await Assert.That(snapshot.Users.UserDict["alice"].Memberships["public"].HasCredential).IsFalse();
-            snapshot.Users.UserDict.Add("bob", new User { DeliverySecret = "bob-id" });
-            await store.SaveAsync(snapshot);
+            await Assert.That(session.Users.UserDict["alice"].Memberships.ContainsKey("public")).IsTrue();
+            await Assert.That(session.Users.UserDict["alice"].Memberships["public"].HasCredential).IsFalse();
+            session.Users.UserDict.Add("bob", new User { DeliverySecret = "bob-id" });
+            await store.SaveAsync(session);
         }
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            await Assert.That(snapshot.Nodes.Groups["public"].IsPublic).IsTrue();
-            await Assert.That(snapshot.Users.UserDict["bob"].Memberships.ContainsKey("public")).IsTrue();
+            await Assert.That(session.Nodes.Groups["public"].IsPublic).IsTrue();
+            await Assert.That(session.Users.UserDict["bob"].Memberships.ContainsKey("public")).IsTrue();
         }
     }
 
@@ -43,14 +43,14 @@ public class GroupVisibilityStorageTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Nodes.AddGroup("public");
-            snapshot.Nodes.Groups["public"].IsPublic = true;
-            await store.SaveAsync(snapshot);
+            session.Nodes.AddGroup("public");
+            session.Nodes.Groups["public"].IsPublic = true;
+            await store.SaveAsync(session);
         }
 
         var registrations = new RegistrationTokenStore(store.Options);
@@ -58,10 +58,10 @@ public class GroupVisibilityStorageTests
         var result = await registrations.RedeemRegistrationAsync(issued.Token, "new-user");
         await Assert.That(result.Status).IsEqualTo(RegistrationTokenStatus.Success);
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            await Assert.That(snapshot.Users.UserDict["new-user"].Memberships.ContainsKey("public")).IsTrue();
-            await Assert.That(snapshot.Users.UserDict["new-user"].Memberships["public"].HasCredential).IsFalse();
+            await Assert.That(session.Users.UserDict["new-user"].Memberships.ContainsKey("public")).IsTrue();
+            await Assert.That(session.Users.UserDict["new-user"].Memberships["public"].HasCredential).IsFalse();
         }
     }
 
@@ -70,19 +70,19 @@ public class GroupVisibilityStorageTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new User { DeliverySecret = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new User { DeliverySecret = "bob-id" });
-            snapshot.Nodes.AddGroup("legacy-public");
-            snapshot.Nodes.AddGroup("legacy-private");
-            snapshot.Users.UserDict["alice"].Memberships.Add("legacy-public", new MemberInfo("aes-256-gcm", "password"));
-            snapshot.Users.UserDict["bob"].Memberships.Add("legacy-public", new MemberInfo());
-            snapshot.Users.UserDict["alice"].Memberships.Add("legacy-private", new MemberInfo());
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", new User { DeliverySecret = "alice-id" });
+            session.Users.UserDict.Add("bob", new User { DeliverySecret = "bob-id" });
+            session.Nodes.AddGroup("legacy-public");
+            session.Nodes.AddGroup("legacy-private");
+            session.Users.UserDict["alice"].Memberships.Add("legacy-public", new MemberInfo("aes-256-gcm", "password"));
+            session.Users.UserDict["bob"].Memberships.Add("legacy-public", new MemberInfo());
+            session.Users.UserDict["alice"].Memberships.Add("legacy-private", new MemberInfo());
+            await store.SaveAsync(session);
         }
 
         await using (var command = connection.CreateCommand())
@@ -96,17 +96,17 @@ public class GroupVisibilityStorageTests
 
         await store.InitializeAsync();
 
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            await Assert.That(snapshot.Nodes.Groups["legacy-public"].IsPublic).IsTrue();
-            await Assert.That(snapshot.Nodes.Groups["legacy-private"].IsPublic).IsFalse();
-            await Assert.That(snapshot.Users.UserDict["alice"].Memberships["legacy-public"].Password).IsEqualTo("password");
+            await Assert.That(session.Nodes.Groups["legacy-public"].IsPublic).IsTrue();
+            await Assert.That(session.Nodes.Groups["legacy-private"].IsPublic).IsFalse();
+            await Assert.That(session.Users.UserDict["alice"].Memberships["legacy-public"].Password).IsEqualTo("password");
         }
 
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
-            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(SnapshotStore.CurrentSchemaVersion);
+            await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         }
     }
 }

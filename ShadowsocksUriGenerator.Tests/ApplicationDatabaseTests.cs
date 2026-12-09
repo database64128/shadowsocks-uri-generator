@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -36,16 +36,16 @@ public class ApplicationDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(root);
-            await store.ExecuteWriteAsync((snapshot, _) =>
+            await store.ExecuteWriteAsync((session, _) =>
             {
-                snapshot.Users.AddUser("alice");
+                session.Users.AddUser("alice");
                 return Task.FromResult(true);
             });
             await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "legacy backup");
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            using var snapshot = await reopened.LoadAsync();
-            await Assert.That(snapshot.Users.UserDict.ContainsKey("alice")).IsTrue();
-            await Assert.That(snapshot.Revision).IsEqualTo(1);
+            using var session = await reopened.LoadAsync();
+            await Assert.That(session.Users.UserDict.ContainsKey("alice")).IsTrue();
+            await Assert.That(session.Revision).IsEqualTo(1);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Users.json"))).IsEqualTo("legacy backup");
         }
         finally
@@ -82,9 +82,9 @@ public class ApplicationDatabaseTests
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await NewDatabase.CreateAsync(path, async (store, token) =>
             {
-                await store.ExecuteWriteAsync((snapshot, _) =>
+                await store.ExecuteWriteAsync((session, _) =>
                 {
-                    snapshot.Users.AddUser("imported");
+                    session.Users.AddUser("imported");
                     return Task.FromResult(true);
                 }, token);
             });
@@ -123,9 +123,9 @@ public class ApplicationDatabaseTests
             var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await Assert.That(() => NewDatabase.CreateAsync(database, async (store, token) =>
             {
-                using var snapshot = await store.LoadAsync(token);
-                snapshot.Users.Version = -1;
-                await store.SaveAsync(snapshot, token);
+                using var session = await store.LoadAsync(token);
+                session.Users.Version = -1;
+                await store.SaveAsync(session, token);
             })).Throws<InvalidDataException>();
             await Assert.That(File.Exists(database)).IsFalse();
             await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(1);

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
@@ -21,7 +21,7 @@ public sealed record OnlineConfigLookupResult(
 
 /// <summary>
 /// Resolves online configuration directly from the tables needed by one delivery request.
-/// Unlike the legacy snapshot loader, this never materializes unrelated users, groups, or nodes.
+/// Unlike the legacy session loader, this never materializes unrelated users, groups, or nodes.
 /// </summary>
 public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> options)
 {

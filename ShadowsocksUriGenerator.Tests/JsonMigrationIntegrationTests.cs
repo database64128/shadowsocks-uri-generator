@@ -32,17 +32,17 @@ public class JsonMigrationIntegrationTests
 
             var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                await Assert.That(snapshot.Users.UserDict["alice"].DeliverySecret).IsEqualTo("user-id");
-                await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
-                await Assert.That(snapshot.Users.UserDict["alice"].Memberships["alpha"].BytesUsed).IsEqualTo(ulong.MaxValue);
-                await Assert.That(snapshot.Nodes.Groups["alpha"].NodeDict["node"].Plugin).IsNull();
-                await Assert.That(snapshot.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
-                await Assert.That(snapshot.Bot!.BotToken).IsEqualTo("test-token");
-                await Assert.That(snapshot.Bot.ChatAssociations[123]).IsEqualTo(snapshot.Users.UserDict["alice"].Id);
-                await Assert.That(snapshot.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
-                await Assert.That(snapshot.Settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
+                await Assert.That(session.Users.UserDict["alice"].DeliverySecret).IsEqualTo("user-id");
+                await Assert.That(session.Users.UserDict["alice"].Memberships["alpha"].Password).IsEqualTo("test-password");
+                await Assert.That(session.Users.UserDict["alice"].Memberships["alpha"].BytesUsed).IsEqualTo(ulong.MaxValue);
+                await Assert.That(session.Nodes.Groups["alpha"].NodeDict["node"].Plugin).IsNull();
+                await Assert.That(session.Nodes.Groups["alpha"].OwnerId).IsEqualTo(1);
+                await Assert.That(session.Bot!.BotToken).IsEqualTo("test-token");
+                await Assert.That(session.Bot.ChatAssociations[123]).IsEqualTo(session.Users.UserDict["alice"].Id);
+                await Assert.That(session.Settings.ServiceRunIntervalSecs).IsEqualTo(123);
+                await Assert.That(session.Settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
             }
             await using (var context = new StorageContext(options))
             {

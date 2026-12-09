@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.SSMv1;
@@ -28,7 +28,7 @@ public sealed class GroupSyncStore(DbContextOptions<StorageContext> options)
     public async Task<Settings> GetSettingsAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        return SnapshotMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
+        return RecordMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
     }
 
     public async Task<OwnedGroupSyncOutcome> SyncForUserAsync(
@@ -151,7 +151,7 @@ public sealed class GroupSyncStore(DbContextOptions<StorageContext> options)
         foreach (var row in await userStatsQuery.ToListAsync(cancellationToken))
             statsByKey[(row.GroupName, row.Position)].UserStats.Add(row.UserName, new SSMv1StatsBase { DownlinkPackets = row.DownlinkPackets, DownlinkBytes = row.DownlinkBytes, UplinkPackets = row.UplinkPackets, UplinkBytes = row.UplinkBytes, TcpSessions = row.TcpSessions, UdpSessions = row.UdpSessions });
 
-        var settings = SnapshotMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
+        var settings = RecordMapper.ToSettings(await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken));
         return new GroupSyncState(revisionRecord.Revision, users, groups, settings);
     }
 
@@ -191,7 +191,7 @@ public sealed class GroupSyncStore(DbContextOptions<StorageContext> options)
         await db.Groups.Where(x => names.Contains(x.Name)).ExecuteDeleteAsync(cancellationToken);
 
         GroupMembershipSynchronizer.EnsurePublicMemberships(state.Users, state.Nodes);
-        SnapshotMapper.AddNodes(db, state.Nodes, state.Users);
+        RecordMapper.AddNodes(db, state.Nodes, state.Users);
         foreach (var (name, user) in state.Users.UserDict)
             foreach (var (group, membership) in user.Memberships)
                 if (names.Contains(group, StringComparer.Ordinal))

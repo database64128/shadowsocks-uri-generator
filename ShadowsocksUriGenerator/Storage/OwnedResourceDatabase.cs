@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -22,7 +22,7 @@ public sealed record OwnedNodeInfo(string Group, string Name, string Id, OwnedNo
 
 /// <summary>
 /// Owner-scoped database operations. Each method reads or writes only the rows belonging
-/// to the authenticated owner and the target resource; no global snapshot is constructed.
+/// to the authenticated owner and the target resource; no global session is constructed.
 /// </summary>
 public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> options)
 {

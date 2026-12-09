@@ -1,4 +1,4 @@
-namespace ShadowsocksUriGenerator.Data;
+﻿namespace ShadowsocksUriGenerator.Data;
 
 public enum OwnedResourceResult
 {
@@ -53,7 +53,7 @@ public sealed record OwnedGroupMembers(bool IsPublic, IReadOnlyList<OwnedGroupMe
 /// <summary>Result of resolving and running an owner-scoped pull or deploy operation.</summary>
 public sealed record OwnedGroupSyncOutcome(OwnedResourceResult Resolution, GroupSyncReport? Report);
 
-/// <summary>Resolves the owner-scoped target set for a snapshot-based pull or deploy operation.</summary>
+/// <summary>Resolves the owner-scoped target set for a session-based pull or deploy operation.</summary>
 public static class OwnedGroupResolver
 {
     public static OwnedResourceResult Resolve(

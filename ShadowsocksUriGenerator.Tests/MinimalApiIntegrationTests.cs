@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Data;
+﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
@@ -22,14 +22,14 @@ public class MinimalApiIntegrationTests
         user.AddCredential("alpha", "aes-256-gcm", "test-password");
         user.AddCredential("beta", "aes-256-gcm", "test-password");
         var store = await ApplicationDatabase.OpenAsync(directory);
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", user);
-            snapshot.Nodes.AddGroup("alpha");
-            snapshot.Nodes.AddGroup("beta");
-            snapshot.Nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, "1.0", null, null, null, [], []);
-            snapshot.Nodes.AddNodeToGroup("beta", "aaa", "example.org", 8389, null, null, null, null, null, [], []);
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", user);
+            session.Nodes.AddGroup("alpha");
+            session.Nodes.AddGroup("beta");
+            session.Nodes.AddNodeToGroup("alpha", "node", "example.com", 8388, null, "1.0", null, null, null, [], []);
+            session.Nodes.AddNodeToGroup("beta", "aaa", "example.org", 8389, null, null, null, null, null, [], []);
+            await store.SaveAsync(session);
         }
 
         var listener = new TcpListener(IPAddress.Loopback, 0);

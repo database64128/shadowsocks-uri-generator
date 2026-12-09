@@ -14,10 +14,10 @@ public class ManagementCliTests
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                snapshot.Bot = new BotData { ChatAssociations = { [42] = snapshot.Users.UserDict["alice"].Id } };
-                await store.SaveAsync(snapshot);
+                session.Bot = new BotData { ChatAssociations = { [42] = session.Users.UserDict["alice"].Id } };
+                await store.SaveAsync(session);
             }
 
             var (ExitCode, Output) = await Run(directory, "management", "generate", "alice", "phone");
@@ -78,11 +78,11 @@ public class ManagementCliTests
 
             var added = await Run(directory, "group", "add", "team", "--type", "public");
             await Assert.That(added.ExitCode).IsEqualTo(0);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                await Assert.That(snapshot.Nodes.Groups["team"].IsPublic).IsTrue();
-                await Assert.That(snapshot.Users.UserDict["alice"].Memberships.ContainsKey("team")).IsTrue();
-                await Assert.That(snapshot.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsTrue();
+                await Assert.That(session.Nodes.Groups["team"].IsPublic).IsTrue();
+                await Assert.That(session.Users.UserDict["alice"].Memberships.ContainsKey("team")).IsTrue();
+                await Assert.That(session.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsTrue();
             }
 
             var remove = await Run(directory, "group", "remove-users", "team", "alice");
@@ -97,10 +97,10 @@ public class ManagementCliTests
             await Assert.That(edited.Output).Contains("Set group team to private");
             var removed = await Run(directory, "group", "remove-users", "team", "bob");
             await Assert.That(removed.ExitCode).IsEqualTo(0);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                await Assert.That(snapshot.Nodes.Groups["team"].IsPublic).IsFalse();
-                await Assert.That(snapshot.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsFalse();
+                await Assert.That(session.Nodes.Groups["team"].IsPublic).IsFalse();
+                await Assert.That(session.Users.UserDict["bob"].Memberships.ContainsKey("team")).IsFalse();
             }
 
             var get = await Run(directory, "group", "get", "team");

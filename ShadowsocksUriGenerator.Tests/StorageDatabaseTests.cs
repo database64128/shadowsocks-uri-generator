@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Outline;
@@ -7,20 +7,20 @@ using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SnapshotStoreTests
+public class StorageDatabaseTests
 {
     [Test]
-    public async Task RoundTripsDataAndRejectsStaleSnapshots()
+    public async Task RoundTripsDataAndRejectsStaleSessions()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options;
-        var store = new SnapshotStore(options);
+        var store = new StorageDatabase(options);
         await store.InitializeAsync();
-        using var snapshot = await store.LoadAsync();
+        using var session = await store.LoadAsync();
         using var stale = await store.LoadAsync();
-        snapshot.Users.UserDict.Add("alice", new User { Uuid = "user-id", BytesUsed = ulong.MaxValue, DataLimitInBytes = ulong.MaxValue });
-        snapshot.Users.UserDict["alice"].Memberships.Add("alpha", new MemberInfo("method", "password") { BytesUsed = ulong.MaxValue, BytesRemaining = 17 });
+        session.Users.UserDict.Add("alice", new User { Uuid = "user-id", BytesUsed = ulong.MaxValue, DataLimitInBytes = ulong.MaxValue });
+        session.Users.UserDict["alice"].Memberships.Add("alpha", new MemberInfo("method", "password") { BytesUsed = ulong.MaxValue, BytesRemaining = 17 });
         var group = new Group
         {
             OwnerUuid = "user-id",
@@ -38,10 +38,10 @@ public class SnapshotStoreTests
             },
         };
         group.NodeDict.Add("node", new Node { Uuid = "node-id", Host = "example.com", Port = 8388, Tags = ["tag", "tag"], IdentityPSKs = ["one", "two"] });
-        snapshot.Nodes.Groups.Add("alpha", group);
-        snapshot.Settings.ApiServerBaseUrl = "https://example.com";
+        session.Nodes.Groups.Add("alpha", group);
+        session.Settings.ApiServerBaseUrl = "https://example.com";
 
-        await Assert.That(await store.SaveAsync(snapshot)).IsEqualTo(1);
+        await Assert.That(await store.SaveAsync(session)).IsEqualTo(1);
         await Assert.That(() => store.SaveAsync(stale)).Throws<DbUpdateConcurrencyException>();
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Revision).IsEqualTo(1);
@@ -68,11 +68,11 @@ public class SnapshotStoreTests
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options;
-        var store = new SnapshotStore(options);
+        var store = new StorageDatabase(options);
         await store.InitializeAsync();
-        using var snapshot = await store.LoadAsync();
-        snapshot.Users.UserDict.Add("alice", new User { Uuid = "original" });
-        await store.SaveAsync(snapshot);
+        using var session = await store.LoadAsync();
+        session.Users.UserDict.Add("alice", new User { Uuid = "original" });
+        await store.SaveAsync(session);
         using var invalid = await store.LoadAsync();
         invalid.Users.UserDict["alice"].Uuid = null!;
         invalid.Nodes.AddGroup("new-group");
@@ -89,12 +89,12 @@ public class SnapshotStoreTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using var snapshot = await store.LoadAsync();
-        snapshot.Users.UserDict.Add("alice", new User { Credentials = new() { ["alpha"] = new("method", "password") } });
+        using var session = await store.LoadAsync();
+        session.Users.UserDict.Add("alice", new User { Credentials = new() { ["alpha"] = new("method", "password") } });
 
-        await Assert.That(() => store.SaveAsync(snapshot)).Throws<InvalidDataException>();
+        await Assert.That(() => store.SaveAsync(session)).Throws<InvalidDataException>();
         using var loaded = await store.LoadAsync();
         await Assert.That(loaded.Revision).IsEqualTo(0);
         await Assert.That(loaded.Users.UserDict.Count).IsEqualTo(0);
@@ -106,27 +106,27 @@ public class SnapshotStoreTests
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options;
-        var store = new SnapshotStore(options);
+        var store = new StorageDatabase(options);
         await store.InitializeAsync();
-        using var snapshot = await store.LoadAsync();
+        using var session = await store.LoadAsync();
         await using (var context = new StorageContext(options))
         {
-            await context.Revisions.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.SchemaVersion, SnapshotStore.CurrentSchemaVersion + 1));
+            await context.Revisions.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.SchemaVersion, StorageDatabase.CurrentSchemaVersion + 1));
         }
 
         await Assert.That(() => store.InitializeAsync()).Throws<InvalidDataException>();
         await Assert.That(() => store.LoadAsync()).Throws<InvalidDataException>();
-        await Assert.That(() => store.SaveAsync(snapshot)).Throws<InvalidDataException>();
+        await Assert.That(() => store.SaveAsync(session)).Throws<InvalidDataException>();
         await using var check = new StorageContext(options);
         await Assert.That((await check.Revisions.SingleAsync()).Revision).IsEqualTo(0);
     }
 
     [Test]
-    public async Task BotDataParticipatesInSnapshotConcurrency()
+    public async Task BotDataParticipatesInSessionConcurrency()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         using var original = await store.LoadAsync();
         original.Users.AddUser("alice"); original.Users.AddUser("bob"); original.Users.AddUser("charlie");

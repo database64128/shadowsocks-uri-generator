@@ -1,4 +1,4 @@
-using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -13,11 +13,11 @@ public class SqliteBotConfigCliTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            using (var snapshot = await store.LoadAsync())
+            using (var session = await store.LoadAsync())
             {
-                snapshot.Users.AddUser("alice");
-                snapshot.Bot = new BotData { BotToken = "test-token", ChatAssociations = { [42] = 1 } };
-                await store.SaveAsync(snapshot);
+                session.Users.AddUser("alice");
+                session.Bot = new BotData { BotToken = "test-token", ChatAssociations = { [42] = 1 } };
+                await store.SaveAsync(session);
             }
             var results = await Task.WhenAll(
                 Run(directory, ["config", "set", "--service-name", "Example"]),

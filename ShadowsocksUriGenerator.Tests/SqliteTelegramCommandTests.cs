@@ -36,20 +36,20 @@ public class SqliteTelegramCommandTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            snapshot.Users.AddUser("bob");
-            snapshot.Nodes.AddGroup("shared", (int?)null);
-            snapshot.Nodes.Groups["shared"].IsPublic = true;
-            snapshot.Nodes.AddGroup("aliceTeam", snapshot.Users.UserDict["alice"].Id);
-            snapshot.Nodes.AddGroup("bobTeam", snapshot.Users.UserDict["bob"].Id);
-            snapshot.Users.AddUserToGroup("alice", "aliceTeam");
-            snapshot.Users.AddUserToGroup("bob", "bobTeam");
-            snapshot.Bot = new BotData { UsersCanSeeAllUsers = true };
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            session.Users.AddUser("bob");
+            session.Nodes.AddGroup("shared", (int?)null);
+            session.Nodes.Groups["shared"].IsPublic = true;
+            session.Nodes.AddGroup("aliceTeam", session.Users.UserDict["alice"].Id);
+            session.Nodes.AddGroup("bobTeam", session.Users.UserDict["bob"].Id);
+            session.Users.AddUserToGroup("alice", "aliceTeam");
+            session.Users.AddUserToGroup("bob", "bobTeam");
+            session.Bot = new BotData { UsersCanSeeAllUsers = true };
+            await store.SaveAsync(session);
         }
 
         var telegram = new TelegramStore(store.Options);
@@ -87,13 +87,13 @@ public class SqliteTelegramCommandTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { Uuid = "bob-id" });
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { Uuid = "alice-id" });
+            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { Uuid = "bob-id" });
+            await store.SaveAsync(session);
         }
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
@@ -160,17 +160,17 @@ public class SqliteTelegramCommandTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
         const string oldGroupName = "Blue\"Desk";
         const string newGroupName = "New \"Desk\"";
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.AddUser("alice");
-            var ownerId = snapshot.Users.UserDict["alice"].Id;
-            snapshot.Nodes.AddGroup(oldGroupName, ownerId);
-            snapshot.Nodes.AddGroup("BlueDesk", ownerId);
-            await store.SaveAsync(snapshot);
+            session.Users.AddUser("alice");
+            var ownerId = session.Users.UserDict["alice"].Id;
+            session.Nodes.AddGroup(oldGroupName, ownerId);
+            session.Nodes.AddGroup("BlueDesk", ownerId);
+            await store.SaveAsync(session);
             await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, ownerId)).IsEqualTo(TelegramAssociationResult.Success);
         }
 
@@ -202,13 +202,13 @@ public class SqliteTelegramCommandTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
+            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
+            await store.SaveAsync(session);
         }
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
@@ -260,13 +260,13 @@ public class SqliteTelegramCommandTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var store = new SnapshotStore(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        using (var snapshot = await store.LoadAsync())
+        using (var session = await store.LoadAsync())
         {
-            snapshot.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
-            snapshot.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
-            await store.SaveAsync(snapshot);
+            session.Users.UserDict.Add("alice", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "alice-id" });
+            session.Users.UserDict.Add("bob", new ShadowsocksUriGenerator.Data.User { DeliverySecret = "bob-id" });
+            await store.SaveAsync(session);
         }
         var telegram = new TelegramStore(store.Options);
         await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);

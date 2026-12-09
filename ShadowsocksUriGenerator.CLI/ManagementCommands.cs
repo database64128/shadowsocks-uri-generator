@@ -100,12 +100,12 @@ internal static class ManagementCommands
     private static Task<int> RunTelegram(Func<TelegramStore, Task<int>> action, CancellationToken ct) =>
         RunStore(store => action(new TelegramStore(store.Options)), ct);
 
-    private static async Task<int> RunStore(Func<SnapshotStore, Task<int>> action, CancellationToken ct)
+    private static async Task<int> RunStore(Func<StorageDatabase, Task<int>> action, CancellationToken ct)
     {
         try
         {
-            var snapshotStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, ct);
-            return await action(snapshotStore);
+            var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, ct);
+            return await action(store);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
