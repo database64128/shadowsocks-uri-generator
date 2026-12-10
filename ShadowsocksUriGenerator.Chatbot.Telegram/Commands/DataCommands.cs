@@ -30,6 +30,7 @@ public static class DataCommands
         var nameFieldWidth = Math.Max(7, records.Select(x => x.Group.Length).DefaultIfEmpty().Max() + 2);
 
         var builder = new StringBuilder();
+        using var writer = new StringWriter(builder);
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         builder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.BytesUsed))}*");
         if (target.BytesRemaining != 0UL)
@@ -41,18 +42,18 @@ public static class DataCommands
         bool showRemaining = records.Any(x => x.BytesRemaining != 0UL);
         if (!showRemaining)
         {
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             foreach (var record in records)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
         }
         else
         {
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             foreach (var record in records)
             {
                 builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
@@ -60,7 +61,7 @@ public static class DataCommands
                     ? $"{InteractionHelper.HumanReadableDataString1024(record.BytesRemaining),16}|"
                     : $"{string.Empty,16}|");
             }
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
         }
         builder.AppendLine("```");
 
@@ -86,6 +87,7 @@ public static class DataCommands
 
         var customLimits = await context.Database.GetUserCustomLimitsAsync(target.Name, cancellationToken);
         var builder = new StringBuilder();
+        using var writer = new StringWriter(builder);
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         if (target.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
@@ -96,12 +98,12 @@ public static class DataCommands
         {
             var nameFieldWidth = Math.Max(7, customLimits.Max(x => x.Name.Length) + 2);
             builder.AppendLine("```");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             foreach (var limit in customLimits)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes),19}|");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             builder.AppendLine("```");
         }
 
@@ -168,6 +170,7 @@ public static class DataCommands
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
 
         var builder = new StringBuilder();
+        using var writer = new StringWriter(builder);
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(limits.Group)}*");
         if (limits.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.DataLimitInBytes))}*");
@@ -178,12 +181,12 @@ public static class DataCommands
         {
             var nameFieldWidth = Math.Max(6, limits.CustomLimits.Max(x => x.Name.Length) + 2);
             builder.AppendLine("```");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             foreach (var limit in limits.CustomLimits)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes),19}|");
-            builder.AppendTableBorder(nameFieldWidth, 19);
+            writer.WriteTableBorder(nameFieldWidth, 19);
             builder.AppendLine("```");
         }
 
@@ -192,6 +195,7 @@ public static class DataCommands
 
     private static void AppendGroupUsage(StringBuilder builder, BotGroupUsage usage)
     {
+        using var writer = new StringWriter(builder);
         var records = usage.Members.OrderByDescending(x => x.BytesUsed).ToArray();
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(usage.Group)}*");
         builder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesUsed))}*");
@@ -208,18 +212,18 @@ public static class DataCommands
         bool showRemaining = records.Any(x => x.BytesRemaining != 0UL);
         if (!showRemaining)
         {
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             foreach (var record in records)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
         }
         else
         {
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             foreach (var record in records)
             {
                 builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
@@ -227,7 +231,7 @@ public static class DataCommands
                     ? $"{InteractionHelper.HumanReadableDataString1024(record.BytesRemaining),16}|"
                     : $"{string.Empty,16}|");
             }
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
         }
         builder.AppendLine("```");
     }

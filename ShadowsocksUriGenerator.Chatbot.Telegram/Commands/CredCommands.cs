@@ -83,6 +83,7 @@ public static class CredCommands
         string? group = context.Argument is null ? null : ChatHelper.NormalizeGroupArgument(context.Argument);
         var credentials = await context.Database.ListCredentialsAsync(user.Name, group, cancellationToken);
         var builder = new StringBuilder();
+        using var writer = new StringWriter(builder);
         builder.AppendLine("```");
         builder.AppendLine($"{"Credentials",-16}{credentials.Length}");
         if (credentials.Length > 0)
@@ -91,12 +92,12 @@ public static class CredCommands
             var methodWidth = Math.Max(8, credentials.Max(x => x.Method.Length) + 2);
             var passwordWidth = Math.Max(10, credentials.Max(x => x.Password.Length) + 2);
             builder.AppendLine();
-            builder.AppendTableBorder(groupWidth, methodWidth, passwordWidth);
+            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
             builder.AppendLine($"|{"Group".PadRight(groupWidth)}|{"Method".PadRight(methodWidth)}|{"Password".PadRight(passwordWidth)}|");
-            builder.AppendTableBorder(groupWidth, methodWidth, passwordWidth);
+            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
             foreach (var credential in credentials)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Group).PadRight(groupWidth)}|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Method).PadRight(methodWidth)}|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Password).PadRight(passwordWidth)}|");
-            builder.AppendTableBorder(groupWidth, methodWidth, passwordWidth);
+            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
         }
         builder.AppendLine("```");
 

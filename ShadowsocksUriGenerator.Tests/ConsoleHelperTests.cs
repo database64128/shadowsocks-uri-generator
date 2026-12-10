@@ -15,6 +15,16 @@ public class ConsoleHelperTests
     }
 
     [Test]
+    public async Task WritesLongTableBorderToTextWriter()
+    {
+        using var writer = new StringWriter();
+
+        writer.WriteTableBorder(130, 300);
+
+        await Assert.That(writer.ToString()).IsEqualTo($"+{new string('-', 130)}+{new string('-', 300)}+{Environment.NewLine}");
+    }
+
+    [Test]
     public async Task WritesQuotedNameList()
     {
         using var writer = new StringWriter { NewLine = "\n" };

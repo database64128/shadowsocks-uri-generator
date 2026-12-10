@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqliteDeliveryIntegrationTests
+public class DeliveryIntegrationTests
 {
     [Test]
     public async Task ServerReadsCoherentDatabaseSessionsAndObservesLaterWrites()

@@ -13,7 +13,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqliteTelegramCommandTests
+public class TelegramCommandTests
 {
     [Test]
     public async Task BotLookupDistinguishesCaseSensitiveDeliverySecrets()

@@ -12,7 +12,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqliteWebhookBotTests
+public class WebhookBotTests
 {
     [Test]
     public async Task HostedBotLoadsDatabaseConfigurationAndProcessesUpdates()

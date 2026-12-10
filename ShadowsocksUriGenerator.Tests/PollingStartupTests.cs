@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqlitePollingStartupTests
+public class PollingStartupTests
 {
     [Test]
     public async Task RefusesToIgnoreLegacyFilesByDefault()

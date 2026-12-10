@@ -115,23 +115,24 @@ public static class ReportCommand
     {
         var rows = records.ToArray();
         var builder = new StringBuilder();
+        using var writer = new StringWriter(builder);
         builder.AppendLine(title);
         builder.AppendLine("```");
         bool showRemaining = rows.Any(x => x.bytesRemaining != 0UL);
         if (!showRemaining)
         {
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             builder.AppendLine($"|{nameHeader.PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
             foreach (var (name, bytesUsed, _) in rows)
                 builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-            builder.AppendTableBorder(nameFieldWidth, 11);
+            writer.WriteTableBorder(nameFieldWidth, 11);
         }
         else
         {
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             builder.AppendLine($"|{nameHeader.PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
             foreach (var (name, bytesUsed, bytesRemaining) in rows)
             {
                 builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
@@ -139,7 +140,7 @@ public static class ReportCommand
                     ? $"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|"
                     : $"{string.Empty,16}|");
             }
-            builder.AppendTableBorder(nameFieldWidth, 11, 16);
+            writer.WriteTableBorder(nameFieldWidth, 11, 16);
         }
         builder.AppendLine("```");
         return builder.ToString();

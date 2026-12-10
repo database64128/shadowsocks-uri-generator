@@ -4,7 +4,7 @@ using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqliteCliSettingsTests
+public class CliSettingsTests
 {
     [Test]
     public async Task SettingsUseDatabaseAndOtherCommandsCannotFallBackToJson()
