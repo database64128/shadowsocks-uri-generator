@@ -2,7 +2,6 @@ using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
 namespace ShadowsocksUriGenerator.Server;

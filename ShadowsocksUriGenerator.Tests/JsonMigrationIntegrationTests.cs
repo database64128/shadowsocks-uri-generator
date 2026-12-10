@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 

@@ -48,7 +48,7 @@ var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
 if (scheduledTasksEnabled)
-    builder.Services.AddHostedService<SqliteScheduledTaskService>();
+    builder.Services.AddHostedService<ScheduledTaskService>();
 
 if (enableBotWebhook)
 {

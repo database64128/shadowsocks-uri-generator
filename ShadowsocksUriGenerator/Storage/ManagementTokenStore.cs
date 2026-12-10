@@ -144,7 +144,8 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return user is null ? (ManagementTokenStatus.UserNotFound, null) : (ManagementTokenStatus.Success, user);
     }
 
-    private static async Task<(ManagementTokenStatus Status, int? UserId)> ResolveNameAsync(StorageContext db, string name, CancellationToken ct)    {
+    private static async Task<(ManagementTokenStatus Status, int? UserId)> ResolveNameAsync(StorageContext db, string name, CancellationToken ct)
+    {
         var matches = await db.Users.AsNoTracking()
             .Where(x => x.Name == name)
             .Select(x => x.Id)

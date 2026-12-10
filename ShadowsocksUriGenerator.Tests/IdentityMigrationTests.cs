@@ -1,5 +1,4 @@
 ﻿using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 using System.Buffers.Text;
 

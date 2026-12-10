@@ -3,7 +3,7 @@ using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class SqliteScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<SqliteScheduledTaskService> logger) : BackgroundService
+public sealed class ScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<ScheduledTaskService> logger) : BackgroundService
 {
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
 

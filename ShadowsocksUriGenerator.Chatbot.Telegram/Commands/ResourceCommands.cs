@@ -1,11 +1,8 @@
-using ShadowsocksUriGenerator.Utils;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 using System.Globalization;
 using System.Text;
-using Telegram.Bot;
-using Telegram.Bot.Types;
-using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
