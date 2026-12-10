@@ -72,4 +72,16 @@ var rootCommand = new RootCommand("A Telegram bot for user interactions with Sha
         };
 
 Console.OutputEncoding = Encoding.UTF8;
-return await rootCommand.Parse(args).InvokeAsync();
+await using var stdout = new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 16 * 1024)
+{
+    AutoFlush = false,
+};
+Console.SetOut(stdout);
+try
+{
+    return await rootCommand.Parse(args).InvokeAsync();
+}
+finally
+{
+    await stdout.FlushAsync();
+}

@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
@@ -159,7 +158,7 @@ namespace ShadowsocksUriGenerator.CLI
                 {
                     Console.WriteLine($"Group: {group.Key}");
                     Console.WriteLine($"Nodes: {group.Count()}");
-                    ConsoleHelper.PrintNameList(group.Select(x => x.Name), onePerLine);
+                    Console.Out.WriteNameList(group.Select(x => x.Name), onePerLine);
                     Console.WriteLine();
                 }
                 return 0;
@@ -173,27 +172,27 @@ namespace ShadowsocksUriGenerator.CLI
             bool hasPlugin = nodes.Any(x => x.Plugin is not null || x.PluginVersion is not null || x.PluginArguments is not null || x.PluginOptions is not null);
             if (!hasPlugin)
             {
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
                 Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|");
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
                 foreach (var node in nodes)
                     Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|");
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
             }
             else
             {
                 int pluginInfoLength = nodes.Max(x => (x.Plugin?.Length ?? 0) + (x.PluginVersion?.Length ?? 0) + (x.PluginArguments?.Length ?? 0));
                 int pluginWidth = pluginInfoLength > 6 ? pluginInfoLength + 2 : 8;
                 int pluginOptionsWidth = nodes.Max(x => x.PluginOptions?.Length ?? 0) > 14 ? nodes.Max(x => x.PluginOptions?.Length ?? 0) + 2 : 16;
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
                 Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|{"Plugin".PadLeft(pluginWidth)}|{"Plugin Options".PadLeft(pluginOptionsWidth)}|");
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
                 foreach (var node in nodes)
                 {
                     string plugin = $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}";
                     Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|{plugin.PadLeft(pluginWidth)}|{(node.PluginOptions ?? "").PadLeft(pluginOptionsWidth)}|");
                 }
-                ConsoleHelper.PrintTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
             }
             return 0;
         }

@@ -7,7 +7,7 @@ namespace ShadowsocksUriGenerator.CLI;
 
 internal class Program
 {
-    private static Task<int> Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
         var userAddCommand = new Command("add", "Add users.");
         var userRenameCommand = new Command("rename", "Renames an existing user with a new name.");
@@ -1389,6 +1389,7 @@ internal class Program
                 while (true)
                 {
                     Console.Write("> ");
+                    Console.Out.Flush();
                     var inputLine = Console.ReadLine()?.Trim();
 
                     // Verify input
@@ -1411,6 +1412,11 @@ internal class Program
         });
 
         Console.OutputEncoding = Encoding.UTF8;
+        await using var stdout = new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 16 * 1024)
+        {
+            AutoFlush = false,
+        };
+        Console.SetOut(stdout);
         if (!Console.IsInputRedirected)
         {
             try
@@ -1426,7 +1432,14 @@ internal class Program
                 // The platform does not allow changing the console input encoding.
             }
         }
-        return InvokeChecked(rootCommand.Parse(args));
+        try
+        {
+            return await InvokeChecked(rootCommand.Parse(args));
+        }
+        finally
+        {
+            await stdout.FlushAsync();
+        }
 
         static Task<StorageDatabase> SelectedStore(ParseResult _, CancellationToken cancellationToken) =>
             ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);

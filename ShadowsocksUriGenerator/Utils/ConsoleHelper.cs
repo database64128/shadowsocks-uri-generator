@@ -1,65 +1,67 @@
 ﻿using System.Text;
 
-namespace ShadowsocksUriGenerator.Utils
+namespace ShadowsocksUriGenerator.Utils;
+
+public static class ConsoleHelper
 {
-    public static class ConsoleHelper
+    /// <summary>Writes a table border to <paramref name="writer"/>.</summary>
+    public static void WriteTableBorder(this TextWriter writer, params ReadOnlySpan<int> columnWidths)
     {
-        public static void PrintTableBorder(params int[] columnWidths)
-        {
-            foreach (var columnWidth in columnWidths)
-            {
-                Console.Write('+');
-                for (var i = 0; i < columnWidth; i++)
-                    Console.Write('-');
-            }
+        ArgumentNullException.ThrowIfNull(writer);
 
-            Console.WriteLine("+");
-        }
+        var builder = new StringBuilder();
+        AppendTableBorderCore(builder, columnWidths);
+        writer.Write(builder);
+    }
 
-        public static StringBuilder AppendTableBorder(this StringBuilder stringBuilder, params int[] columnWidths)
-        {
-            foreach (var columnWidth in columnWidths)
-            {
-                stringBuilder.Append('+');
-                for (var i = 0; i < columnWidth; i++)
-                    stringBuilder.Append('-');
-            }
+    /// <summary>Appends a table border to <paramref name="builder"/>.</summary>
+    public static StringBuilder AppendTableBorder(this StringBuilder builder, params ReadOnlySpan<int> columnWidths)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
 
-            stringBuilder.AppendLine("+");
+        AppendTableBorderCore(builder, columnWidths);
+        return builder;
+    }
 
-            return stringBuilder;
-        }
+    private static void AppendTableBorderCore(StringBuilder builder, ReadOnlySpan<int> columnWidths)
+    {
+        foreach (var columnWidth in columnWidths)
+            builder.Append('+').Append('-', columnWidth);
 
-        public static void PrintNameList(IEnumerable<string> names, bool onePerLine = false)
+        builder.AppendLine("+");
+    }
+
+    /// <summary>Writes a space-separated or one-per-line list of names to <paramref name="writer"/>.</summary>
+    public static void WriteNameList(this TextWriter writer, IEnumerable<string> names, bool onePerLine = false)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(names);
+
+        bool wroteAny = false;
+        foreach (var name in names)
         {
             if (onePerLine)
             {
-                foreach (var name in names)
-                {
-                    Console.WriteLine(name);
-                }
+                writer.WriteLine(name);
+                continue;
+            }
+
+            if (wroteAny)
+                writer.Write(' ');
+            if (name.Contains(' '))
+            {
+                writer.Write('"');
+                writer.Write(name);
+                writer.Write('"');
             }
             else
             {
-                var stringBuilder = new StringBuilder();
-
-                foreach (var name in names)
-                {
-                    if (name.Contains(' '))
-                        stringBuilder.Append($"\"{name}\" ");
-                    else
-                        stringBuilder.Append($"{name} ");
-                }
-
-                if (names.Any())
-                {
-                    stringBuilder.Remove(stringBuilder.Length - 1, 1); // remove trailing space
-                    stringBuilder.AppendLine();
-                }
-
-                var output = stringBuilder.ToString();
-                Console.Write(output);
+                writer.Write(name);
             }
+            wroteAny = true;
         }
+
+        if (wroteAny && !onePerLine)
+            writer.WriteLine();
     }
 }

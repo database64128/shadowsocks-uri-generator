@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.CLI
@@ -7,9 +7,9 @@ namespace ShadowsocksUriGenerator.CLI
     {
         public static int Print(SettingsRecord settings)
         {
-            ConsoleHelper.PrintTableBorder(42, 40);
+            Console.Out.WriteTableBorder(42, 40);
             Console.WriteLine($"|{"Key",-42}|{"Value",40}|");
-            ConsoleHelper.PrintTableBorder(42, 40);
+            Console.Out.WriteTableBorder(42, 40);
             Console.WriteLine($"|{"UserDataUsageDefaultSortBy",-42}|{settings.UserDataUsageDefaultSortBy,40}|");
             Console.WriteLine($"|{"GroupDataUsageDefaultSortBy",-42}|{settings.GroupDataUsageDefaultSortBy,40}|");
             Console.WriteLine($"|{"OutlineServerApplyDefaultUserOnAssociation",-42}|{settings.OutlineServerApplyDefaultUserOnAssociation,40}|");
@@ -21,7 +21,7 @@ namespace ShadowsocksUriGenerator.CLI
             Console.WriteLine($"|{"ServiceRunIntervalSecs",-42}|{settings.ServiceRunIntervalSecs,40}|");
             Console.WriteLine($"|{"ServicePullFromServers",-42}|{settings.ServicePullFromServers,40}|");
             Console.WriteLine($"|{"ServiceDeployToServers",-42}|{settings.ServiceDeployToServers,40}|");
-            ConsoleHelper.PrintTableBorder(42, 40);
+            Console.Out.WriteTableBorder(42, 40);
             return 0;
         }
 

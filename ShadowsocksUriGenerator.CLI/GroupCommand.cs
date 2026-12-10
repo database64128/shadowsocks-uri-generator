@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
@@ -150,17 +149,17 @@ namespace ShadowsocksUriGenerator.CLI
                 return 0;
             if (namesOnly)
             {
-                ConsoleHelper.PrintNameList(groups.Select(x => x.Name), onePerLine);
+                Console.Out.WriteNameList(groups.Select(x => x.Name), onePerLine);
                 return 0;
             }
             int nameWidth = Math.Max(5, groups.Max(x => x.Name.Length)) + 2;
             int ownerWidth = Math.Max(5, groups.Max(x => x.Owner.Length)) + 2;
-            ConsoleHelper.PrintTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
+            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
             Console.WriteLine($"|{"Group".PadRight(nameWidth)}|{"Members",8}|{"Owner".PadRight(ownerWidth)}|{"Type",6}|{"SSMv1",6}|{"Outline",7}|");
-            ConsoleHelper.PrintTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
+            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
             foreach (var g in groups)
                 Console.WriteLine($"|{g.Name.PadRight(nameWidth)}|{g.MemberCount,8}|{g.Owner.PadRight(ownerWidth)}|{(g.IsPublic ? "public" : "private"),6}|{(g.HasSsmv1 ? "Yes" : "No"),6}|{(g.HasOutline ? "Yes" : "No"),7}|");
-            ConsoleHelper.PrintTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
+            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
             return 0;
         }
 
@@ -217,12 +216,12 @@ namespace ShadowsocksUriGenerator.CLI
             int userWidth = Math.Max(4, members.Max(x => x.UserName.Length)) + 2;
             int methodWidth = Math.Max(6, members.Max(x => x.Method.Length)) + 2;
             int passwordWidth = Math.Max(8, members.Max(x => x.Password.Length)) + 2;
-            ConsoleHelper.PrintTableBorder(userWidth, methodWidth, passwordWidth);
+            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
             Console.WriteLine($"|{"User".PadRight(userWidth)}|{"Method".PadLeft(methodWidth)}|{"Password".PadLeft(passwordWidth)}|");
-            ConsoleHelper.PrintTableBorder(userWidth, methodWidth, passwordWidth);
+            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
             foreach (var member in members)
                 Console.WriteLine($"|{member.UserName.PadRight(userWidth)}|{member.Method.PadLeft(methodWidth)}|{member.Password.PadLeft(passwordWidth)}|");
-            ConsoleHelper.PrintTableBorder(userWidth, methodWidth, passwordWidth);
+            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
             return 0;
         }
 
@@ -276,14 +275,14 @@ namespace ShadowsocksUriGenerator.CLI
         public static Task<int> RemoveCredentials(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default) =>
             new GroupDatabase(store.Options).RemoveCredentialsAsync(group, usernames, allUsers, cancellationToken);
 
-        private static int PrintCredentialAddResult(string group, int result, IReadOnlyCollection<string> users)
+        private static int PrintCredentialAddResult(string group, int result, string[] users)
         {
             if (result == -2)
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return -2;
             }
-            if (users.Count == 0)
+            if (users.Length == 0)
             {
                 Console.WriteLine($"Applied credential to group {group}.");
                 return result;
@@ -324,21 +323,21 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
             if (records.All(x => x.BytesRemaining == 0UL))
             {
-                ConsoleHelper.PrintTableBorder(nameWidth, 11);
+                Console.Out.WriteTableBorder(nameWidth, 11);
                 Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Data Used",11}|");
-                ConsoleHelper.PrintTableBorder(nameWidth, 11);
+                Console.Out.WriteTableBorder(nameWidth, 11);
                 foreach (var record in records)
                     Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                ConsoleHelper.PrintTableBorder(nameWidth, 11);
+                Console.Out.WriteTableBorder(nameWidth, 11);
             }
             else
             {
-                ConsoleHelper.PrintTableBorder(nameWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameWidth, 11, 16);
                 Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                ConsoleHelper.PrintTableBorder(nameWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameWidth, 11, 16);
                 foreach (var record in records)
                     Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                ConsoleHelper.PrintTableBorder(nameWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameWidth, 11, 16);
             }
             return 0;
         }

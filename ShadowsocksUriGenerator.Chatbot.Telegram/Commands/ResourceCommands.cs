@@ -1,5 +1,5 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Utils;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Storage;
 using System.Globalization;
 using System.Text;
@@ -732,7 +732,7 @@ public static class ResourceCommands
     private static string? GetNonEmpty(Dictionary<string, string> options, string key) =>
         options.TryGetValue(key, out var value) && value.Length > 0 ? value : null;
 
-    private static IReadOnlyList<string> ParseList(Dictionary<string, string> options, string key) =>
+    private static string[] ParseList(Dictionary<string, string> options, string key) =>
         options.TryGetValue(key, out var value) && value.Length > 0
             ? value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             : [];

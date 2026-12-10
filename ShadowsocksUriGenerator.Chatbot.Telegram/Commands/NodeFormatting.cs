@@ -1,5 +1,5 @@
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Data;
 using System.Text;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;

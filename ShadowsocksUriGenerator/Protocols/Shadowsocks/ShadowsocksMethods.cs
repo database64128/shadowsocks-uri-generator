@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace ShadowsocksUriGenerator.Data;
+namespace ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 /// <summary>Validates and canonicalizes Shadowsocks encryption method names.</summary>
 public static class ShadowsocksMethods

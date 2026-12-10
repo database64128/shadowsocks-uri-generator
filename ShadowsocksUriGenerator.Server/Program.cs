@@ -59,6 +59,8 @@ if (enableBotWebhook)
 }
 
 builder.Services.AddSingleton<ISerializerDataContractResolver, OnlineConfigDataContractResolver>();
+var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
+bool hasXmlComments = File.Exists(xmlPath);
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
@@ -75,16 +77,8 @@ builder.Services.AddSwaggerGen(c =>
     });
     c.DocumentFilter<ManagementSecurityDocumentFilter>();
 
-    var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
-
-    if (File.Exists(xmlPath))
-    {
+    if (hasXmlComments)
         c.IncludeXmlComments(xmlPath);
-    }
-    else
-    {
-        Console.WriteLine("Warning: XML comment file not found.");
-    }
 });
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -96,6 +90,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 var app = builder.Build();
+
+if (!hasXmlComments)
+    app.Logger.LogWarning("XML comment file not found at {XmlPath}.", xmlPath);
 
 app.UseSwagger();
 app.UseSwaggerUI();

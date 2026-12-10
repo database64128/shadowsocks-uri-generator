@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -139,7 +139,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
         return true;
     }
 
-    private static Task BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
+    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
         db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 }

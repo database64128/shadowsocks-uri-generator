@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using ShadowsocksUriGenerator.Data;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -355,7 +354,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             : await db.Users.AsNoTracking().Where(x => wanted.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
     }
 
-    private static Task BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
+    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
         db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 }

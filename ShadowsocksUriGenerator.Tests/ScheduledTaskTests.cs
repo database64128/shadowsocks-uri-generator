@@ -1,4 +1,5 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Server;
@@ -79,7 +80,7 @@ public class ScheduledTaskTests
             return Task.CompletedTask;
         });
         var settings = await store.GetSettingsAsync();
-        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options));
+        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options), NullLogger.Instance);
         await Assert.That(succeeded).IsTrue();
         await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
     }
@@ -92,7 +93,7 @@ public class ScheduledTaskTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options))).IsFalse();
+        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options), NullLogger.Instance)).IsFalse();
     }
 
     [Test]
