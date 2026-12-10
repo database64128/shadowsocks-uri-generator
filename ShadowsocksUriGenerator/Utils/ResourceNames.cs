@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace ShadowsocksUriGenerator.Data;
+namespace ShadowsocksUriGenerator.Utils;
 
 public static class ResourceNames
 {

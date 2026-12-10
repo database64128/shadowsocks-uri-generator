@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;

@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Server.Utils;

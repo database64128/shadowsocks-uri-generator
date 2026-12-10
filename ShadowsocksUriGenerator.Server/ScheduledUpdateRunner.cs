@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -6,11 +5,17 @@ namespace ShadowsocksUriGenerator.Server;
 /// <summary>Runs one scheduled pull-and-deploy pass for the SQLite-backed server worker.</summary>
 public static class ScheduledUpdateRunner
 {
-    public static async Task<bool> RunOnceAsync(SettingsRecord settings, GroupSyncDatabase database, CancellationToken cancellationToken = default)
+    public static async Task<bool> RunOnceAsync(
+        SettingsRecord settings,
+        GroupSyncDatabase database,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+
         if (settings.ServiceRunIntervalSecs <= 0)
         {
-            Console.Error.WriteLine("Service run interval must be greater than zero.");
+            logger.LogError("Service run interval must be greater than zero.");
             return false;
         }
 
@@ -19,8 +24,8 @@ public static class ScheduledUpdateRunner
             try
             {
                 var report = await database.SyncAllAsync(pull: true, cancellationToken);
-                PrintFailures(report);
-                Console.WriteLine("Pulled from servers.");
+                LogFailures(report, logger);
+                logger.LogInformation("Pulled from servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -28,7 +33,7 @@ public static class ScheduledUpdateRunner
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex);
+                logger.LogError(ex, "Failed to pull from servers.");
             }
         }
         if (settings.ServiceDeployToServers)
@@ -36,8 +41,8 @@ public static class ScheduledUpdateRunner
             try
             {
                 var report = await database.SyncAllAsync(pull: false, cancellationToken);
-                PrintFailures(report);
-                Console.WriteLine("Deployed to servers.");
+                LogFailures(report, logger);
+                logger.LogInformation("Deployed to servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -45,17 +50,17 @@ public static class ScheduledUpdateRunner
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex);
+                logger.LogError(ex, "Failed to deploy to servers.");
             }
         }
         return true;
     }
 
-    private static void PrintFailures(GroupSyncReport report)
+    private static void LogFailures(GroupSyncReport report, ILogger logger)
     {
         if (report.Errors is not { Count: > 0 } errors)
             return;
         foreach (var (group, message) in errors)
-            Console.Error.WriteLine($"{group}: {message}");
+            logger.LogError("Group {Group} synchronization failed: {Message}", group, message);
     }
 }

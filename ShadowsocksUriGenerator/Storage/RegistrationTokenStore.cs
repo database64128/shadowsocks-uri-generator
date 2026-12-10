@@ -1,6 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Utils;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
-using ShadowsocksUriGenerator.Data;
 using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -104,7 +104,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         return await RotateAsync(db, userId.Value, cancellationToken);
     }
 
-    private async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, CancellationToken ct)
+    private static async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, CancellationToken ct)
     {
         var secret = DeliverySecretGenerator.Generate();
         int updated = await db.Users.Where(x => x.Id == userId)
@@ -131,7 +131,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (telegramUserId.HasValue && settings is { AllowChatAssociation: false })
             return new(RegistrationTokenStatus.Disabled);
-        if (await db.Users.AnyAsync(x => x.Name.ToLower() == username.ToLower(), cancellationToken))
+        if (await db.Users.AnyAsync(x => EF.Functions.Collate(x.Name, "NOCASE") == username, cancellationToken))
             return new(RegistrationTokenStatus.UsernameTaken);
         if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
             return new(RegistrationTokenStatus.ChatAlreadyLinked);
@@ -233,7 +233,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     private static Task<int> DeleteAsync(StorageContext db, byte[] hash, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"DELETE FROM bearer_tokens WHERE token_hash = {hash}", ct);
 
-    private static Task BumpRevisionAsync(StorageContext db, CancellationToken ct) =>
+    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken ct) =>
         db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), ct);
 

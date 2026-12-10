@@ -1,5 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore;
-using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Utils;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -775,8 +776,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     private static bool IsValidServerMethod(string value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
 
-    private static async Task BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
-        await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
+    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
+        db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 
     private sealed record MemberRow(

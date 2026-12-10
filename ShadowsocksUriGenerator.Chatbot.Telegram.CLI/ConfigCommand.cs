@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 
@@ -11,9 +11,9 @@ public static class ConfigCommand
 
     private static int Print(BotConfig botConfig)
     {
-        ConsoleHelper.PrintTableBorder(28, 50);
+        Console.Out.WriteTableBorder(28, 50);
         Console.WriteLine($"|{"Key",-28}|{"Value",50}|");
-        ConsoleHelper.PrintTableBorder(28, 50);
+        Console.Out.WriteTableBorder(28, 50);
         Console.WriteLine($"|{"Version",-28}|{botConfig.Version,50}|");
         Console.WriteLine($"|{"BotToken",-28}|{botConfig.BotToken,50}|");
         Console.WriteLine($"|{"ServiceName",-28}|{botConfig.ServiceName,50}|");
@@ -22,7 +22,7 @@ public static class ConfigCommand
         Console.WriteLine($"|{"UsersCanSeeGroupDataUsage",-28}|{botConfig.UsersCanSeeGroupDataUsage,50}|");
         Console.WriteLine($"|{"UsersCanSeeGroupDataLimit",-28}|{botConfig.UsersCanSeeGroupDataLimit,50}|");
         Console.WriteLine($"|{"AllowChatAssociation",-28}|{botConfig.AllowChatAssociation,50}|");
-        ConsoleHelper.PrintTableBorder(28, 50);
+        Console.Out.WriteTableBorder(28, 50);
         return 0;
     }
 

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -191,7 +191,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return removed == 0 ? ManagementTokenStatus.TokenNotFound : ManagementTokenStatus.Success;
     }
 
-    private static Task BumpRevisionAsync(StorageContext db, CancellationToken ct) =>
+    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken ct) =>
         db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), ct);
 

@@ -1,4 +1,4 @@
-﻿namespace ShadowsocksUriGenerator.Data;
+namespace ShadowsocksUriGenerator.Storage;
 
 public enum OwnedResourceResult
 {

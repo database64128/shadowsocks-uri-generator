@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.CommandLine.Parsing;

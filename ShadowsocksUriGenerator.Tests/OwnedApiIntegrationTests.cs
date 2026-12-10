@@ -1,5 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
-using ShadowsocksUriGenerator.Data;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Buffers.Text;
@@ -14,6 +13,11 @@ namespace ShadowsocksUriGenerator.Tests;
 
 public class OwnedApiIntegrationTests
 {
+    private static readonly string[] BobUsers = ["bob"];
+    private static readonly string[] AlphaGroups = ["alpha"];
+    private static readonly string[] MissingGroups = ["missing"];
+    private static readonly string[] DuplicateAlphaGroups = ["alpha", "alpha"];
+
     [Test]
     public async Task ManagementRequiresSeparateTokenAndEnforcesOwnership()
     {
@@ -100,7 +104,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("type").GetString()).IsEqualTo("public");
                     await Assert.That(json.RootElement.GetProperty("members").GetArrayLength()).IsEqualTo(2);
                 }
-                using (var addPublic = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = new[] { "bob" } }, timeout.Token))
+                using (var addPublic = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = BobUsers }, timeout.Token))
                     await Assert.That(addPublic.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
                 using (var removePublic = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/members/bob", aliceToken, true, null, timeout.Token))
                     await Assert.That(removePublic.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
@@ -121,7 +125,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("type").GetString()).IsEqualTo("private");
                     await Assert.That(json.RootElement.GetProperty("members").GetArrayLength()).IsEqualTo(1);
                 }
-                using (var add = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = new[] { "bob" } }, timeout.Token))
+                using (var add = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/members", aliceToken, true, new { users = BobUsers }, timeout.Token))
                     await Assert.That(add.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 using (var credential = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/members/bob/credential", aliceToken, true, new { method = "aes-256-gcm", password = "api-password" }, timeout.Token))
                     await Assert.That(credential.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
@@ -152,7 +156,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(bob.GetProperty("method").ValueKind).IsEqualTo(JsonValueKind.Null);
                     await Assert.That(bob.GetProperty("password").ValueKind).IsEqualTo(JsonValueKind.Null);
                 }
-                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "alpha" } }, timeout.Token))
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = AlphaGroups }, timeout.Token))
                 {
                     await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     using var json = JsonDocument.Parse(await pull.Content.ReadAsStringAsync(timeout.Token));
@@ -172,9 +176,9 @@ public class OwnedApiIntegrationTests
                     using var json = JsonDocument.Parse(await deploy.Content.ReadAsStringAsync(timeout.Token));
                     await Assert.That(json.RootElement.GetProperty("groups").GetArrayLength()).IsEqualTo(0);
                 }
-                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "missing" } }, timeout.Token))
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = MissingGroups }, timeout.Token))
                     await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
-                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { "alpha", "alpha" } }, timeout.Token))
+                using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = DuplicateAlphaGroups }, timeout.Token))
                 {
                     await Assert.That(pull.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     using var json = JsonDocument.Parse(await pull.Content.ReadAsStringAsync(timeout.Token));

@@ -1,4 +1,4 @@
-﻿namespace ShadowsocksUriGenerator.Data;
+namespace ShadowsocksUriGenerator.Protocols;
 
 public class GroupApiRequestException : Exception
 {

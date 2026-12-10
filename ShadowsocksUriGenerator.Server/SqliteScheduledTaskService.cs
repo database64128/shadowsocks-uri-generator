@@ -22,7 +22,7 @@ public sealed class SqliteScheduledTaskService(DbContextOptions<StorageContext> 
                     throw new InvalidOperationException("Scheduled worker settings are invalid.");
                 delay = TimeSpan.FromSeconds(interval);
 
-                await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, stoppingToken);
+                await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, logger, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

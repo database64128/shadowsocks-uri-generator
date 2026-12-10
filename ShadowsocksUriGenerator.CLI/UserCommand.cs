@@ -1,4 +1,3 @@
-﻿using ShadowsocksUriGenerator.Data;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
@@ -64,17 +63,17 @@ namespace ShadowsocksUriGenerator.CLI
                 return 0;
             if (namesOnly)
             {
-                ConsoleHelper.PrintNameList(users.Select(x => x.Name), onePerLine);
+                Console.Out.WriteNameList(users.Select(x => x.Name), onePerLine);
                 return 0;
             }
 
             int nameFieldWidth = users.Max(x => x.Name.Length) is int maxNameLength && maxNameLength > 4 ? maxNameLength + 2 : 6;
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
+            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
             Console.WriteLine($"|{"User".PadRight(nameFieldWidth)}|{"ID",8}|{"Delivery Secret",44}|{"Associated Groups",18}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
+            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
             foreach (var user in users)
                 Console.WriteLine($"|{user.Name.PadRight(nameFieldWidth)}|{user.Id,8}|{user.DeliverySecret,44}|{user.MembershipCount,18}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 8, 44, 18);
+            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
             return 0;
         }
 
@@ -220,12 +219,12 @@ namespace ShadowsocksUriGenerator.CLI
             int groupFieldWidth = credentials.Max(x => x.GroupName.Length) is int maxGroup && maxGroup > 5 ? maxGroup + 2 : 7;
             int methodFieldWidth = credentials.Max(x => x.Method.Length) is int maxMethod && maxMethod > 6 ? maxMethod + 2 : 8;
             int passwordFieldWidth = credentials.Max(x => x.Password.Length) is int maxPassword && maxPassword > 8 ? maxPassword + 2 : 10;
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
+            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
             Console.WriteLine($"|{"User".PadRight(usernameFieldWidth)}|{"Group".PadRight(groupFieldWidth)}|{"Method".PadRight(methodFieldWidth)}|{"Password".PadRight(passwordFieldWidth)}|");
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
+            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
             foreach (var credential in credentials)
                 Console.WriteLine($"|{credential.UserName.PadRight(usernameFieldWidth)}|{credential.GroupName.PadRight(groupFieldWidth)}|{credential.Method.PadRight(methodFieldWidth)}|{credential.Password.PadRight(passwordFieldWidth)}|");
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
+            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
             return 0;
         }
 
@@ -280,21 +279,21 @@ namespace ShadowsocksUriGenerator.CLI
 
             if (records.All(x => x.BytesRemaining == 0UL))
             {
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11);
                 Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11);
                 foreach (var record in records)
                     Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11);
             }
             else
             {
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
                 Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
                 foreach (var record in records)
                     Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
             }
             return 0;
         }
@@ -317,12 +316,12 @@ namespace ShadowsocksUriGenerator.CLI
             if (customLimits.Length == 0)
                 return 0;
             int nameFieldWidth = customLimits.Max(x => x.GroupName.Length) is int maxName && maxName > 5 ? maxName + 2 : 7;
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
+            Console.Out.WriteTableBorder(nameFieldWidth, 19);
             Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
+            Console.Out.WriteTableBorder(nameFieldWidth, 19);
             foreach (var membership in customLimits)
                 Console.WriteLine($"|{membership.GroupName.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(membership.DataLimitInBytes),19}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
+            Console.Out.WriteTableBorder(nameFieldWidth, 19);
             return 0;
         }
 
