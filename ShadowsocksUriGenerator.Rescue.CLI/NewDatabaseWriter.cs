@@ -1,6 +1,5 @@
 ﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;

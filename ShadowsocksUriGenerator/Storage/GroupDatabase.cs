@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using System.Security.Cryptography;
 
 namespace ShadowsocksUriGenerator.Storage;
 

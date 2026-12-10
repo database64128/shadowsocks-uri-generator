@@ -1,7 +1,6 @@
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 
@@ -106,7 +105,7 @@ public class ScheduledTaskTests
         await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ServiceRunIntervalSecs, 0)));
         var logger = new WorkerLogger();
-        using var worker = new SqliteScheduledTaskService(store.Options, logger);
+        using var worker = new ScheduledTaskService(store.Options, logger);
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -133,7 +132,7 @@ public class ScheduledTaskTests
                 .SetProperty(x => x.ServicePullFromServers, false)
                 .SetProperty(x => x.ServiceDeployToServers, false)));
             var logger = new WorkerLogger();
-            using var worker = new SqliteScheduledTaskService(store.Options, logger);
+            using var worker = new ScheduledTaskService(store.Options, logger);
             await worker.StartAsync(CancellationToken.None);
             try
             {
@@ -152,7 +151,7 @@ public class ScheduledTaskTests
         }
     }
 
-    private sealed class WorkerLogger : ILogger<SqliteScheduledTaskService>
+    private sealed class WorkerLogger : ILogger<ScheduledTaskService>
     {
         public TaskCompletionSource<Exception?> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

@@ -1,6 +1,6 @@
-using ShadowsocksUriGenerator.Utils;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using ShadowsocksUriGenerator.Utils;
 using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Storage;

@@ -1,5 +1,4 @@
 ﻿using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;

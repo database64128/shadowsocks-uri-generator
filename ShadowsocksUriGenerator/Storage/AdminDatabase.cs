@@ -1,9 +1,6 @@
-using ShadowsocksUriGenerator.Utils;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
-using System.Security.Cryptography;
-using System.Buffers.Text;
+using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Storage;
 

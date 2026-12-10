@@ -1,6 +1,6 @@
-using ShadowsocksUriGenerator.Protocols;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.Protocols;
 using ShadowsocksUriGenerator.SSMv1;
 using System.Text.Json;
 
