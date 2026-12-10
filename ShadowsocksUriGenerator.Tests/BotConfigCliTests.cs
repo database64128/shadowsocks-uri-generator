@@ -4,7 +4,7 @@ using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
 
-public class SqliteBotConfigCliTests
+public class BotConfigCliTests
 {
     [Test]
     public async Task ConfigWritesAreSerializedAndPreserveAssociations()

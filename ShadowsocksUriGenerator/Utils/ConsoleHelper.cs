@@ -1,34 +1,21 @@
-﻿using System.Text;
-
-namespace ShadowsocksUriGenerator.Utils;
+﻿namespace ShadowsocksUriGenerator.Utils;
 
 public static class ConsoleHelper
 {
+    private const int DashBufferLength = 128;
+
     /// <summary>Writes a table border to <paramref name="writer"/>.</summary>
     public static void WriteTableBorder(this TextWriter writer, params ReadOnlySpan<int> columnWidths)
     {
         ArgumentNullException.ThrowIfNull(writer);
 
-        var builder = new StringBuilder();
-        AppendTableBorderCore(builder, columnWidths);
-        writer.Write(builder);
-    }
-
-    /// <summary>Appends a table border to <paramref name="builder"/>.</summary>
-    public static StringBuilder AppendTableBorder(this StringBuilder builder, params ReadOnlySpan<int> columnWidths)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-
-        AppendTableBorderCore(builder, columnWidths);
-        return builder;
-    }
-
-    private static void AppendTableBorderCore(StringBuilder builder, ReadOnlySpan<int> columnWidths)
-    {
         foreach (var columnWidth in columnWidths)
-            builder.Append('+').Append('-', columnWidth);
+        {
+            writer.Write('+');
+            WriteDashes(writer, columnWidth);
+        }
 
-        builder.AppendLine("+");
+        writer.WriteLine("+");
     }
 
     /// <summary>Writes a space-separated or one-per-line list of names to <paramref name="writer"/>.</summary>
@@ -63,5 +50,20 @@ public static class ConsoleHelper
 
         if (wroteAny && !onePerLine)
             writer.WriteLine();
+    }
+
+    private static void WriteDashes(TextWriter writer, int count)
+    {
+        if (count <= 0)
+            return;
+
+        Span<char> buffer = stackalloc char[Math.Min(count, DashBufferLength)];
+        buffer.Fill('-');
+        while (count > buffer.Length)
+        {
+            writer.Write(buffer);
+            count -= buffer.Length;
+        }
+        writer.Write(buffer[..count]);
     }
 }
