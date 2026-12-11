@@ -115,7 +115,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             OwnerUserId = ownerId,
         });
         int position = 0;
-        foreach (string tag in tags.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (string tag in tags.Distinct(StringComparer.Ordinal))
             db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, Position = position++, Value = tag });
         foreach (string psk in identityPsks)
             db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, IsIdentityPsk = true, Position = position++, Value = psk });
@@ -185,10 +185,10 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         else
         {
             foreach (string tag in removeTags)
-                db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.OrdinalIgnoreCase)));
+                db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.Ordinal)));
             int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
             foreach (string tag in addTags)
-                if (!values.Any(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.OrdinalIgnoreCase)))
+                if (!values.Any(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.Ordinal)))
                     db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, Position = position++, Value = tag });
         }
         if (clearIPSKs)
@@ -296,10 +296,10 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             else
             {
                 foreach (string tag in remove)
-                    db.NodeValues.RemoveRange(values.Where(x => string.Equals(x.Value, tag, StringComparison.OrdinalIgnoreCase)));
+                    db.NodeValues.RemoveRange(values.Where(x => string.Equals(x.Value, tag, StringComparison.Ordinal)));
                 int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
                 foreach (string tag in add)
-                    if (!values.Any(x => string.Equals(x.Value, tag, StringComparison.OrdinalIgnoreCase)))
+                    if (!values.Any(x => string.Equals(x.Value, tag, StringComparison.Ordinal)))
                         db.NodeValues.Add(new NodeValueRecord { GroupName = node.GroupName, NodeName = node.Name, Position = position++, Value = tag });
             }
         }

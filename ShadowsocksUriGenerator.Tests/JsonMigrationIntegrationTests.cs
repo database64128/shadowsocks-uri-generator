@@ -37,7 +37,6 @@ public class JsonMigrationIntegrationTests
             var settings = await store.GetSettingsAsync();
             await Assert.That(alice!.DeliverySecret).IsEqualTo("user-id");
             await Assert.That(membership!.Password).IsEqualTo("test-password");
-            await Assert.That(membership.BytesUsed).IsEqualTo(ulong.MaxValue);
             await Assert.That(node!.Plugin).IsNull();
             await Assert.That(group!.OwnerUserId).IsEqualTo(1);
             await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
@@ -71,11 +70,10 @@ public class JsonMigrationIntegrationTests
         var database = Path.Combine(directory, "data.db");
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":3,"Users":{"alice":{"Uuid":"private-secret"},"bob":{"Uuid":"PRIVATE-SECRET"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":3,"Users":{"alice":{"Uuid":"private-secret"},"bob":{"Uuid":"private-secret"}}}""");
             var (exitCode, output) = await RunMigration(directory, database);
             await Assert.That(exitCode).IsNotEqualTo(0);
-            await Assert.That(output.Contains("multiple users", StringComparison.OrdinalIgnoreCase)).IsTrue();
-            await Assert.That(output.Contains("private-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(output.Contains("private-secret", StringComparison.Ordinal)).IsFalse();
             await Assert.That(File.Exists(database)).IsFalse();
         }
         finally

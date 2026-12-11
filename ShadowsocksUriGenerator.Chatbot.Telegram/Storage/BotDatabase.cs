@@ -9,11 +9,7 @@ public sealed record BotUser(
     string Name,
     string DeliverySecret,
     ulong DataLimitInBytes,
-    ulong PerGroupDataLimitInBytes,
-    ulong BytesUsed)
-{
-    public ulong BytesRemaining => DataLimitInBytes > BytesUsed ? DataLimitInBytes - BytesUsed : 0UL;
-}
+    ulong PerGroupDataLimitInBytes);
 
 /// <summary>A group visible to a bot user.</summary>
 public sealed record BotGroup(string Name, bool IsPublic, string? OwnerName);
@@ -21,22 +17,8 @@ public sealed record BotGroup(string Name, bool IsPublic, string? OwnerName);
 /// <summary>A node with its values ready for formatting.</summary>
 public sealed record BotNode(string Group, string Name, string? OwnerName, OwnedNodeDetails Details);
 
-/// <summary>Per-group data usage for a user.</summary>
-public sealed record BotUserUsage(string Group, ulong BytesUsed, ulong BytesRemaining);
-
-/// <summary>Per-user data usage in a group.</summary>
-public sealed record BotGroupMemberUsage(string UserName, ulong BytesUsed, ulong BytesRemaining);
-
-/// <summary>Group usage totals and member records.</summary>
-public sealed record BotGroupUsage(
-    string Group,
-    ulong DataLimitInBytes,
-    ulong PerUserDataLimitInBytes,
-    ulong BytesUsed,
-    IReadOnlyList<BotGroupMemberUsage> Members)
-{
-    public ulong BytesRemaining => DataLimitInBytes > BytesUsed ? DataLimitInBytes - BytesUsed : 0UL;
-}
+/// <summary>A user name in a group.</summary>
+public sealed record BotGroupMemberUsage(string UserName);
 
 /// <summary>A custom data limit attached to a group key or member.</summary>
 public sealed record BotCustomLimit(string Name, ulong DataLimitInBytes);
@@ -53,16 +35,6 @@ public sealed record BotCredential(string Group, string Method, string Password)
 
 /// <summary>API settings needed when printing online config links.</summary>
 public sealed record BotApiSettings(string ApiServerBaseUrl, string ApiServerSecretPath);
-
-public sealed record BotReportGroup(string Group, ulong BytesUsed, ulong DataLimitInBytes)
-{
-    public ulong BytesRemaining => DataLimitInBytes > BytesUsed ? DataLimitInBytes - BytesUsed : 0UL;
-}
-
-public sealed record BotReportUser(string User, ulong BytesUsed, ulong DataLimitInBytes)
-{
-    public ulong BytesRemaining => DataLimitInBytes > BytesUsed ? DataLimitInBytes - BytesUsed : 0UL;
-}
 
 /// <summary>
 /// Queries exactly the rows a bot command needs. This deliberately replaces the old
@@ -111,7 +83,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         return await db.BotAssociations.AsNoTracking()
             .Where(x => x.TelegramUserId == telegramUserId)
             .Join(db.Users.AsNoTracking(), a => a.UserId, u => u.Id, (_, u) => new BotUser(
-                u.Id, u.Name, u.DeliverySecret, u.DataLimitInBytes, u.PerGroupDataLimitInBytes, u.BytesUsed))
+                u.Id, u.Name, u.DeliverySecret, u.DataLimitInBytes, u.PerGroupDataLimitInBytes))
             .SingleOrDefaultAsync(cancellationToken);
     }
 
@@ -120,8 +92,17 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         return await db.Users.AsNoTracking()
             .Where(x => x.Name == userName)
-            .Select(x => new BotUser(x.Id, x.Name, x.DeliverySecret, x.DataLimitInBytes, x.PerGroupDataLimitInBytes, x.BytesUsed))
+            .Select(x => new BotUser(x.Id, x.Name, x.DeliverySecret, x.DataLimitInBytes, x.PerGroupDataLimitInBytes))
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<BotUser[]> ListUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        return await db.Users.AsNoTracking()
+            .OrderBy(x => x.Name)
+            .Select(x => new BotUser(x.Id, x.Name, x.DeliverySecret, x.DataLimitInBytes, x.PerGroupDataLimitInBytes))
+            .ToArrayAsync(cancellationToken);
     }
 
     public async Task<string[]> ListUserNamesAsync(CancellationToken cancellationToken = default)
@@ -227,17 +208,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         return await db.Memberships.AsNoTracking()
             .Where(x => x.GroupName == groupName)
             .OrderBy(x => x.UserName)
-            .Select(x => new BotGroupMemberUsage(x.UserName, x.BytesUsed, x.BytesRemaining))
-            .ToArrayAsync(cancellationToken);
-    }
-
-    public async Task<BotUserUsage[]> GetUserUsageAsync(string userName, CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        return await db.Memberships.AsNoTracking()
-            .Where(x => x.UserName == userName)
-            .OrderBy(x => x.GroupName)
-            .Select(x => new BotUserUsage(x.GroupName, x.BytesUsed, x.BytesRemaining))
+            .Select(x => new BotGroupMemberUsage(x.UserName))
             .ToArrayAsync(cancellationToken);
     }
 
@@ -275,53 +246,6 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
             cancellationToken);
     }
 
-    public async Task<BotGroupUsage?> GetGroupUsageAsync(string groupName, CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        var group = await db.Groups.AsNoTracking()
-            .Where(x => x.Name == groupName)
-            .Select(x => new { x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes, x.BytesUsed, x.HasOutlineDataUsage })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (group is null)
-            return null;
-
-        var outlineKeys = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupName == groupName)
-            .OrderBy(x => x.Position)
-            .ToArrayAsync(cancellationToken);
-        IReadOnlyList<BotGroupMemberUsage> members;
-        if (group.HasOutlineDataUsage && outlineKeys.Length > 0)
-        {
-            var keyIds = outlineKeys
-                .Select(x => int.TryParse(x.Id, out int id) ? id : (int?)null)
-                .Where(x => x.HasValue)
-                .Select(x => x!.Value)
-                .ToArray();
-            var usage = await db.OutlineUsage.AsNoTracking()
-                .Where(x => x.GroupName == groupName && keyIds.Contains(x.KeyId))
-                .ToDictionaryAsync(x => x.KeyId, x => x.Bytes, cancellationToken);
-            var memberUsage = new List<BotGroupMemberUsage>(outlineKeys.Length);
-            foreach (var key in outlineKeys)
-            {
-                if (!int.TryParse(key.Id, out int keyId) || !usage.TryGetValue(keyId, out ulong bytesUsed))
-                    continue;
-                ulong limit = key.DataLimit ?? group.PerUserDataLimitInBytes;
-                memberUsage.Add(new(key.Name, bytesUsed, limit > bytesUsed ? limit - bytesUsed : 0UL));
-            }
-            members = memberUsage;
-        }
-        else
-        {
-            members = await db.Memberships.AsNoTracking()
-                .Where(x => x.GroupName == groupName)
-                .OrderBy(x => x.UserName)
-                .Select(x => new BotGroupMemberUsage(x.UserName, x.BytesUsed, x.BytesRemaining))
-                .ToArrayAsync(cancellationToken);
-        }
-
-        return new(group.Name, group.DataLimitInBytes, group.PerUserDataLimitInBytes, group.BytesUsed, members);
-    }
-
     public async Task<BotGroupLimits?> GetGroupLimitsAsync(string groupName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -338,24 +262,6 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
             .Select(x => new BotCustomLimit(x.Name, x.DataLimit!.Value))
             .ToArrayAsync(cancellationToken);
         return new(group.Name, group.DataLimitInBytes, group.PerUserDataLimitInBytes, customLimits);
-    }
-
-    public async Task<BotReportGroup[]> GetGroupReportAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        return await db.Groups.AsNoTracking()
-            .OrderBy(x => x.Name)
-            .Select(x => new BotReportGroup(x.Name, x.BytesUsed, x.DataLimitInBytes))
-            .ToArrayAsync(cancellationToken);
-    }
-
-    public async Task<BotReportUser[]> GetUserReportAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        return await db.Users.AsNoTracking()
-            .OrderBy(x => x.Name)
-            .Select(x => new BotReportUser(x.Name, x.BytesUsed, x.DataLimitInBytes))
-            .ToArrayAsync(cancellationToken);
     }
 
     private static async Task<Dictionary<int, string>> GetUserNamesAsync(

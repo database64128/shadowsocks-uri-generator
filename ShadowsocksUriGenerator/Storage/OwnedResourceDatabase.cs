@@ -146,9 +146,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
         await db.OutlineUsage.Where(x => x.GroupName == groupName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.SsmStats.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.SsmUserStats.Where(x => x.GroupName == groupName)
+        await db.SsmTrafficSamples.Where(x => x.GroupName == groupName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -192,26 +190,31 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                      orderby user.Name
                      select new MemberRow(user.Name, membership == null ? null : membership.Method,
                          membership == null ? null : membership.Password,
-                         membership == null ? 0UL : membership.DataLimitInBytes,
-                         membership == null ? 0UL : membership.BytesUsed,
-                         membership == null ? 0UL : membership.BytesRemaining))
+                         membership == null ? 0UL : membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken)
             : await (from membership in db.Memberships.AsNoTracking()
                      join user in db.Users.AsNoTracking() on membership.UserName equals user.Name
                      where membership.GroupName == groupName
                      orderby user.Name
-                     select new MemberRow(user.Name, membership.Method, membership.Password,
-                         membership.DataLimitInBytes, membership.BytesUsed, membership.BytesRemaining))
+                     select new MemberRow(user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken);
 
-        return new(group.IsPublic, [.. rows.Select(x => new OwnedMemberInfo(
-            x.UserName,
-            !string.IsNullOrEmpty(x.Method) && !string.IsNullOrEmpty(x.Password),
-            string.IsNullOrEmpty(x.Method) ? null : x.Method,
-            string.IsNullOrEmpty(x.Password) ? null : x.Password,
-            x.DataLimitInBytes,
-            x.BytesUsed,
-            x.BytesRemaining))]);
+        var groupUsage = (await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken))
+            .FirstOrDefault(x => string.Equals(x.Group, groupName, StringComparison.Ordinal));
+        var usageByName = groupUsage?.Members.ToDictionary(x => x.UserName, StringComparer.Ordinal)
+            ?? new Dictionary<string, TrafficMemberUsage>(StringComparer.Ordinal);
+        return new(group.IsPublic, [.. rows.Select(x =>
+        {
+            var usage = usageByName.GetValueOrDefault(x.UserName);
+            return new OwnedMemberInfo(
+                x.UserName,
+                !string.IsNullOrEmpty(x.Method) && !string.IsNullOrEmpty(x.Password),
+                string.IsNullOrEmpty(x.Method) ? null : x.Method,
+                string.IsNullOrEmpty(x.Password) ? null : x.Password,
+                x.DataLimitInBytes,
+                usage?.LifetimeBytesUsed ?? 0UL,
+                usage?.BytesRemaining ?? 0UL);
+        })]);
     }
 
     /// <summary>
@@ -453,8 +456,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     }
 
     private static async Task<bool> GroupNameExistsAsync(StorageContext db, string name, CancellationToken cancellationToken) =>
-        await db.Groups.AnyAsync(x => EF.Functions.Collate(x.Name, "NOCASE") == name, cancellationToken) ||
-        await db.Memberships.AnyAsync(x => EF.Functions.Collate(x.GroupName, "NOCASE") == name, cancellationToken);
+        await db.Groups.AnyAsync(x => x.Name == name, cancellationToken) ||
+        await db.Memberships.AnyAsync(x => x.GroupName == name, cancellationToken);
 
     private static async Task AddPublicMembershipsAsync(StorageContext db, string groupName, CancellationToken cancellationToken)
     {
@@ -671,8 +674,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         group.Group.SsmServerMethod = null;
         group.Group.SsmServerName = null;
         group.Group.SsmApiVersion = null;
-        await db.SsmUserStats.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
-        await db.SsmStats.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
+        await db.SsmTrafficSamples.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -784,9 +786,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         string UserName,
         string? Method,
         string? Password,
-        ulong DataLimitInBytes,
-        ulong BytesUsed,
-        ulong BytesRemaining);
+        ulong DataLimitInBytes);
 
     private static OwnedNodeInfo ToNodeInfo(NodeRecord node, NodeValueRecord[] values)
     {

@@ -16,6 +16,7 @@ namespace ShadowsocksUriGenerator.CLI
             Console.WriteLine($"|{"OutlineServerApplyDataLimitOnAssociationn",-42}|{settings.OutlineServerApplyDataLimitOnAssociation,40}|");
             Console.WriteLine($"|{"OutlineServerGlobalDefaultUser",-42}|{settings.OutlineServerGlobalDefaultUser,40}|");
             Console.WriteLine($"|{"ApiRequestConcurrency",-42}|{settings.ApiRequestConcurrency,40}|");
+            Console.WriteLine($"|{"SsmTrafficRetentionDays",-42}|{settings.SsmTrafficRetentionDays,40}|");
             Console.WriteLine($"|{"ApiServerBaseUrl",-42}|{settings.ApiServerBaseUrl,40}|");
             Console.WriteLine($"|{"ApiServerSecretPath",-42}|{settings.ApiServerSecretPath,40}|");
             Console.WriteLine($"|{"ServiceRunIntervalSecs",-42}|{settings.ServiceRunIntervalSecs,40}|");
@@ -32,6 +33,7 @@ namespace ShadowsocksUriGenerator.CLI
             bool? outlineServerApplyDataLimitOnAssociation,
             string? outlineServerGlobalDefaultUser,
             int? apiRequestConcurrency,
+            int? ssmTrafficRetentionDays,
             string? apiServerBaseUrl,
             string? apiServerSecretPath,
             int? serviceRunIntervalSecs,
@@ -54,6 +56,8 @@ namespace ShadowsocksUriGenerator.CLI
                     settings.OutlineServerGlobalDefaultUser = outlineServerGlobalDefaultUser;
                 if (apiRequestConcurrency is int concurrency)
                     settings.ApiRequestConcurrency = concurrency;
+                if (ssmTrafficRetentionDays is int retentionDays)
+                    settings.SsmTrafficRetentionDays = retentionDays;
                 if (!string.IsNullOrEmpty(apiServerBaseUrl))
                     settings.ApiServerBaseUrl = apiServerBaseUrl;
                 if (!string.IsNullOrEmpty(apiServerSecretPath))

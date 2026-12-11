@@ -232,23 +232,21 @@ public class CliSettingsTests
                     new GroupRecord { Name = "joined" },
                     new GroupRecord { Name = "not-joined" },
                     new GroupRecord { Name = "shared", IsPublic = true });
-                db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice", BytesUsed = 65 });
+                db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserName = "alice", GroupName = "joined", BytesUsed = 20 },
-                    new MembershipRecord { UserName = "alice", GroupName = "obsolete", BytesUsed = 10 },
-                    new MembershipRecord { UserName = "alice", GroupName = "shared", Method = "aes-256-gcm", Password = "fixture-password", BytesUsed = 35 });
+                    new MembershipRecord { UserName = "alice", GroupName = "joined" },
+                    new MembershipRecord { UserName = "alice", GroupName = "obsolete" },
+                    new MembershipRecord { UserName = "alice", GroupName = "shared", Method = "aes-256-gcm", Password = "fixture-password" });
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
             var args = new[] { "user", "leave", "alice", "--all-groups" };
             await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
-            var user = await store.FindUserAsync("alice");
             var memberships = await store.ReadAsync(db => db.Memberships.AsNoTracking().Where(x => x.UserName == "alice").ToArrayAsync());
             await Assert.That(memberships.Length).IsEqualTo(1);
             await Assert.That(memberships[0].GroupName).IsEqualTo("shared");
             await Assert.That(memberships[0].Password).IsEqualTo("fixture-password");
-            await Assert.That(user!.BytesUsed).IsEqualTo(35UL);
         }
         finally
         {
@@ -301,7 +299,7 @@ public class CliSettingsTests
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags).Contains("fast");
-            await Assert.That((await Run(directory, ["node", "remove-tags", "FAST", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "remove-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
                 .Where(x => x.GroupName == "beta" && x.NodeName == "two" && !x.IsIdentityPsk)
                 .Select(x => x.Value)

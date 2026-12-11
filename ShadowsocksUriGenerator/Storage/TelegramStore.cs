@@ -60,7 +60,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
             db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
 
         var users = await db.Users.AsNoTracking()
-            .Where(x => EF.Functions.Collate(x.DeliverySecret, "NOCASE") == deliverySecret)
+            .Where(x => x.DeliverySecret == deliverySecret)
             .Select(x => new { x.Id, x.DeliverySecret })
             .Take(2)
             .ToArrayAsync(cancellationToken);

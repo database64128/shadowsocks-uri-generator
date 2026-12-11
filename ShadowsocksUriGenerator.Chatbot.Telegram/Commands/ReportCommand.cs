@@ -1,4 +1,5 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using Telegram.Bot;
@@ -26,35 +27,43 @@ public static class ReportCommand
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is null)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
-        var groupRecords = await context.Database.GetGroupReportAsync(cancellationToken);
-        var userRecords = await context.Database.GetUserReportAsync(cancellationToken);
-        var totalBytesUsed = groupRecords.Aggregate(0UL, (total, x) => total + x.BytesUsed);
-        var totalBytesRemaining = groupRecords.All(x => x.DataLimitInBytes > 0UL)
-            ? groupRecords.Aggregate(0UL, (total, x) => total + x.BytesRemaining)
-            : 0UL;
-        var recordsByGroup = groupRecords
-            .OrderByDescending(x => x.BytesUsed)
-            .Select(x => (x.Group, x.BytesUsed, x.BytesRemaining))
-            .ToArray();
-        var recordsByUser = userRecords
-            .OrderByDescending(x => x.BytesUsed)
-            .Select(x => (x.User, x.BytesUsed, x.BytesRemaining))
+        var range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
+        var groupRecords = await new TrafficDatabase(context.DatabaseOptions).ListGroupUsageAsync(range, cancellationToken);
+        var userRecords = await context.Database.ListUsersAsync(cancellationToken);
+        var members = groupRecords.SelectMany(x => x.Members).ToArray();
+        var byUser = userRecords.Select(user =>
+        {
+            var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
+            var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
+            ulong outlineBytes = rows.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
+            ulong lifetime = rows.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
+            ulong remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0UL;
+            return (user.Name, Total: traffic.TotalBytes + outlineBytes, traffic.DownlinkBytes, traffic.UplinkBytes, Remaining: remaining);
+        }).OrderByDescending(x => x.Total).ToArray();
+
+        ulong totalBytesUsed = groupRecords.Aggregate(0UL, (total, x) => total + x.TotalBytes + x.OutlineBytes);
+        ulong totalBytesRemaining = groupRecords.Where(x => x.DataLimitInBytes != 0UL).Aggregate(0UL, (total, x) => total + x.BytesRemaining);
+        var groups = groupRecords
+            .OrderByDescending(x => x.TotalBytes + x.OutlineBytes)
+            .Select(x => (x.Group, Total: x.TotalBytes + x.OutlineBytes, x.Traffic.DownlinkBytes, x.Traffic.UplinkBytes, x.BytesRemaining))
             .ToArray();
 
-        var groupNameFieldWidth = Math.Max(7, recordsByGroup.Select(x => x.Group.Length).DefaultIfEmpty().Max() + 2);
-        var usernameFieldWidth = Math.Max(6, recordsByUser.Select(x => x.User.Length).DefaultIfEmpty().Max() + 2);
+        var groupNameFieldWidth = Math.Max(7, groups.Select(x => x.Group.Length).DefaultIfEmpty().Max() + 2);
+        var usernameFieldWidth = Math.Max(6, byUser.Select(x => x.Name.Length).DefaultIfEmpty().Max() + 2);
 
         var replyBuilder = new StringBuilder();
-        replyBuilder.AppendLine("In the last 30 days:");
+        replyBuilder.AppendLine("In the last 30 days (UTC):");
         replyBuilder.AppendLine();
         if (totalBytesUsed != 0UL)
             replyBuilder.AppendLine($"Total data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesUsed))}*");
         if (totalBytesRemaining != 0UL)
             replyBuilder.AppendLine($"Total data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesRemaining))}*");
 
-        if (string.Equals(argument, "csv", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(argument, "csv", StringComparison.Ordinal))
         {
-            var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV(recordsByGroup, recordsByUser);
+            var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV(
+                [.. groups.Select(x => (x.Group, x.Total, x.BytesRemaining))],
+                [.. byUser.Select(x => (x.Name, x.Total, x.Remaining))]);
             Task sendSummary = context.BotClient.SendMessage(
                 context.Message.Chat.Id,
                 replyBuilder.ToString(),
@@ -76,15 +85,15 @@ public static class ReportCommand
             return "success";
         }
 
-        var byGroup = BuildTable("*Data usage by group*", "Group", recordsByGroup.Select(x => (x.Group, x.BytesUsed, x.BytesRemaining)), groupNameFieldWidth);
-        var byUser = BuildTable("*Data usage by user*", "User", recordsByUser.Select(x => (x.User, x.BytesUsed, x.BytesRemaining)), usernameFieldWidth);
+        var byGroup = BuildTable("*Data usage by group*", "Group", groups, groupNameFieldWidth);
+        var byUserTable = BuildTable("*Data usage by user*", "User", byUser, usernameFieldWidth);
 
-        if (replyBuilder.Length + Environment.NewLine.Length + byGroup.Length + Environment.NewLine.Length + byUser.Length <= 4096)
+        if (replyBuilder.Length + Environment.NewLine.Length + byGroup.Length + Environment.NewLine.Length + byUserTable.Length <= 4096)
         {
             replyBuilder.AppendLine();
             replyBuilder.Append(byGroup);
             replyBuilder.AppendLine();
-            replyBuilder.Append(byUser);
+            replyBuilder.Append(byUserTable);
             return await context.ReplyAsync(replyBuilder.ToString(), cancellationToken);
         }
 
@@ -101,7 +110,7 @@ public static class ReportCommand
             cancellationToken: cancellationToken);
         _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
             context.Message.Chat.Id,
-            byUser,
+            byUserTable,
             parseMode: ParseMode.MarkdownV2,
             cancellationToken: cancellationToken);
         return "success";
@@ -110,39 +119,45 @@ public static class ReportCommand
     private static string BuildTable(
         string title,
         string nameHeader,
-        IEnumerable<(string name, ulong bytesUsed, ulong bytesRemaining)> records,
+        IEnumerable<(string Name, ulong Total, ulong Downlink, ulong Uplink, ulong Remaining)> records,
         int nameFieldWidth)
     {
         var rows = records.ToArray();
         var builder = new StringBuilder();
-        using var writer = new StringWriter(builder);
         builder.AppendLine(title);
         builder.AppendLine("```");
-        bool showRemaining = rows.Any(x => x.bytesRemaining != 0UL);
+        bool showRemaining = rows.Any(x => x.Remaining != 0UL);
         if (!showRemaining)
-        {
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            builder.AppendLine($"|{nameHeader.PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            foreach (var (name, bytesUsed, _) in rows)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
-        }
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
         else
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
+        builder.Append($"|{nameHeader.PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
+        builder.AppendLine(showRemaining ? $"{"Remaining",16}|" : "");
+        if (!showRemaining)
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
+        else
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
+        foreach (var row in rows)
         {
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            builder.AppendLine($"|{nameHeader.PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            foreach (var (name, bytesUsed, bytesRemaining) in rows)
-            {
-                builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                builder.AppendLine(bytesRemaining != 0UL
-                    ? $"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|"
-                    : $"{string.Empty,16}|");
-            }
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
+            builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(row.Name).PadRight(nameFieldWidth)}|{Format(row.Total),11}|{Format(row.Downlink),11}|{Format(row.Uplink),11}|");
+            builder.AppendLine(showRemaining ? $"{Format(row.Remaining),16}|" : "");
         }
+        if (!showRemaining)
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
+        else
+            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
         builder.AppendLine("```");
         return builder.ToString();
     }
+
+    private static void WriteBorder(StringBuilder builder, params int[] widths)
+    {
+        builder.Append('|');
+        foreach (int width in widths)
+            builder.Append(new string('-', width)).Append('|');
+        builder.AppendLine();
+    }
+
+    private static string Format(ulong bytes) =>
+        ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
 }

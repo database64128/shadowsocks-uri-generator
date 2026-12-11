@@ -131,7 +131,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (telegramUserId.HasValue && settings is { AllowChatAssociation: false })
             return new(RegistrationTokenStatus.Disabled);
-        if (await db.Users.AnyAsync(x => EF.Functions.Collate(x.Name, "NOCASE") == username, cancellationToken))
+        if (await db.Users.AnyAsync(x => x.Name == username, cancellationToken))
             return new(RegistrationTokenStatus.UsernameTaken);
         if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
             return new(RegistrationTokenStatus.ChatAlreadyLinked);

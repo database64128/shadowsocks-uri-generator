@@ -245,8 +245,13 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, StorageDatabase store, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, string? from, string? to, StorageDatabase store, CancellationToken cancellationToken = default)
         {
+            if (!TrafficRange.TryParseDateRange(from, to, out var range))
+            {
+                Console.WriteLine("Error: invalid date range. Use --from yyyy-MM-dd and --to yyyy-MM-dd; dates are UTC.");
+                return -1;
+            }
             var admin = new AdminDatabase(store.Options);
             var user = await admin.GetUserAsync(username, cancellationToken);
             if (user is null)
@@ -254,7 +259,7 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"Error: user {username} doesn't exist.");
                 return -2;
             }
-            var records = (await admin.GetUserDataUsageAsync(username, cancellationToken)).ToList();
+            var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, user.Name, range, cancellationToken)).ToList();
             var settings = await admin.GetSettingsAsync(cancellationToken);
             SortBy sortByInEffect = sortBy ?? settings.UserDataUsageDefaultSortBy;
             records = sortByInEffect switch
@@ -262,38 +267,50 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],
                 SortBy.NameAscending => [.. records.OrderBy(x => x.Group)],
                 SortBy.NameDescending => [.. records.OrderByDescending(x => x.Group)],
-                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.BytesUsed)],
-                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.BytesUsed)],
+                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.TotalBytes)],
+                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.TotalBytes)],
                 SortBy.DataRemainingAscending => [.. records.OrderBy(x => x.BytesRemaining)],
                 SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
                 _ => records,
             };
 
+            ulong rangeTotal = records.Aggregate(0UL, (total, record) => total + record.TotalBytes);
+            ulong rangeDownload = records.Aggregate(0UL, (total, record) => total + record.Traffic.DownlinkBytes);
+            ulong rangeUpload = records.Aggregate(0UL, (total, record) => total + record.Traffic.UplinkBytes);
+            ulong outlineBytes = records.Aggregate(0UL, (total, record) => total + record.OutlineBytes);
             int nameFieldWidth = records.Select(x => x.Group.Length).DefaultIfEmpty().Max() is int maxName && maxName > 5 ? maxName + 2 : 7;
             Console.WriteLine($"{"User",-16}{username,-32}");
-            Console.WriteLine($"{"Data used",-16}{InteractionHelper.HumanReadableDataString1024(user.BytesUsed),-32}");
+            Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
+            Console.WriteLine($"{"Total",-16}{InteractionHelper.HumanReadableDataString1024(rangeTotal),-32}");
+            Console.WriteLine($"{"Download",-16}{InteractionHelper.HumanReadableDataString1024(rangeDownload),-32}");
+            Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(rangeUpload),-32}");
+            if (outlineBytes != 0UL)
+                Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(outlineBytes),-32}");
+            Console.WriteLine($"{"Lifetime used",-16}{InteractionHelper.HumanReadableDataString1024(user.BytesUsed),-32}");
             if (user.DataLimitInBytes > user.BytesUsed)
                 Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes - user.BytesUsed),-32}");
             if (user.DataLimitInBytes != 0UL)
                 Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
 
+            if (records.Count == 0)
+                return 0;
             if (records.All(x => x.BytesRemaining == 0UL))
             {
-                Console.Out.WriteTableBorder(nameFieldWidth, 11);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
+                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
                 foreach (var record in records)
-                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11);
+                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|");
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
             }
             else
             {
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
+                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|{"Data Remaining",16}|");
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
                 foreach (var record in records)
-                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 16);
+                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
+                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
             }
             return 0;
         }

@@ -2,12 +2,13 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using System.Data.Common;
+using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     public DbContextOptions<StorageContext> Options => options;
 
@@ -83,6 +84,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             schemaVersion = 6;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
         }
+        if (schemaVersion == 6)
+        {
+            await UpgradeV6ToV7Async(db, cancellationToken);
+            schemaVersion = 7;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 7 WHERE Id = 1", cancellationToken);
+        }
         ValidateSchema(schemaVersion);
         if (!hasBearerTableAfterLock)
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
@@ -95,10 +102,10 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6))
             ValidateSchema(version);
 
-        var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens' COLLATE NOCASE", reader => reader.GetString(0), cancellationToken);
+        var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
         if (objects.Count != 0 && (objects.Count != 1 || objects[0] != "table"))
             throw new InvalidDataException("The SQLite bearer token schema is invalid.");
         if (objects.Count == 1)
@@ -133,6 +140,182 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             END;
             """, cancellationToken);
 
+    private static async Task<int> UpgradeV6ToV7Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        List<string> statements = [];
+        if (await ColumnExistsAsync(db, "Users", "BytesUsed", cancellationToken))
+            statements.Add("ALTER TABLE Users DROP COLUMN BytesUsed;");
+        if (await ColumnExistsAsync(db, "Groups", "BytesUsed", cancellationToken))
+            statements.Add("ALTER TABLE Groups DROP COLUMN BytesUsed;");
+        if (await ColumnExistsAsync(db, "Memberships", "BytesUsed", cancellationToken))
+            statements.Add("ALTER TABLE Memberships DROP COLUMN BytesUsed;");
+        if (await ColumnExistsAsync(db, "Memberships", "BytesRemaining", cancellationToken))
+            statements.Add("ALTER TABLE Memberships DROP COLUMN BytesRemaining;");
+        if (!await ColumnExistsAsync(db, "Settings", "SsmTrafficRetentionDays", cancellationToken))
+            statements.Add("ALTER TABLE Settings ADD COLUMN SsmTrafficRetentionDays INTEGER NOT NULL DEFAULT 0;");
+        statements.Add("""
+            CREATE TABLE IF NOT EXISTS SsmTrafficSamples (
+                Id INTEGER NOT NULL CONSTRAINT PK_SsmTrafficSamples PRIMARY KEY AUTOINCREMENT,
+                GroupName TEXT NOT NULL,
+                CollectedAtUnixTimeMilliseconds INTEGER NOT NULL,
+                DownlinkPackets TEXT NOT NULL,
+                DownlinkBytes TEXT NOT NULL,
+                UplinkPackets TEXT NOT NULL,
+                UplinkBytes TEXT NOT NULL,
+                TcpSessions TEXT NOT NULL,
+                UdpSessions TEXT NOT NULL,
+                CONSTRAINT FK_SsmTrafficSamples_Groups_GroupName FOREIGN KEY (GroupName) REFERENCES Groups (Name) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS IX_SsmTrafficSamples_GroupName_CollectedAtUnixTimeMilliseconds ON SsmTrafficSamples (GroupName, CollectedAtUnixTimeMilliseconds);
+            CREATE TABLE IF NOT EXISTS SsmUserTrafficSamples (
+                Id INTEGER NOT NULL CONSTRAINT PK_SsmUserTrafficSamples PRIMARY KEY AUTOINCREMENT,
+                SampleId INTEGER NOT NULL,
+                UserName TEXT NOT NULL,
+                UserId INTEGER NULL,
+                DownlinkPackets TEXT NOT NULL,
+                DownlinkBytes TEXT NOT NULL,
+                UplinkPackets TEXT NOT NULL,
+                UplinkBytes TEXT NOT NULL,
+                TcpSessions TEXT NOT NULL,
+                UdpSessions TEXT NOT NULL,
+                CONSTRAINT FK_SsmUserTrafficSamples_SsmTrafficSamples_SampleId FOREIGN KEY (SampleId) REFERENCES SsmTrafficSamples (Id) ON DELETE CASCADE,
+                CONSTRAINT FK_SsmUserTrafficSamples_Users_UserId FOREIGN KEY (UserId) REFERENCES Users (Id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_SsmUserTrafficSamples_SampleId_UserName ON SsmUserTrafficSamples (SampleId, UserName);
+            CREATE INDEX IF NOT EXISTS IX_SsmUserTrafficSamples_UserId ON SsmUserTrafficSamples (UserId);
+            """);
+        int result = await db.Database.ExecuteSqlRawAsync(string.Join(Environment.NewLine, statements), cancellationToken);
+
+        var oldTables = await ReadRowsAsync(
+            db,
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('SsmStats', 'SsmUserStats')",
+            reader => reader.GetString(0),
+            cancellationToken);
+        if (oldTables.Contains("SsmStats") && oldTables.Contains("SsmUserStats"))
+            await MigrateLegacySsmStatsAsync(db, cancellationToken);
+
+        await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS SsmUserStats; DROP TABLE IF EXISTS SsmStats;", cancellationToken);
+        return result;
+    }
+
+    private static async Task MigrateLegacySsmStatsAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        var groupRows = await ReadRowsAsync(
+            db,
+            """
+            SELECT GroupName, Position, Date,
+                   DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions
+            FROM SsmStats
+            ORDER BY GroupName, Position
+            """,
+            reader => new LegacySsmStatsRow(
+                reader.GetString(0),
+                reader.GetInt32(1),
+                DateOnly.Parse(reader.GetString(2), CultureInfo.InvariantCulture),
+                ParseUlong(reader, 3),
+                ParseUlong(reader, 4),
+                ParseUlong(reader, 5),
+                ParseUlong(reader, 6),
+                ParseUlong(reader, 7),
+                ParseUlong(reader, 8)),
+            cancellationToken);
+        if (groupRows.Count == 0)
+            return;
+
+        var userIdsByName = await db.Users.AsNoTracking()
+            .Select(x => new { x.Name, x.Id })
+            .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+        var samples = new Dictionary<(string GroupName, int Position), SsmTrafficSampleRecord>(groupRows.Count);
+        foreach (var row in groupRows)
+        {
+            var sample = new SsmTrafficSampleRecord
+            {
+                GroupName = row.GroupName,
+                CollectedAt = new DateTimeOffset(row.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+                DownlinkPackets = row.DownlinkPackets,
+                DownlinkBytes = row.DownlinkBytes,
+                UplinkPackets = row.UplinkPackets,
+                UplinkBytes = row.UplinkBytes,
+                TcpSessions = row.TcpSessions,
+                UdpSessions = row.UdpSessions,
+            };
+            samples.Add((row.GroupName, row.Position), sample);
+            db.SsmTrafficSamples.Add(sample);
+        }
+
+        var userRows = await ReadRowsAsync(
+            db,
+            """
+            SELECT GroupName, Position, UserName,
+                   DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions
+            FROM SsmUserStats
+            ORDER BY GroupName, Position, UserName
+            """,
+            reader => new LegacySsmUserStatsRow(
+                reader.GetString(0),
+                reader.GetInt32(1),
+                reader.GetString(2),
+                ParseUlong(reader, 3),
+                ParseUlong(reader, 4),
+                ParseUlong(reader, 5),
+                ParseUlong(reader, 6),
+                ParseUlong(reader, 7),
+                ParseUlong(reader, 8)),
+            cancellationToken);
+        foreach (var row in userRows)
+        {
+            if (!samples.TryGetValue((row.GroupName, row.Position), out var sample))
+                continue;
+            sample.Users.Add(new SsmUserTrafficSampleRecord
+            {
+                UserName = row.UserName,
+                UserId = userIdsByName.GetValueOrDefault(row.UserName),
+                DownlinkPackets = row.DownlinkPackets,
+                DownlinkBytes = row.DownlinkBytes,
+                UplinkPackets = row.UplinkPackets,
+                UplinkBytes = row.UplinkBytes,
+                TcpSessions = row.TcpSessions,
+                UdpSessions = row.UdpSessions,
+            });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static ulong ParseUlong(DbDataReader reader, int ordinal) =>
+        ulong.Parse(reader.GetString(ordinal), CultureInfo.InvariantCulture);
+
+    private sealed record LegacySsmStatsRow(
+        string GroupName,
+        int Position,
+        DateOnly Date,
+        ulong DownlinkPackets,
+        ulong DownlinkBytes,
+        ulong UplinkPackets,
+        ulong UplinkBytes,
+        ulong TcpSessions,
+        ulong UdpSessions);
+
+    private sealed record LegacySsmUserStatsRow(
+        string GroupName,
+        int Position,
+        string UserName,
+        ulong DownlinkPackets,
+        ulong DownlinkBytes,
+        ulong UplinkPackets,
+        ulong UplinkBytes,
+        ulong TcpSessions,
+        ulong UdpSessions);
+
+    private static async Task<bool> ColumnExistsAsync(
+        StorageContext db,
+        string table,
+        string column,
+        CancellationToken cancellationToken)
+    {
+        var columns = await ReadRowsAsync(db, $"PRAGMA table_info(\"{table}\")", reader => reader.GetString(1), cancellationToken);
+        return columns.Contains(column, StringComparer.Ordinal);
+    }
+
     private sealed record LegacyUser(string Name, string Secret, int Id);
 
     private static async Task UpgradeV2ToV3Async(StorageContext db, CancellationToken cancellationToken)
@@ -140,8 +323,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         await db.Database.OpenConnectionAsync(cancellationToken);
         var users = await ReadRowsAsync(db, "SELECT Name, Uuid FROM Users ORDER BY Name COLLATE BINARY", reader => (reader.GetString(0), reader.GetString(1)), cancellationToken);
         var groupedUsers = users.Select((user, index) => new LegacyUser(user.Item1, user.Item2, checked(index + 1)))
-            .GroupBy(user => user.Secret, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
+            .GroupBy(user => user.Secret, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
         if (groupedUsers.Values.Any(group => group.Length > 1))
             throw new InvalidDataException("Cannot upgrade SQLite schema: multiple users have the same legacy delivery secret.");
         var groupOwners = await ReadRowsAsync(db, "SELECT Name, OwnerUuid FROM Groups WHERE OwnerUuid IS NOT NULL", reader => (reader.GetString(0), reader.GetString(1)), cancellationToken);

@@ -98,12 +98,11 @@ public class IdentityMigrationTests
         }
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
-        command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes, BytesUsed) VALUES ('new', 3, 'new-secret', '0', '0', '0')";
+        command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES ('new', 3, 'new-secret', '0', '0')";
         await command.ExecuteNonQueryAsync();
     }
 
     [Test]
-    [Arguments("LEGACY-SECRET", "legacy-secret")]
     [Arguments("second-secret", "missing-secret")]
     public async Task UpgradeRejectsAmbiguousOrOrphanedReferencesWithoutExposingSecrets(string secondSecret, string owner)
     {
@@ -127,7 +126,7 @@ public class IdentityMigrationTests
     }
 
     [Test]
-    public async Task UpgradeRejectsUnreferencedDuplicateSecretsAndRollsBack()
+    public async Task UpgradeAllowsUnreferencedCaseDistinctSecrets()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
@@ -138,19 +137,11 @@ public class IdentityMigrationTests
             await command.ExecuteNonQueryAsync();
         }
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
-        try
-        {
-            await store.UpgradeAsync();
-            throw new Exception("Expected migration to fail.");
-        }
-        catch (InvalidDataException ex)
-        {
-            await Assert.That(ex.Message.Contains("legacy-secret", StringComparison.OrdinalIgnoreCase)).IsFalse();
-        }
+        await store.UpgradeAsync();
         await using var verify = connection.CreateCommand();
         verify.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
-        await Assert.That(Convert.ToInt32(await verify.ExecuteScalarAsync())).IsEqualTo(2);
-        verify.CommandText = "SELECT count(*) FROM Users WHERE lower(Uuid)='legacy-secret'";
+        await Assert.That(Convert.ToInt32(await verify.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
+        verify.CommandText = "SELECT COUNT(DISTINCT Id) FROM Users WHERE DeliverySecret IN ('legacy-secret', 'LEGACY-SECRET')";
         await Assert.That(Convert.ToInt32(await verify.ExecuteScalarAsync())).IsEqualTo(2);
     }
 

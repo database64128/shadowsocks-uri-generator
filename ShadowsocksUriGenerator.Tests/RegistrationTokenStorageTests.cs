@@ -84,7 +84,6 @@ public class RegistrationTokenStorageTests
         await Assert.That((await tokens.RedeemBotLinkAsync(pending.Token, 43)).Status).IsEqualTo(RegistrationTokenStatus.InvalidToken);
         await Assert.That((await tokens.RedeemRegistrationAsync(pending.Token, "../escape")).Status).IsEqualTo(RegistrationTokenStatus.InvalidUsername);
         await Assert.That((await tokens.RedeemRegistrationAsync(pending.Token, "alice")).Status).IsEqualTo(RegistrationTokenStatus.UsernameTaken);
-        await Assert.That((await tokens.RedeemRegistrationAsync(pending.Token, "ALICE")).Status).IsEqualTo(RegistrationTokenStatus.UsernameTaken);
         await Assert.That((await tokens.RedeemRegistrationAsync(pending.Token, "bob", 42)).Status).IsEqualTo(RegistrationTokenStatus.ChatAlreadyLinked);
         var bob = await tokens.RedeemRegistrationAsync(pending.Token, "bob");
         await Assert.That(bob.Status).IsEqualTo(RegistrationTokenStatus.Success);

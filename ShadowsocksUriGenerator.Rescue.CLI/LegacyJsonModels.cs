@@ -66,13 +66,13 @@ internal sealed class LegacyUsersDocument
 
     public void ValidateDeliverySecrets()
     {
-        if (Users.Values.GroupBy(x => x.DeliverySecret, StringComparer.OrdinalIgnoreCase).Any(x => x.Count() > 1))
+        if (Users.Values.GroupBy(x => x.DeliverySecret, StringComparer.Ordinal).Any(x => x.Count() > 1))
             throw new InvalidDataException("Multiple users have the same legacy delivery secret.");
     }
 
     public int ResolveUserId(string secret)
     {
-        var matches = Users.Values.Where(x => string.Equals(x.DeliverySecret, secret, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        var matches = Users.Values.Where(x => string.Equals(x.DeliverySecret, secret, StringComparison.Ordinal)).Take(2).ToArray();
         return matches.Length switch
         {
             0 => throw new InvalidDataException("Legacy owner reference has no matching user."),
