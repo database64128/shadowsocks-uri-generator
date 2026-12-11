@@ -102,7 +102,7 @@ public sealed class GroupRecord
     public string? OutlineName { get; set; }
 
     /// <summary>Gets or sets the cached Outline server ID.</summary>
-    public string? OutlineServerId { get; set; }
+    public Guid? OutlineServerId { get; set; }
 
     /// <summary>Gets or sets whether Outline metrics collection is enabled.</summary>
     public bool OutlineMetricsEnabled { get; set; }
@@ -151,7 +151,7 @@ public sealed class NodeRecord
     public string Name { get; set; } = "";
 
     /// <summary>Gets or sets the node UUID exposed in generated server configurations.</summary>
-    public string Uuid { get; set; } = "";
+    public Guid Uuid { get; set; }
 
     /// <summary>Gets or sets the node hostname or IP address.</summary>
     public string Host { get; set; } = "";

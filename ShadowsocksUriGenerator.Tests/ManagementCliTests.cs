@@ -78,8 +78,8 @@ public class ManagementCliTests
             var store = await ApplicationDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
 
-            var added = await Run(directory, "group", "add", "team", "--type", "public");
-            await Assert.That(added.ExitCode).IsEqualTo(0);
+            var (ExitCode, Output) = await Run(directory, "group", "add", "team", "--type", "public");
+            await Assert.That(ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindGroupAsync("team"))!.IsPublic).IsTrue();
             await Assert.That(await store.FindMembershipAsync("alice", "team")).IsNotNull();
             await Assert.That(await store.FindMembershipAsync("bob", "team")).IsNotNull();

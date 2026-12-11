@@ -67,7 +67,7 @@ internal static class NewDatabaseWriter
                         {
                             GroupId = groupId,
                             Name = nodeName,
-                            Uuid = node.Uuid,
+                            Uuid = Guid.TryParse(node.Uuid, out var nodeId) && nodeId != Guid.Empty ? nodeId : Guid.CreateVersion7(),
                             Host = node.Host,
                             Port = node.Port,
                             Plugin = node.Plugin,

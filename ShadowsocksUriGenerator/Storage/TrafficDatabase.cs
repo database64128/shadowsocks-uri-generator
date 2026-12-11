@@ -243,9 +243,18 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
-        if (groupId is null)
-            return null;
+        return groupId is null
+            ? null
+            : await GetSsmGroupAsync(groupId.Value, group, range, cancellationToken);
+    }
 
+    public async Task<SsmGroupTraffic?> GetSsmGroupAsync(
+        int groupId,
+        string groupName,
+        TrafficRange range,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
         var sampleQuery = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => x.GroupId == groupId), range);
         var samples = await sampleQuery
             .Select(x => new
@@ -260,7 +269,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             })
             .ToArrayAsync(cancellationToken);
         if (samples.Length == 0)
-            return new(group, range, TrafficCounters.Zero, [], 0);
+            return new(groupName, range, TrafficCounters.Zero, [], 0);
 
         long[] sampleIds = [.. samples.Select(x => x.Id)];
         var userRows = await db.SsmUserTrafficSamples.AsNoTracking()
@@ -292,7 +301,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             x.UserName,
             x.UserId,
             new TrafficCounters(x.DownlinkPackets, x.DownlinkBytes, x.UplinkPackets, x.UplinkBytes, x.TcpSessions, x.UdpSessions))));
-        return new(group, range, totals, users, samples.Length);
+        return new(groupName, range, totals, users, samples.Length);
     }
 
     /// <summary>Gets aggregated SSMv1 traffic for one user across all groups.</summary>
@@ -481,9 +490,9 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
         var period = (await GetSsmUserAsync(userId, userName, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
-        var lifetimeRange = range.From is null && range.ToExclusive is null ? period : null;
-        if (lifetimeRange is null)
-            lifetimeRange = (await GetSsmUserAsync(userId, userName, TrafficRange.All, cancellationToken))
+        var lifetimeRange = range.From is null && range.ToExclusive is null
+            ? period
+            : (await GetSsmUserAsync(userId, userName, TrafficRange.All, cancellationToken))
                 .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
 
         return [.. memberships.Select(membership =>
@@ -543,8 +552,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
-        if (groupId is null)
-            return 0;
+        return groupId is null ? 0UL : await GetOutlineGroupBytesAsync(groupId.Value, cancellationToken);
+    }
+
+    public async Task<ulong> GetOutlineGroupBytesAsync(int groupId, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
         var rows = await db.OutlineUsage.AsNoTracking()
             .Where(x => x.GroupId == groupId)
             .Select(x => x.Bytes)
@@ -560,8 +573,15 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
-        if (groupId is null)
-            return 0;
+        return groupId is null ? 0 : await DeleteSsmGroupRangeAsync(groupId.Value, range, cancellationToken);
+    }
+
+    public async Task<int> DeleteSsmGroupRangeAsync(
+        int groupId,
+        TrafficRange range,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var sampleQuery = ApplyRange(db.SsmTrafficSamples.Where(x => x.GroupId == groupId), range);
         int removed = await sampleQuery.CountAsync(cancellationToken);

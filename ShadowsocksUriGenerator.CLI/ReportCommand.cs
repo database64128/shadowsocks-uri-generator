@@ -86,8 +86,8 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Out.WriteTableBorder(width, 11);
                 Console.WriteLine($"|{heading.PadRight(width)}|{"Data Used",11}|");
                 Console.Out.WriteTableBorder(width, 11);
-                foreach (var row in records)
-                    Console.WriteLine($"|{row.Name.PadRight(width)}|{(row.BytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesUsed) : string.Empty),11}|");
+                foreach (var (name, bytesUsed, _) in records)
+                    Console.WriteLine($"|{name.PadRight(width)}|{(bytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(bytesUsed) : string.Empty),11}|");
                 Console.Out.WriteTableBorder(width, 11);
             }
             else
@@ -95,8 +95,8 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Out.WriteTableBorder(width, 11, 16);
                 Console.WriteLine($"|{heading.PadRight(width)}|{"Data Used",11}|{"Data Remaining",16}|");
                 Console.Out.WriteTableBorder(width, 11, 16);
-                foreach (var row in records)
-                    Console.WriteLine($"|{row.Name.PadRight(width)}|{(row.BytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesUsed) : string.Empty),11}|{(row.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(row.BytesRemaining) : string.Empty),16}|");
+                foreach (var (name, bytesUsed, bytesRemaining) in records)
+                    Console.WriteLine($"|{name.PadRight(width)}|{(bytesUsed != 0UL ? InteractionHelper.HumanReadableDataString1024(bytesUsed) : string.Empty),11}|{(bytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(bytesRemaining) : string.Empty),16}|");
                 Console.Out.WriteTableBorder(width, 11, 16);
             }
         }

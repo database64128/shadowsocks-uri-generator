@@ -20,7 +20,7 @@ public sealed record OwnedNodeDetails(
     bool Deactivated,
     IReadOnlyList<string> Tags,
     IReadOnlyList<string> IdentityPsks,
-    string? Uuid = null,
+    Guid? Uuid = null,
     int? OwnerId = null);
 
 /// <summary>Describes a partial node update. Null keeps the current value; an empty string or list clears it.</summary>
@@ -57,4 +57,6 @@ public sealed record OwnedGroupSyncOutcome(OwnedResourceResult Resolution, Group
 public sealed record GroupSyncReport(
     IReadOnlyList<string> Groups,
     IReadOnlyList<string> FailedGroups,
-    IReadOnlyDictionary<string, string>? Errors = null);
+    IReadOnlyDictionary<string, string>? Errors = null,
+    IReadOnlyList<int>? GroupIds = null,
+    IReadOnlyList<int>? FailedGroupIds = null);

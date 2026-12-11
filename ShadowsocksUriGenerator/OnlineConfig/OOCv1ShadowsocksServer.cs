@@ -6,7 +6,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 public class OOCv1ShadowsocksServer
 {
     /// <inheritdoc cref="ShadowsocksServerConfig.Id"/>
-    public string Id { get; set; } = Guid.CreateVersion7().ToString();
+    public Guid Id { get; set; } = Guid.CreateVersion7();
 
     /// <inheritdoc cref="ShadowsocksServerConfig.Name"/>
     public string Name { get; set; } = "";

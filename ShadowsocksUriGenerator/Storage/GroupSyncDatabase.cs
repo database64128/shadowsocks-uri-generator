@@ -32,6 +32,16 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(OwnedResourceResult.Success, await SyncTargetsAsync(groups, pull, cancellationToken));
     }
 
+    public async Task<OwnedGroupSyncOutcome> SyncForUserByIdsAsync(int userId, IReadOnlyList<int>? requestedGroupIds, bool pull, CancellationToken cancellationToken = default)
+    {
+        var (resolution, groups) = await ResolveGroupsByIdsAsync(userId, requestedGroupIds, cancellationToken);
+        if (resolution != OwnedResourceResult.Success)
+            return new(resolution, null);
+        if (groups.Count == 0)
+            return new(OwnedResourceResult.Success, new GroupSyncReport([], []));
+        return new(OwnedResourceResult.Success, await SyncTargetsAsync(groups, pull, cancellationToken));
+    }
+
     public async Task<GroupSyncReport> SyncAllAsync(bool pull, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -109,7 +119,9 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         string[] groupNames = [.. targets.Select(x => x.Name)];
         string[] failed = [.. groupNames.Where(failures.ContainsKey)];
         var errors = failed.ToDictionary(x => x, x => failures[x], StringComparer.Ordinal);
-        return new(groupNames, failed, errors);
+        return new(groupNames, failed, errors,
+            [.. targets.Select(x => x.Id)],
+            [.. targets.Where(x => failures.ContainsKey(x.Name)).Select(x => x.Id)]);
     }
 
     public async Task<string?> AssociateOutlineServerAsync(
@@ -181,7 +193,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var info = new OutlineServerInfo
         {
             Name = group.OutlineName ?? "",
-            ServerId = group.OutlineServerId ?? "",
+            ServerId = group.OutlineServerId ?? Guid.Empty,
             MetricsEnabled = group.OutlineMetricsEnabled,
             CreatedTimestampMs = group.OutlineCreatedTimestamp,
             Version = group.OutlineVersion ?? "",
@@ -288,7 +300,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             var found = rows.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
             missingGroups.AddRange(groups.Where(x => !found.Contains(x)));
             nonOutlineGroups.AddRange(rows.Where(x => !x.HasOutline).Select(x => x.Name));
-            targetGroups = rows.Where(x => x.HasOutline).Select(x => x.Name).ToArray();
+            targetGroups = [.. rows.Where(x => x.HasOutline).Select(x => x.Name)];
         }
         else
         {
@@ -298,7 +310,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 .ToArrayAsync(cancellationToken);
         }
 
-        Dictionary<string, string> failures = new(StringComparer.Ordinal);
+        Dictionary<string, string> failures = [with(StringComparer.Ordinal)];
         using var httpClient = new HttpClient();
         foreach (string groupName in targetGroups.Distinct(StringComparer.Ordinal))
         {
@@ -359,8 +371,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken)
-            ?? throw new GroupApiRequestException(group.Name, "Group not found", null);
+        var writeGroup = db.Groups.Attach(group).Entity;
         if (outline is not null)
             await ApplyOutlinePullAsync(db, writeGroup, outline, cancellationToken);
         if (ssm is not null)
@@ -402,8 +413,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken)
-            ?? throw new GroupApiRequestException(group.Name, "Group not found", null);
+        var writeGroup = db.Groups.Attach(group).Entity;
         if (outline is not null)
             await ApplyOutlineDeployAsync(db, writeGroup, outline, cancellationToken);
         if (ssm is not null)
@@ -705,6 +715,28 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var ownedIds = owned.Select(x => x.Id).ToHashSet();
         return existing.All(x => ownedIds.Contains(x.Id))
             ? (OwnedResourceResult.Success, requested.Select(name => existing.First(x => string.Equals(x.Name, name, StringComparison.Ordinal))).ToArray())
+            : (OwnedResourceResult.Forbidden, []);
+    }
+
+    private async Task<(OwnedResourceResult Resolution, IReadOnlyList<GroupRecord> Groups)> ResolveGroupsByIdsAsync(int userId, IReadOnlyList<int>? requestedGroupIds, CancellationToken cancellationToken)
+    {
+        await using var db = new StorageContext(options);
+        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId, cancellationToken))
+            return (OwnedResourceResult.UserNotFound, []);
+        if (requestedGroupIds is null || requestedGroupIds.Count == 0)
+            return (OwnedResourceResult.Success, await db.Groups.AsNoTracking()
+                .Where(x => x.OwnerUserId == userId)
+                .OrderBy(x => x.Name)
+                .ToArrayAsync(cancellationToken));
+
+        int[] requested = [.. requestedGroupIds.Distinct()];
+        GroupRecord[] existing = await db.Groups.AsNoTracking()
+            .Where(x => requested.Contains(x.Id))
+            .ToArrayAsync(cancellationToken);
+        if (existing.Length != requested.Length)
+            return (OwnedResourceResult.NotFound, []);
+        return existing.All(x => x.OwnerUserId == userId)
+            ? (OwnedResourceResult.Success, [.. existing.OrderBy(x => x.Name)])
             : (OwnedResourceResult.Forbidden, []);
     }
 

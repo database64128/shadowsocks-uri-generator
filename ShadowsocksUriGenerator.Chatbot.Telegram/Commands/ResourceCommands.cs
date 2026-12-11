@@ -620,7 +620,7 @@ public static class ResourceCommands
 
     private static bool TryParseOptions(List<string> tokens, int startIndex, string[] allowedOptions, out Dictionary<string, string> options, out string? error)
     {
-        options = new Dictionary<string, string>(StringComparer.Ordinal);
+        options = [with(StringComparer.Ordinal)];
         error = null;
         for (int i = startIndex; i < tokens.Count; i++)
         {

@@ -22,7 +22,7 @@ public class DeliveryIntegrationTests
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "group" });
                 db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "password" });
-                db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "before.example.com", Port = 8388 });
+                db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid(), Host = "before.example.com", Port = 8388 });
                 db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
                 return Task.CompletedTask;
             });

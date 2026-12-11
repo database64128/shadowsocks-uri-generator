@@ -25,8 +25,8 @@ public class MinimalApiIntegrationTests
                 new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "test-password" },
                 new MembershipRecord { UserName = "alice", GroupId = 2, Method = "aes-256-gcm", Password = "test-password" });
             db.Nodes.AddRange(
-                new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "example.com", Port = 8388, PluginVersion = "1.0" },
-                new NodeRecord { GroupId = 2, Name = "aaa", Uuid = Guid.NewGuid().ToString(), Host = "example.org", Port = 8389 });
+                new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388, PluginVersion = "1.0" },
+                new NodeRecord { GroupId = 2, Name = "aaa", Uuid = Guid.CreateVersion7(), Host = "example.org", Port = 8389 });
             return Task.CompletedTask;
         });
 
@@ -98,19 +98,44 @@ public class MinimalApiIntegrationTests
                 foreach (var method in new[] { "get", "delete" })
                 {
                     var operation = swagger.RootElement.GetProperty("paths")
-                        .GetProperty("/manage/v1/groups/{group}/traffic")
+                        .GetProperty("/manage/v1/groups/{groupId}/traffic")
                         .GetProperty(method);
                     var parameters = operation.GetProperty("parameters").EnumerateArray().ToArray();
                     foreach (string name in new[] { "from", "to" })
                     {
                         var parameter = parameters.Single(p => p.GetProperty("name").GetString() == name);
                         await Assert.That(parameter.GetProperty("in").GetString()).IsEqualTo("query");
+                        await Assert.That(parameter.GetProperty("description").GetString()).IsNotNullOrEmpty();
                         await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
+                    }
+                    var groupIdParameter = parameters.Single(p => p.GetProperty("name").GetString() == "groupId");
+                    await Assert.That(groupIdParameter.GetProperty("description").GetString()).Contains("group ID");
+                }
+                foreach (var path in swagger.RootElement.GetProperty("paths").EnumerateObject()
+                             .Where(path => path.Name.StartsWith("/manage/v1", StringComparison.Ordinal)))
+                {
+                    foreach (var operation in path.Value.EnumerateObject()
+                                 .Where(operation => operation.Name is "get" or "post" or "put" or "patch" or "delete"))
+                    {
+                        await Assert.That(operation.Value.GetProperty("summary").GetString()).IsNotNullOrEmpty();
+                        await Assert.That(operation.Value.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                        if (!operation.Value.TryGetProperty("parameters", out var documentedParameters))
+                            continue;
+                        foreach (var parameter in documentedParameters.EnumerateArray())
+                        {
+                            await Assert.That(parameter.GetProperty("name").GetString()).IsNotNullOrEmpty();
+                            await Assert.That(parameter.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                        }
                     }
                 }
                 var schemas = swagger.RootElement.GetProperty("components").GetProperty("schemas");
-                var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");                await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
+                var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");
+                await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
                 await Assert.That(sipProperties.TryGetProperty("bytesUsed", out _)).IsFalse();
+                var nodeDetailsProperties = schemas.GetProperty("NodeDetailsRequest").GetProperty("properties");
+                await Assert.That(nodeDetailsProperties.TryGetProperty("host", out _)).IsTrue();
+                await Assert.That(nodeDetailsProperties.TryGetProperty("uuid", out _)).IsFalse();
+                await Assert.That(nodeDetailsProperties.TryGetProperty("ownerId", out _)).IsFalse();
                 var serverProperties = schemas.GetProperty("SIP008Server").GetProperty("properties");
                 await Assert.That(serverProperties.TryGetProperty("server_port", out _)).IsTrue();
                 await Assert.That(serverProperties.TryGetProperty("plugin_version", out _)).IsTrue();

@@ -266,9 +266,9 @@ public class CliSettingsTests
         try
         {
             await Assert.That((await Run(directory, ["group", "add", "shared", "--type", "public"])).ExitCode).IsEqualTo(0);
-            var result = await Run(directory, ["user", "leave", "missing", "--all-groups"]);
-            await Assert.That(result.ExitCode).IsNotEqualTo(0);
-            await Assert.That(result.Output).Contains("User not found: missing");
+            var (ExitCode, Output) = await Run(directory, ["user", "leave", "missing", "--all-groups"]);
+            await Assert.That(ExitCode).IsNotEqualTo(0);
+            await Assert.That(Output).Contains("User not found: missing");
         }
         finally
         {
@@ -289,7 +289,7 @@ public class CliSettingsTests
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
             var createdNode = await store.FindNodeAsync("alpha", "one");
             await Assert.That(createdNode).IsNotNull();
-            await Assert.That(Guid.Parse(createdNode!.Uuid).Version).IsEqualTo(7);
+            await Assert.That(createdNode!.Uuid.Version).IsEqualTo(7);
             await Assert.That((await Run(directory, ["user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);

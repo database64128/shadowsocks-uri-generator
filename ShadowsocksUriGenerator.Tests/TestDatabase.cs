@@ -5,7 +5,7 @@ namespace ShadowsocksUriGenerator.Tests;
 /// <summary>Small direct-EF inspection helpers for integration tests.</summary>
 internal static class TestDatabase
 {
-    public static async Task<TResult> ReadAsync<TResult>(this StorageDatabase store, Func<StorageContext, Task<TResult>> read, CancellationToken cancellationToken = default)
+    public static async Task<TResult> ReadAsync<TResult>(this StorageDatabase store, Func<StorageContext, Task<TResult>> read, CancellationToken _ = default)
     {
         await using var db = new StorageContext(store.Options);
         return await read(db);

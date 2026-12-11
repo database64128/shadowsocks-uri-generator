@@ -24,11 +24,16 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var lookup = await new OnlineConfigDatabase(store.Options).LookupAsync(AliceSecret, [], [], [], []);
         await Assert.That(lookup.Status).IsEqualTo(OnlineConfigLookupStatus.Success);
         await Assert.That(lookup.UserName).IsEqualTo("alice");
-        var legacyDelivery = lookup.Servers!.Single();
+        var legacyDelivery = lookup.Servers!.Single(x => x.Host == "legacy.example.test");
         await Assert.That(legacyDelivery.Host).IsEqualTo("legacy.example.test");
         await Assert.That(legacyDelivery.Owner).IsEqualTo("bob");
-        await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
-        await Assert.That((await store.FindNodeAsync("alpha", "node"))!.OwnerUserId).IsEqualTo(2);
+        var migratedGroup = await store.FindGroupAsync("alpha");
+        await Assert.That(migratedGroup!.OwnerUserId).IsEqualTo(1);
+        await Assert.That(migratedGroup.OutlineServerId).IsNull();
+        var migratedNode = await store.FindNodeAsync("alpha", "node");
+        await Assert.That(migratedNode!.OwnerUserId).IsEqualTo(2);
+        await Assert.That(migratedNode.Uuid.Version).IsEqualTo(7);
+        await Assert.That((await store.FindNodeAsync("alpha", "empty-node"))!.Uuid.Version).IsEqualTo(7);
         await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 4242))).UserId).IsEqualTo(1);
 
         var management = new ManagementTokenStore(store.Options);
@@ -400,10 +405,11 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
                     OutlineCreatedTimestamp, OutlineVersion, OutlineAccessKeyDataLimit, OutlinePortForNewAccessKeys,
                     OutlineHostnameForAccessKeys, HasOutlineAccessKeys, HasOutlineDataUsage, SsmBaseUri, SsmServerMethod,
                     SsmServerName, SsmApiVersion)
-                    VALUES ('alpha', $groupOwnerSecret, '0', '0', '0', NULL, NULL, 0, NULL, NULL, 0,
+                    VALUES ('alpha', $groupOwnerSecret, '0', '0', '0', NULL, NULL, 0, NULL, 'legacy-outline-id', 0,
                     '0001-01-01 00:00:00+00:00', NULL, NULL, 0, NULL, 0, 0, NULL, NULL, NULL, NULL);
                 INSERT INTO Nodes (GroupName, Name, Uuid, Host, Port, Plugin, PluginVersion, PluginOpts, PluginArguments, Deactivated, OwnerUuid)
-                    VALUES ('alpha', 'node', 'legacy-node-id', 'legacy.example.test', 8388, NULL, NULL, NULL, NULL, 0, $bobSecret);
+                    VALUES ('alpha', 'node', 'legacy-node-id', 'legacy.example.test', 8388, NULL, NULL, NULL, NULL, 0, $bobSecret),
+                           ('alpha', 'empty-node', '', 'empty.example.test', 8389, NULL, NULL, NULL, NULL, 0, $bobSecret);
                 INSERT INTO Settings (Id, UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy, OnlineConfigSortByName,
                     OnlineConfigDeliverByGroup, OnlineConfigCleanOnUserRemoval, OnlineConfigOutputDirectory,
                     OnlineConfigDeliveryRootUri, OutlineServerApplyDefaultUserOnAssociation,

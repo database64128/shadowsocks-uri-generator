@@ -128,8 +128,8 @@ public static class ListCommands
         var groups = await context.OwnedDatabase.ListGroupsAsync(target.Id, cancellationToken);
         var builder = new StringBuilder();
         builder.AppendLine($"*Owned Groups: {groups.Count}*");
-        foreach (string group in groups)
-            builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext(group));
+        foreach (var group in groups)
+            builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext(group.Name));
 
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
