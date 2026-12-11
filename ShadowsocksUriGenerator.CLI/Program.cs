@@ -15,6 +15,7 @@ var userRemoveCredentialsCommand = new Command("remove-credentials", "Remove the
 var userListCredentialsCommand = new Command("list-credentials", "List user-group credentials.");
 var userGetSSLinksCommand = new Command("get-ss-links", "Get the user's Shadowsocks URLs.");
 var userGetDataUsageCommand = new Command("get-data-usage", "Get the user's data usage records.");
+var userGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the user's SSMv1 traffic for a date range (UTC).");
 var userGetDataLimitCommand = new Command("get-data-limit", "Get the user's data limit settings.");
 var userSetDataLimitCommand = new Command("set-data-limit", "Set a global or per-group data limit on the specified users in all or the specified groups.");
 
@@ -38,6 +39,7 @@ var userCommand = new Command("user", "Manage users.")
             userListCredentialsCommand,
             userGetSSLinksCommand,
             userGetDataUsageCommand,
+            userGetSsmTrafficCommand,
             userGetDataLimitCommand,
             userSetDataLimitCommand,
             userOwnGroupsCommand,
@@ -97,6 +99,8 @@ var groupAddCredentialCommand = new Command("add-credential", "Add credential to
 var groupGenerateCredentialsCommand = new Command("generate-credentials", "Generate credentials for specified users.");
 var groupRemoveCredentialsCommand = new Command("remove-credentials", "Remove credentials from selected users in the group.");
 var groupGetDataUsageCommand = new Command("get-data-usage", "Get the group's data usage records.");
+var groupGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the group's SSMv1 traffic details for a date range (UTC).");
+var groupDeleteSsmTrafficCommand = new Command("delete-ssm-traffic", "Delete the group's SSMv1 traffic samples in a date range (UTC).");
 var groupGetDataLimitCommand = new Command("get-data-limit", "Get the group's data limit settings.");
 var groupSetDataLimitCommand = new Command("set-data-limit", "Set a global or per-user data limit in the specified groups on all or the specified users.");
 var groupPullCommand = new Command("pull", "Pull server information, user credentials, and statistics, from servers of the specified or all groups, via available APIs.");
@@ -118,6 +122,8 @@ var groupCommand = new Command("group", "Manage groups.")
             groupGenerateCredentialsCommand,
             groupRemoveCredentialsCommand,
             groupGetDataUsageCommand,
+            groupGetSsmTrafficCommand,
+            groupDeleteSsmTrafficCommand,
             groupGetDataLimitCommand,
             groupSetDataLimitCommand,
             groupPullCommand,
@@ -228,7 +234,7 @@ var ownerArgument = new Argument<string>("owner")
 };
 var tagsArgument = new Argument<string[]>("tags")
 {
-    Description = "Tags that annotate the node. Will be deduplicated in a case-insensitive manner.",
+    Description = "Tags that annotate the node. Exact duplicates are removed.",
     Arity = ArgumentArity.OneOrMore,
 };
 
@@ -349,17 +355,17 @@ var forceOption = new Option<bool>("--force", "-f")
 
 var tagsOption = new Option<string[]>("--tags")
 {
-    Description = "Tags that annotate the node. Will be deduplicated in a case-insensitive manner.",
+    Description = "Tags that annotate the node. Exact duplicates are removed.",
     AllowMultipleArgumentsPerToken = true,
 };
 var addTagsOption = new Option<string[]>("--add-tags")
 {
-    Description = "Tags to add to the node. Will be deduplicated in a case-insensitive manner.",
+    Description = "Tags to add to the node. Exact duplicates are removed.",
     AllowMultipleArgumentsPerToken = true,
 };
 var removeTagsOption = new Option<string[]>("--remove-tags")
 {
-    Description = "Tags to remove from the node. Matched in a case-insensitive manner.",
+    Description = "Tags to remove from the node. Matched exactly.",
     AllowMultipleArgumentsPerToken = true,
 };
 var clearTagsOption = new Option<bool>("--clear-tags")
@@ -441,6 +447,15 @@ var groupSortByOption = new Option<SortBy?>("--group-sort-by")
     Description = "Sort rule for group data usage records.",
 };
 
+var fromOption = new Option<string?>("--from")
+{
+    Description = "Start date (inclusive) in yyyy-MM-dd form, interpreted as UTC.",
+};
+var toOption = new Option<string?>("--to")
+{
+    Description = "End date (inclusive) in yyyy-MM-dd form, interpreted as UTC.",
+};
+
 var outlineServerNameOption = new Option<string?>("--name")
 {
     Description = "Name of the Outline server.",
@@ -495,6 +510,10 @@ var settingsOutlineServerGlobalDefaultUserOption = new Option<string?>("--outlin
 var settingsApiRequestConcurrencyOption = new Option<int?>("--api-request-concurrency")
 {
     Description = "The maximum number of concurrent API requests.",
+};
+var settingsSsmTrafficRetentionDaysOption = new Option<int?>("--ssm-traffic-retention-days")
+{
+    Description = "Days to retain SSMv1 traffic samples. Zero or negative keeps them forever.",
 };
 var settingsApiServerBaseUrlOption = new Option<string?>("--api-server-base-url")
 {
@@ -656,11 +675,26 @@ userGetSSLinksCommand.SetAction(async (parseResult, cancellationToken) =>
 userGetDataUsageCommand.Aliases.Add("data");
 userGetDataUsageCommand.Arguments.Add(usernameArgument);
 userGetDataUsageCommand.Options.Add(sortByOption);
+userGetDataUsageCommand.Options.Add(fromOption);
+userGetDataUsageCommand.Options.Add(toOption);
 userGetDataUsageCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
     var sortBy = parseResult.GetValue(sortByOption);
-    return await UserCommand.GetDataUsage(username, sortBy, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+    var from = parseResult.GetValue(fromOption);
+    var to = parseResult.GetValue(toOption);
+    return await UserCommand.GetDataUsage(username, sortBy, from, to, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+});
+
+userGetSsmTrafficCommand.Arguments.Add(usernameArgument);
+userGetSsmTrafficCommand.Options.Add(fromOption);
+userGetSsmTrafficCommand.Options.Add(toOption);
+userGetSsmTrafficCommand.SetAction(async (parseResult, cancellationToken) =>
+{
+    var username = parseResult.GetValue(usernameArgument)!;
+    var from = parseResult.GetValue(fromOption);
+    var to = parseResult.GetValue(toOption);
+    return await TrafficCommand.GetUserAsync(username, from, to, await SelectedStore(parseResult, cancellationToken), cancellationToken);
 });
 
 userGetDataLimitCommand.Aliases.Add("gl");
@@ -1200,11 +1234,37 @@ groupRemoveCredentialsCommand.SetAction(async (parseResult, cancellationToken) =
 groupGetDataUsageCommand.Aliases.Add("data");
 groupGetDataUsageCommand.Arguments.Add(groupArgument);
 groupGetDataUsageCommand.Options.Add(sortByOption);
+groupGetDataUsageCommand.Options.Add(fromOption);
+groupGetDataUsageCommand.Options.Add(toOption);
 groupGetDataUsageCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
     var sortBy = parseResult.GetValue(sortByOption);
-    return await GroupCommand.GetDataUsage(group, sortBy, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+    var from = parseResult.GetValue(fromOption);
+    var to = parseResult.GetValue(toOption);
+    return await GroupCommand.GetDataUsage(group, sortBy, from, to, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+});
+
+groupGetSsmTrafficCommand.Arguments.Add(groupArgument);
+groupGetSsmTrafficCommand.Options.Add(fromOption);
+groupGetSsmTrafficCommand.Options.Add(toOption);
+groupGetSsmTrafficCommand.SetAction(async (parseResult, cancellationToken) =>
+{
+    var group = parseResult.GetValue(groupArgument)!;
+    var from = parseResult.GetValue(fromOption);
+    var to = parseResult.GetValue(toOption);
+    return await TrafficCommand.GetGroupAsync(group, from, to, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+});
+
+groupDeleteSsmTrafficCommand.Arguments.Add(groupArgument);
+groupDeleteSsmTrafficCommand.Options.Add(fromOption);
+groupDeleteSsmTrafficCommand.Options.Add(toOption);
+groupDeleteSsmTrafficCommand.SetAction(async (parseResult, cancellationToken) =>
+{
+    var group = parseResult.GetValue(groupArgument)!;
+    var from = parseResult.GetValue(fromOption);
+    var to = parseResult.GetValue(toOption);
+    return await TrafficCommand.DeleteGroupAsync(group, from, to, await SelectedStore(parseResult, cancellationToken), cancellationToken);
 });
 
 groupGetDataLimitCommand.Aliases.Add("gl");
@@ -1343,6 +1403,7 @@ settingsSetCommand.Options.Add(settingsOutlineServerApplyDefaultUserOnAssociatio
 settingsSetCommand.Options.Add(settingsOutlineServerApplyDataLimitOnAssociationOption);
 settingsSetCommand.Options.Add(settingsOutlineServerGlobalDefaultUserOption);
 settingsSetCommand.Options.Add(settingsApiRequestConcurrencyOption);
+settingsSetCommand.Options.Add(settingsSsmTrafficRetentionDaysOption);
 settingsSetCommand.Options.Add(settingsApiServerBaseUrlOption);
 settingsSetCommand.Options.Add(settingsApiServerSecretPathOption);
 settingsSetCommand.Options.Add(settingsServiceRunIntervalSecsOption);
@@ -1357,6 +1418,7 @@ settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
     var outlineServerApplyDataLimitOnAssociation = parseResult.GetValue(settingsOutlineServerApplyDataLimitOnAssociationOption);
     var outlineServerGlobalDefaultUser = parseResult.GetValue(settingsOutlineServerGlobalDefaultUserOption);
     var apiRequestConcurrency = parseResult.GetValue(settingsApiRequestConcurrencyOption);
+    var ssmTrafficRetentionDays = parseResult.GetValue(settingsSsmTrafficRetentionDaysOption);
     var apiServerBaseUrl = parseResult.GetValue(settingsApiServerBaseUrlOption);
     var apiServerSecretPath = parseResult.GetValue(settingsApiServerSecretPathOption);
     var serviceRunIntervalSecs = parseResult.GetValue(settingsServiceRunIntervalSecsOption);
@@ -1369,6 +1431,7 @@ settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
         outlineServerApplyDataLimitOnAssociation,
         outlineServerGlobalDefaultUser,
         apiRequestConcurrency,
+        ssmTrafficRetentionDays,
         apiServerBaseUrl,
         apiServerSecretPath,
         serviceRunIntervalSecs,

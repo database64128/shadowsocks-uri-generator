@@ -33,7 +33,6 @@ internal static class NewDatabaseWriter
                         DeliverySecret = user.DeliverySecret,
                         DataLimitInBytes = user.DataLimitInBytes,
                         PerGroupDataLimitInBytes = user.PerGroupDataLimitInBytes,
-                        BytesUsed = user.BytesUsed,
                     });
                 foreach (var (name, group) in nodes.Groups)
                     db.Groups.Add(ToGroupRecord(name, group));
@@ -49,10 +48,9 @@ internal static class NewDatabaseWriter
                                 Method = membership.Method,
                                 Password = membership.Password,
                                 DataLimitInBytes = membership.DataLimitInBytes,
-                                BytesUsed = membership.BytesUsed,
-                                BytesRemaining = membership.BytesRemaining,
                             });
 
+                var userIdsByName = users.Users.ToDictionary(x => x.Key, x => x.Value.Id, StringComparer.Ordinal);
                 foreach (var (groupName, group) in nodes.Groups)
                 {
                     foreach (var (nodeName, node) in group.Nodes)
@@ -100,10 +98,9 @@ internal static class NewDatabaseWriter
 
                     if (group.SSMv1Server is { } ssm)
                     {
-                        AddStats(db, groupName, -1, ssm.CurrentStats);
-                        int i = 0;
+                        AddStats(db, groupName, ssm.CurrentStats, userIdsByName);
                         foreach (var stats in ssm.HistoricalStats)
-                            AddStats(db, groupName, i++, stats);
+                            AddStats(db, groupName, stats, userIdsByName);
                     }
                 }
 
@@ -152,7 +149,6 @@ internal static class NewDatabaseWriter
             IsPublic = group.IsPublic,
             DataLimitInBytes = group.DataLimitInBytes,
             PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
-            BytesUsed = group.BytesUsed,
             OutlineApiUrl = group.OutlineApiKey?.ApiUrl.ToString(),
             OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
             HasOutlineServerInfo = info is not null,
@@ -173,26 +169,28 @@ internal static class NewDatabaseWriter
         };
     }
 
-    private static void AddStats(StorageContext db, string groupName, int position, LegacySsmStats stats)
+    private static void AddStats(
+        StorageContext db,
+        string groupName,
+        LegacySsmStats stats,
+        IReadOnlyDictionary<string, int> userIdsByName)
     {
-        db.SsmStats.Add(new SsmStatsRecord
+        var sample = new SsmTrafficSampleRecord
         {
             GroupName = groupName,
-            Position = position,
-            Date = stats.Date,
+            CollectedAt = new DateTimeOffset(stats.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
             DownlinkPackets = stats.GroupStats.DownlinkPackets,
             DownlinkBytes = stats.GroupStats.DownlinkBytes,
             UplinkPackets = stats.GroupStats.UplinkPackets,
             UplinkBytes = stats.GroupStats.UplinkBytes,
             TcpSessions = stats.GroupStats.TcpSessions,
             UdpSessions = stats.GroupStats.UdpSessions,
-        });
+        };
         foreach (var (userName, userStats) in stats.UserStats)
-            db.SsmUserStats.Add(new SsmUserStatsRecord
+            sample.Users.Add(new SsmUserTrafficSampleRecord
             {
-                GroupName = groupName,
-                Position = position,
                 UserName = userName,
+                UserId = userIdsByName.GetValueOrDefault(userName),
                 DownlinkPackets = userStats.DownlinkPackets,
                 DownlinkBytes = userStats.DownlinkBytes,
                 UplinkPackets = userStats.UplinkPackets,
@@ -200,5 +198,6 @@ internal static class NewDatabaseWriter
                 TcpSessions = userStats.TcpSessions,
                 UdpSessions = userStats.UdpSessions,
             });
+        db.SsmTrafficSamples.Add(sample);
     }
 }

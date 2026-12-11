@@ -1,5 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 
@@ -13,58 +14,61 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, out string? requestedName, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
-        BotUser? target = user;
-        if (!string.IsNullOrEmpty(context.Argument) && !string.Equals(user.Name, context.Argument, StringComparison.Ordinal))
+        BotUser target = user;
+        if (!string.IsNullOrEmpty(requestedName) && !string.Equals(user.Name, requestedName, StringComparison.Ordinal))
         {
             if (!context.Config.UsersCanSeeAllUsers)
                 return await context.ReplyAsync(@"The admin won't let you view other user's data usage\.", cancellationToken, "permission denied");
-            target = await context.Database.GetUserAsync(context.Argument, cancellationToken);
-            if (target is null)
+            var found = await context.Database.GetUserAsync(requestedName, cancellationToken);
+            if (found is null)
                 return await context.ReplyAsync(@"The specified user doesn't exist\.", cancellationToken, "target user not found");
+            target = found;
         }
 
-        var records = (await context.Database.GetUserUsageAsync(target.Name, cancellationToken))
-            .OrderByDescending(x => x.BytesUsed)
-            .ToArray();
-        var nameFieldWidth = Math.Max(7, records.Select(x => x.Group.Length).DefaultIfEmpty().Max() + 2);
+        var trafficDb = new TrafficDatabase(context.DatabaseOptions);
+        var ssm = await trafficDb.GetSsmUserAsync(target.Id, target.Name, range, cancellationToken);
+        var groups = await trafficDb.GetUserUsageAsync(target.Id, target.Name, range, cancellationToken);
+        var ssmByGroup = ssm.ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
+        var totalCounters = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
+        ulong outlineBytes = groups.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
+        ulong lifetimeBytes = groups.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
 
         var builder = new StringBuilder();
-        using var writer = new StringWriter(builder);
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
-        builder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.BytesUsed))}*");
-        if (target.BytesRemaining != 0UL)
-            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.BytesRemaining))}*");
+        builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
+        AppendCounters(builder, "Total", totalCounters, outlineBytes);
         if (target.DataLimitInBytes != 0UL)
+        {
+            ulong remaining = target.DataLimitInBytes > lifetimeBytes ? target.DataLimitInBytes - lifetimeBytes : 0UL;
             builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
-
-        builder.AppendLine("```");
-        bool showRemaining = records.Any(x => x.BytesRemaining != 0UL);
-        if (!showRemaining)
-        {
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            foreach (var record in records)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
+            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(remaining))}*");
         }
-        else
-        {
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            foreach (var record in records)
+
+        var records = groups
+            .OrderByDescending(x => x.TotalBytes)
+            .Select(x =>
             {
-                builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                builder.AppendLine(record.BytesRemaining != 0UL
-                    ? $"{InteractionHelper.HumanReadableDataString1024(record.BytesRemaining),16}|"
-                    : $"{string.Empty,16}|");
-            }
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-        }
-        builder.AppendLine("```");
+                var counters = ssmByGroup.GetValueOrDefault(x.Group);
+                return (x.Group, counters, x.OutlineBytes, Total: counters.TotalBytes);
+            })
+            .ToArray();
+        if (records.Length == 0)
+            return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
+        int nameWidth = Math.Max(7, records.Max(x => x.Group.Length) + 2);
+        builder.AppendLine("```");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        builder.AppendLine($"|{"Group".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        foreach (var record in records)
+            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameWidth)}|{FormatBytes(record.Total),11}|{FormatBytes(record.counters.DownlinkBytes),11}|{FormatBytes(record.counters.UplinkBytes),11}|");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        builder.AppendLine("```");
+        if (outlineBytes != 0UL)
+            builder.AppendLine("Outline usage is included only in total bytes because Outline reports a single cumulative counter.");
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
 
@@ -118,34 +122,94 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, out string? requestedGroup, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
-        if (string.IsNullOrEmpty(context.Argument))
+        var trafficDb = new TrafficDatabase(context.DatabaseOptions);
+        var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
+        if (string.IsNullOrEmpty(requestedGroup))
         {
             var ownedGroups = await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken);
-            var builder = new StringBuilder();
-            builder.AppendLine($"Owned Groups: {ownedGroups.Count}");
-            builder.AppendLine();
+            var summary = new StringBuilder();
+            summary.AppendLine($"Owned Groups: {ownedGroups.Count}");
+            summary.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
             foreach (string ownedGroup in ownedGroups)
             {
-                if (await context.Database.GetGroupUsageAsync(ownedGroup, cancellationToken) is { } groupUsage)
-                    AppendGroupUsage(builder, groupUsage);
+                if (await trafficDb.GetSsmGroupAsync(ownedGroup, range, cancellationToken) is not { } ssm)
+                    continue;
+                var groupUsage = groupUsages.FirstOrDefault(x => string.Equals(x.Group, ownedGroup, StringComparison.Ordinal));
+                summary.AppendLine();
+                summary.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(ownedGroup)}*");
+                AppendCounters(summary, "Total", ssm.Totals, groupUsage?.OutlineBytes ?? 0UL);
             }
-            return await context.ReplyAsync(builder.ToString(), cancellationToken);
+            return await context.ReplyAsync(summary.ToString(), cancellationToken);
         }
 
-        string groupName = ChatHelper.NormalizeGroupArgument(context.Argument);
+        string groupName = ChatHelper.NormalizeGroupArgument(requestedGroup);
         var group = await context.Database.GetGroupAsync(groupName, cancellationToken);
         if (group is null)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
         if (!await context.Database.CanSeeGroupAsync(user, groupName, context.Config.UsersCanSeeAllGroups, cancellationToken))
             return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
 
-        var usage = await context.Database.GetGroupUsageAsync(groupName, cancellationToken);
-        if (usage is null)
+        var ssmGroup = await trafficDb.GetSsmGroupAsync(groupName, range, cancellationToken);
+        if (ssmGroup is null)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
-        var reply = new StringBuilder();
-        AppendGroupUsage(reply, usage);
-        return await context.ReplyAsync(reply.ToString(), cancellationToken);
+        var usage = groupUsages.FirstOrDefault(x => string.Equals(x.Group, groupName, StringComparison.Ordinal));
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}*");
+        builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
+        AppendCounters(builder, "Total", ssmGroup.Totals, usage?.OutlineBytes ?? 0UL);
+        if (usage is not null && usage.DataLimitInBytes != 0UL)
+        {
+            builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes))}*");
+            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining))}*");
+        }
+
+        if (ssmGroup.Users.Count == 0)
+            return await context.ReplyAsync(builder.ToString(), cancellationToken);
+
+        int nameWidth = Math.Max(6, ssmGroup.Users.Max(x => x.UserName.Length) + 2);
+        builder.AppendLine("```");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        builder.AppendLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        foreach (var record in ssmGroup.Users)
+            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameWidth)}|{FormatBytes(record.Counters.TotalBytes),11}|{FormatBytes(record.Counters.DownlinkBytes),11}|{FormatBytes(record.Counters.UplinkBytes),11}|");
+        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        builder.AppendLine("```");
+        return await context.ReplyAsync(builder.ToString(), cancellationToken);
+    }
+
+    public static async Task<string> DeleteGroupDataUsageAsync(CommandContext context, CancellationToken cancellationToken = default)
+    {
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, out string? requestedGroup, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
+        if (string.IsNullOrEmpty(requestedGroup))
+            return await context.ReplyAsync(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd"), cancellationToken, "missing argument");
+        if (range.From is null || range.ToExclusive is null)
+            return await context.ReplyAsync(@"Both from and to dates are required for deletion\.", cancellationToken, "missing date range");
+
+        string groupName = ChatHelper.NormalizeGroupArgument(requestedGroup);
+        try
+        {
+            if (await context.OwnedDatabase.GetGroupAsync(user.Id, groupName, cancellationToken) is null)
+                return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return await context.ReplyAsync(@"You are not authorized to delete this group's traffic data\.", cancellationToken, "permission denied");
+        }
+
+        int removed = await new TrafficDatabase(context.DatabaseOptions).DeleteSsmGroupRangeAsync(groupName, range, cancellationToken);
+        return await context.ReplyAsync(
+            $"Deleted {removed} traffic sample(s) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
+            cancellationToken);
     }
 
     public static async Task<string> GetGroupDataLimitAsync(CommandContext context, CancellationToken cancellationToken = default)
@@ -193,46 +257,63 @@ public static class DataCommands
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
 
-    private static void AppendGroupUsage(StringBuilder builder, BotGroupUsage usage)
+    private static bool TryParseUsageArguments(
+        string? argument,
+        out string? name,
+        out TrafficRange range,
+        out string? error)
     {
-        using var writer = new StringWriter(builder);
-        var records = usage.Members.OrderByDescending(x => x.BytesUsed).ToArray();
-        builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(usage.Group)}*");
-        builder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesUsed))}*");
-        if (usage.BytesRemaining != 0UL)
-            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining))}*");
-        if (usage.DataLimitInBytes != 0UL)
-            builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes))}*");
-
-        if (records.Length == 0)
-            return;
-
-        var nameFieldWidth = Math.Max(6, records.Max(x => x.UserName.Length) + 2);
-        builder.AppendLine("```");
-        bool showRemaining = records.Any(x => x.BytesRemaining != 0UL);
-        if (!showRemaining)
+        name = null;
+        range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
+        error = null;
+        string? from = null;
+        string? to = null;
+        foreach (string token in (argument ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
-            foreach (var record in records)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-            writer.WriteTableBorder(nameFieldWidth, 11);
-        }
-        else
-        {
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
-            foreach (var record in records)
+            if (token.StartsWith("from=", StringComparison.Ordinal))
+                from = token["from=".Length..];
+            else if (token.StartsWith("to=", StringComparison.Ordinal))
+                to = token["to=".Length..];
+            else if (name is null)
+                name = token;
+            else
             {
-                builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                builder.AppendLine(record.BytesRemaining != 0UL
-                    ? $"{InteractionHelper.HumanReadableDataString1024(record.BytesRemaining),16}|"
-                    : $"{string.Empty,16}|");
+                error = "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd.";
+                return false;
             }
-            writer.WriteTableBorder(nameFieldWidth, 11, 16);
         }
-        builder.AppendLine("```");
+
+        if (from is null && to is null)
+            return true;
+        if (!TrafficRange.TryParseDateRange(from, to, out range))
+        {
+            error = "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
+            return false;
+        }
+        return true;
+    }
+
+    private static void AppendCounters(StringBuilder builder, string label, TrafficCounters counters, ulong outlineBytes)
+    {
+        builder.AppendLine($"{label}: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.TotalBytes))}*");
+        builder.AppendLine($"Download: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes))}*");
+        builder.AppendLine($"Upload: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes))}*");
+        builder.AppendLine($"Downlink packets: *{counters.DownlinkPackets}*");
+        builder.AppendLine($"Uplink packets: *{counters.UplinkPackets}*");
+        builder.AppendLine($"TCP sessions: *{counters.TcpSessions}*");
+        builder.AppendLine($"UDP sessions: *{counters.UdpSessions}*");
+        if (outlineBytes != 0UL)
+            builder.AppendLine($"Outline current total: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(outlineBytes))}*");
+    }
+
+    private static string FormatBytes(ulong bytes) =>
+        ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
+
+    private static void WriteTableBorder(StringBuilder builder, params int[] widths)
+    {
+        builder.Append('|');
+        foreach (int width in widths)
+            builder.Append(new string('-', width)).Append('|');
+        builder.AppendLine();
     }
 }

@@ -292,9 +292,16 @@ namespace ShadowsocksUriGenerator.CLI
             return result;
         }
 
-        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, StorageDatabase store, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string group, SortBy? sortBy, string? from, string? to, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var usage = await new GroupDatabase(store.Options).GetDataUsageAsync(group, cancellationToken);
+            if (!TrafficRange.TryParseDateRange(from, to, out var range))
+            {
+                Console.WriteLine("Error: invalid date range. Use --from yyyy-MM-dd and --to yyyy-MM-dd; dates are UTC.");
+                return -1;
+            }
+            var trafficDb = new TrafficDatabase(store.Options);
+            var usage = (await trafficDb.ListGroupUsageAsync(range, cancellationToken))
+                .FirstOrDefault(x => string.Equals(x.Group, group, StringComparison.Ordinal));
             if (usage is null)
             {
                 Console.WriteLine($"Error: group {group} doesn't exist.");
@@ -308,36 +315,43 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],
                 SortBy.NameAscending => [.. records.OrderBy(x => x.UserName)],
                 SortBy.NameDescending => [.. records.OrderByDescending(x => x.UserName)],
-                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.BytesUsed)],
-                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.BytesUsed)],
+                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.TotalBytes)],
+                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.TotalBytes)],
                 SortBy.DataRemainingAscending => [.. records.OrderBy(x => x.BytesRemaining)],
                 SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
                 _ => records,
             };
             int nameWidth = Math.Max(4, records.Select(x => x.UserName.Length).DefaultIfEmpty().Max()) + 2;
             Console.WriteLine($"{"Group",-16}{group,-32}");
-            Console.WriteLine($"{"Data used",-16}{InteractionHelper.HumanReadableDataString1024(usage.BytesUsed),-32}");
+            Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
+            Console.WriteLine($"{"Total",-16}{InteractionHelper.HumanReadableDataString1024(usage.TotalBytes),-32}");
+            Console.WriteLine($"{"Download",-16}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.DownlinkBytes),-32}");
+            Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.UplinkBytes),-32}");
+            if (usage.OutlineBytes != 0UL)
+                Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(usage.OutlineBytes),-32}");
             if (usage.BytesRemaining != 0UL)
                 Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
             if (usage.DataLimitInBytes != 0UL)
                 Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
+            if (records.Count == 0)
+                return 0;
             if (records.All(x => x.BytesRemaining == 0UL))
             {
-                Console.Out.WriteTableBorder(nameWidth, 11);
-                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Data Used",11}|");
-                Console.Out.WriteTableBorder(nameWidth, 11);
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
+                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
                 foreach (var record in records)
-                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|");
-                Console.Out.WriteTableBorder(nameWidth, 11);
+                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|");
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
             }
             else
             {
-                Console.Out.WriteTableBorder(nameWidth, 11, 16);
-                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 16);
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
+                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|{"Data Remaining",16}|");
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
                 foreach (var record in records)
-                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.BytesUsed),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 16);
+                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
+                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
             }
             return 0;
         }

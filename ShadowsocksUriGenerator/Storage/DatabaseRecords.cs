@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace ShadowsocksUriGenerator.Storage;
 
 /// <summary>Stores the schema version and the global change revision.</summary>
@@ -33,12 +35,6 @@ public sealed class UserRecord
 
     /// <summary>Gets or sets the default per-group data limit of the user in bytes.</summary>
     public ulong PerGroupDataLimitInBytes { get; set; }
-
-    /// <summary>
-    /// Gets or sets the total data usage of the user in bytes.
-    /// The value is the sum of all membership records.
-    /// </summary>
-    public ulong BytesUsed { get; set; }
 }
 
 /// <summary>Stores a user's credential and data limit in one group.</summary>
@@ -61,12 +57,6 @@ public sealed class MembershipRecord
     /// Zero means no membership-specific limit is applied.
     /// </summary>
     public ulong DataLimitInBytes { get; set; }
-
-    /// <summary>Gets or sets the data usage of this membership in bytes.</summary>
-    public ulong BytesUsed { get; set; }
-
-    /// <summary>Gets or sets the data remaining for this membership in bytes.</summary>
-    public ulong BytesRemaining { get; set; }
 }
 
 /// <summary>
@@ -92,9 +82,6 @@ public sealed class GroupRecord
 
     /// <summary>Gets or sets the default per-user data limit of the group in bytes.</summary>
     public ulong PerUserDataLimitInBytes { get; set; }
-
-    /// <summary>Gets or sets the total data usage of the group in bytes.</summary>
-    public ulong BytesUsed { get; set; }
 
     /// <summary>Gets or sets the Outline Access Keys Management API URL.</summary>
     public string? OutlineApiUrl { get; set; }
@@ -248,17 +235,25 @@ public sealed class OutlineUsageRecord
     public ulong Bytes { get; set; }
 }
 
-/// <summary>Stores one SSMv1 traffic statistics snapshot for a group.</summary>
-public sealed class SsmStatsRecord
+/// <summary>Stores one SSMv1 traffic statistics sample for a group.</summary>
+public sealed class SsmTrafficSampleRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
+    /// <summary>Gets or sets the sample ID.</summary>
+    public long Id { get; set; }
+
+    /// <summary>Gets or sets the group name.</summary>
     public string GroupName { get; set; } = "";
 
-    /// <summary>Gets or sets the snapshot position. The current snapshot uses -1.</summary>
-    public int Position { get; set; }
+    /// <summary>Gets or sets the sample collection time as Unix milliseconds. Stored as an integer so SQLite can filter it.</summary>
+    public long CollectedAtUnixTimeMilliseconds { get; set; }
 
-    /// <summary>Gets or sets the date of the statistics.</summary>
-    public DateOnly Date { get; set; }
+    /// <summary>Gets or sets when the sample was collected, in UTC.</summary>
+    [NotMapped]
+    public DateTimeOffset CollectedAt
+    {
+        get => DateTimeOffset.FromUnixTimeMilliseconds(CollectedAtUnixTimeMilliseconds);
+        set => CollectedAtUnixTimeMilliseconds = value.ToUnixTimeMilliseconds();
+    }
 
     /// <summary>Gets or sets the number of downlink packets.</summary>
     public ulong DownlinkPackets { get; set; }
@@ -277,19 +272,28 @@ public sealed class SsmStatsRecord
 
     /// <summary>Gets or sets the number of UDP sessions.</summary>
     public ulong UdpSessions { get; set; }
+
+    /// <summary>Gets or sets the per-user portions of this sample.</summary>
+    public List<SsmUserTrafficSampleRecord> Users { get; set; } = [];
 }
 
-/// <summary>Stores one user's portion of an SSMv1 traffic statistics snapshot.</summary>
-public sealed class SsmUserStatsRecord
+/// <summary>Stores one user's portion of an SSMv1 traffic statistics sample.</summary>
+public sealed class SsmUserTrafficSampleRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the user sample ID.</summary>
+    public long Id { get; set; }
 
-    /// <summary>Gets or sets the parent snapshot position. Part of the composite primary key.</summary>
-    public int Position { get; set; }
+    /// <summary>Gets or sets the parent sample ID.</summary>
+    public long SampleId { get; set; }
 
-    /// <summary>Gets or sets the user name. Part of the composite primary key.</summary>
+    /// <summary>Gets or sets the parent sample.</summary>
+    public SsmTrafficSampleRecord Sample { get; set; } = null!;
+
+    /// <summary>Gets or sets the user name reported by SSMv1 at collection time.</summary>
     public string UserName { get; set; } = "";
+
+    /// <summary>Gets or sets the local user ID, if the reported user was known when the sample was collected.</summary>
+    public int? UserId { get; set; }
 
     /// <summary>Gets or sets the number of downlink packets.</summary>
     public ulong DownlinkPackets { get; set; }
@@ -333,6 +337,12 @@ public sealed class SettingsRecord
 
     /// <summary>Gets or sets the maximum number of concurrent API requests per group sync.</summary>
     public int ApiRequestConcurrency { get; set; } = 32;
+
+    /// <summary>
+    /// Gets or sets how many days SSMv1 traffic samples are retained.
+    /// Zero or a negative value keeps samples forever.
+    /// </summary>
+    public int SsmTrafficRetentionDays { get; set; }
 
     /// <summary>Gets or sets the public base URL of the API server.</summary>
     public string ApiServerBaseUrl { get; set; } = "";

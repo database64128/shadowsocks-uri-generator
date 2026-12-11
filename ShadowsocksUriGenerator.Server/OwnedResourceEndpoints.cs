@@ -26,6 +26,25 @@ public sealed record GroupMemberView(
 public sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
 public sealed record GroupSyncRequest(string[]? Groups);
 public sealed record GroupSyncView(string[] Groups, string[] FailedGroups);
+public sealed record SsmTrafficCountersView(
+    ulong DownlinkPackets,
+    ulong DownlinkBytes,
+    ulong UplinkPackets,
+    ulong UplinkBytes,
+    ulong TcpSessions,
+    ulong UdpSessions)
+{
+    public ulong TotalBytes => DownlinkBytes + UplinkBytes;
+}
+public sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
+public sealed record GroupTrafficView(
+    string Group,
+    DateTimeOffset? From,
+    DateTimeOffset? ToExclusive,
+    SsmTrafficCountersView Totals,
+    SsmUserTrafficView[] Users,
+    int SampleCount);
+public sealed record TrafficDeletionView(int RemovedSamples);
 
 public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
@@ -125,6 +144,59 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     public Task<IResult> AddGroupMembers(HttpContext context, string group, GroupMembersRequest request, CancellationToken cancellationToken) =>
         Mutate(context, (db, userId, ct) => db.AddMembersAsync(userId, group, request.Users ?? [], ct), cancellationToken);
 
+    public async Task<IResult> GetGroupTraffic(HttpContext context, string group)
+    {
+        var (user, failure) = await AuthenticateAsync(context);
+        if (failure is not null)
+            return failure;
+        if (!TrafficRange.TryParseDateRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+            return Results.BadRequest("Invalid date range. Use yyyy-MM-dd for from and to; dates are UTC.");
+        try
+        {
+            if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
+                return Results.NotFound();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var traffic = await new TrafficDatabase(databaseOptions).GetSsmGroupAsync(group, range, context.RequestAborted);
+        if (traffic is null)
+            return Results.NotFound();
+        return Results.Ok(new GroupTrafficView(
+            traffic.Group,
+            traffic.Range.From,
+            traffic.Range.ToExclusive,
+            ToView(traffic.Totals),
+            [.. traffic.Users.Select(x => new SsmUserTrafficView(x.UserName, x.UserId, ToView(x.Counters)))],
+            traffic.SampleCount));
+    }
+
+    public async Task<IResult> DeleteGroupTraffic(HttpContext context, string group)
+    {
+        var (user, failure) = await AuthenticateAsync(context);
+        if (failure is not null)
+            return failure;
+        if (!TrafficRange.TryParseDateRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+            return Results.BadRequest("Invalid date range. Use yyyy-MM-dd for from and to; dates are UTC.");
+        if (range.From is null || range.ToExclusive is null)
+            return Results.BadRequest("Both from and to are required.");
+        try
+        {
+            if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
+                return Results.NotFound();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        int removed = await new TrafficDatabase(databaseOptions).DeleteSsmGroupRangeAsync(group, range, context.RequestAborted);
+        LogMutation(context, user.Id, $"deleted {removed} traffic sample(s)");
+        return Results.Ok(new TrafficDeletionView(removed));
+    }
+
     public Task<IResult> RemoveGroupMember(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
         Mutate(context, (db, userId, ct) => db.RemoveMembersAsync(userId, group, [user], ct), cancellationToken);
 
@@ -193,6 +265,14 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             throw;
         }
     }
+
+    private static SsmTrafficCountersView ToView(TrafficCounters counters) => new(
+        counters.DownlinkPackets,
+        counters.DownlinkBytes,
+        counters.UplinkPackets,
+        counters.UplinkBytes,
+        counters.TcpSessions,
+        counters.UdpSessions);
 
     private static bool TryParseGroupType(string? value, out bool isPublic)
     {

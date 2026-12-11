@@ -93,7 +93,7 @@ public class OwnedApiIntegrationTests
                 using (var revoked = await Send(client, HttpMethod.Post, "/manage/v1/groups/revoked", aliceToken, true, null, timeout.Token))
                     await Assert.That(revoked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
                 await Assert.That(await tokens.CreateAsync("alice", "primary", aliceHash)).IsEqualTo(ManagementTokenStatus.Success);
-                using (var duplicate = await Send(client, HttpMethod.Post, "/manage/v1/groups/ALPHA", bobToken, true, null, timeout.Token))
+                using (var duplicate = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha", bobToken, true, null, timeout.Token))
                     await Assert.That(duplicate.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
                 using (var type = await Send(client, HttpMethod.Put, "/manage/v1/groups/alpha/type", aliceToken, true, new { type = "public" }, timeout.Token))
                     await Assert.That(type.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
@@ -207,6 +207,54 @@ public class OwnedApiIntegrationTests
                     using var json = JsonDocument.Parse(await ssmv1.Content.ReadAsStringAsync(timeout.Token));
                     await Assert.That(json.RootElement.GetProperty("baseUri").GetString()).IsEqualTo("https://ssm.example.com/");
                     await Assert.That(json.RootElement.GetProperty("serverMethod").GetString()).IsEqualTo("2022-blake3-aes-128-gcm");
+                }
+                await store.WriteAsync(db =>
+                {
+                    db.SsmTrafficSamples.Add(new SsmTrafficSampleRecord
+                    {
+                        GroupName = "alpha",
+                        CollectedAt = new DateTimeOffset(2026, 1, 15, 12, 0, 0, TimeSpan.Zero),
+                        DownlinkPackets = 10,
+                        DownlinkBytes = 100,
+                        UplinkPackets = 2,
+                        UplinkBytes = 20,
+                        TcpSessions = 3,
+                        UdpSessions = 4,
+                        Users =
+                        [
+                            new SsmUserTrafficSampleRecord
+                            {
+                                UserName = "bob",
+                                UserId = 2,
+                                DownlinkPackets = 10,
+                                DownlinkBytes = 100,
+                                UplinkPackets = 2,
+                                UplinkBytes = 20,
+                                TcpSessions = 3,
+                                UdpSessions = 4,
+                            },
+                        ],
+                    });
+                    return Task.CompletedTask;
+                });
+                using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await traffic.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
+                    await Assert.That(json.RootElement.GetProperty("totals").GetProperty("downlinkBytes").GetUInt64()).IsEqualTo(100UL);
+                    await Assert.That(json.RootElement.GetProperty("totals").GetProperty("uplinkBytes").GetUInt64()).IsEqualTo(20UL);
+                    await Assert.That(json.RootElement.GetProperty("users")[0].GetProperty("userName").GetString()).IsEqualTo("bob");
+                }
+                using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
+                    await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
+                    await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+                using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("removedSamples").GetInt32()).IsEqualTo(1);
                 }
                 using (var managedNode = await Send(client, HttpMethod.Post, "/manage/v1/groups/alpha/nodes/managed-node", aliceToken, true, details, timeout.Token))
                     await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);

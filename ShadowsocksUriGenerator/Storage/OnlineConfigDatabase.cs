@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -39,18 +39,23 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         var users = await db.Users.AsNoTracking()
             .Where(x => x.DeliverySecret == deliverySecret)
             .Take(2)
-            .Select(x => new UserRecordView(x.Name, x.Id, x.DataLimitInBytes, x.PerGroupDataLimitInBytes, x.BytesUsed))
+            .Select(x => new UserRecordView(x.Name, x.Id, x.DataLimitInBytes, x.PerGroupDataLimitInBytes))
             .ToArrayAsync(cancellationToken);
         if (users.Length != 1)
             return new(OnlineConfigLookupStatus.UserNotFound);
         var userRow = users[0];
+        ulong bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(userRow.Id, userRow.Name, cancellationToken);
+        var onlineConfigUser = new OnlineConfigUser(
+            userRow.Id,
+            bytesUsed,
+            userRow.DataLimitInBytes > bytesUsed ? userRow.DataLimitInBytes - bytesUsed : 0UL);
 
         var requestedGroups = groups.Distinct(StringComparer.Ordinal).ToArray();
         if (requestedGroups.Length > 0)
         {
             int found = await db.Groups.AsNoTracking().CountAsync(x => requestedGroups.Contains(x.Name), cancellationToken);
             if (found != requestedGroups.Length)
-                return new(OnlineConfigLookupStatus.InvalidGroup, userRow.Name, CreateUser(userRow));
+                return new(OnlineConfigLookupStatus.InvalidGroup, userRow.Name, onlineConfigUser);
         }
 
         int[] groupOwnerIds = [];
@@ -58,7 +63,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         {
             var resolved = await ResolveUserIdsAsync(db, groupOwners, cancellationToken);
             if (resolved is null)
-                return new(OnlineConfigLookupStatus.InvalidGroupOwner, userRow.Name, CreateUser(userRow));
+                return new(OnlineConfigLookupStatus.InvalidGroupOwner, userRow.Name, onlineConfigUser);
             groupOwnerIds = resolved;
         }
 
@@ -67,7 +72,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         {
             var resolved = await ResolveUserIdsAsync(db, nodeOwners, cancellationToken);
             if (resolved is null)
-                return new(OnlineConfigLookupStatus.InvalidNodeOwner, userRow.Name, CreateUser(userRow));
+                return new(OnlineConfigLookupStatus.InvalidNodeOwner, userRow.Name, onlineConfigUser);
             nodeOwnerIds = resolved;
         }
 
@@ -83,7 +88,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             .Select(x => new { x.Membership.GroupName, x.Membership.Method, x.Membership.Password, x.Group.OwnerUserId })
             .ToArrayAsync(cancellationToken);
         if (membershipRows.Length == 0)
-            return new(OnlineConfigLookupStatus.Success, userRow.Name, CreateUser(userRow), []);
+            return new(OnlineConfigLookupStatus.Success, userRow.Name, onlineConfigUser, []);
 
         var groupNames = membershipRows.Select(x => x.GroupName).ToArray();
         var nodesQuery = db.Nodes.AsNoTracking().Where(x => groupNames.Contains(x.GroupName) && !x.Deactivated);
@@ -120,7 +125,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             valuesByNode.TryGetValue((node.GroupName, node.Name), out var values);
             var identityPsks = values?.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
             var nodeTags = values?.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
-            if (tags.Count > 0 && tags.Any(tag => !nodeTags.Contains(tag, StringComparer.OrdinalIgnoreCase)))
+            if (tags.Count > 0 && tags.Any(tag => !nodeTags.Contains(tag, StringComparer.Ordinal)))
                 continue;
 
             if (!membershipByGroup.TryGetValue(node.GroupName, out var membership))
@@ -145,13 +150,8 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             });
         }
 
-        return new(OnlineConfigLookupStatus.Success, userRow.Name, CreateUser(userRow), servers);
+        return new(OnlineConfigLookupStatus.Success, userRow.Name, onlineConfigUser, servers);
     }
-
-    private static OnlineConfigUser CreateUser(UserRecordView row) => new(
-        row.Id,
-        row.BytesUsed,
-        row.DataLimitInBytes > row.BytesUsed ? row.DataLimitInBytes - row.BytesUsed : 0UL);
 
     private static async Task<int[]?> ResolveUserIdsAsync(StorageContext db, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
@@ -163,7 +163,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         return rows.Length == distinct.Length ? rows.Select(x => x.Id).ToArray() : null;
     }
 
-    private sealed record UserRecordView(string Name, int Id, ulong DataLimitInBytes, ulong PerGroupDataLimitInBytes, ulong BytesUsed);
+    private sealed record UserRecordView(string Name, int Id, ulong DataLimitInBytes, ulong PerGroupDataLimitInBytes);
 
     private sealed record NodeRow(
         string GroupName,
