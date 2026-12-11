@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;
@@ -48,12 +48,12 @@ public class TelegramCommandTests
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
             db.Groups.AddRange(
-                new GroupRecord { Name = "shared", IsPublic = true },
-                new GroupRecord { Name = "aliceTeam", OwnerUserId = 1 },
-                new GroupRecord { Name = "bobTeam", OwnerUserId = 2 });
+                new GroupRecord { Id = 1, Name = "shared", IsPublic = true },
+                new GroupRecord { Id = 2, Name = "aliceTeam", OwnerUserId = 1 },
+                new GroupRecord { Id = 3, Name = "bobTeam", OwnerUserId = 2 });
             db.Memberships.AddRange(
-                new MembershipRecord { UserName = "alice", GroupName = "aliceTeam" },
-                new MembershipRecord { UserName = "bob", GroupName = "bobTeam" });
+                new MembershipRecord { UserName = "alice", GroupId = 2 },
+                new MembershipRecord { UserName = "bob", GroupId = 3 });
             db.BotSettings.Add(new BotSettingsRecord { Id = 1, UsersCanSeeAllUsers = true });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
@@ -86,6 +86,45 @@ public class TelegramCommandTests
         await Assert.That(responses.Replies[1]).Contains("alice");
         await Assert.That(responses.Replies[1]).Contains("bob");
         await Assert.That(responses.Replies[1]).DoesNotContain("Associated Groups");
+    }
+
+    [Test]
+    public async Task ReportEscapesParenthesesForMarkdownV2()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(db =>
+        {
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+            db.BotSettings.Add(new BotSettingsRecord
+            {
+                Id = 1,
+                UsersCanSeeAllUsers = true,
+                UsersCanSeeAllGroups = true,
+                UsersCanSeeGroupDataUsage = true,
+            });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
+            return Task.CompletedTask;
+        });
+        await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var updates = Channel.CreateUnbounded<Update>();
+        updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = "/report" },
+        });
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(1);
+        await Assert.That(responses.Replies[0]).Contains(@"In the last 30 days \(UTC\):");
+        await Assert.That(responses.Replies[0]).DoesNotContain("(UTC)");
     }
 
     [Test]
@@ -155,8 +194,9 @@ public class TelegramCommandTests
         await Assert.That(node!.Host).IsEqualTo("example.com");
         await Assert.That(node.Port).IsEqualTo(8390);
         await Assert.That(node.Deactivated).IsTrue();
+        var myGroup = await store.FindGroupAsync("My group");
         var values = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-            .Where(x => x.GroupName == "My group" && x.NodeName == "n2")
+            .Where(x => x.GroupId == myGroup!.Id && x.NodeName == "n2")
             .ToArrayAsync());
         await Assert.That(values.Count(x => !x.IsIdentityPsk)).IsEqualTo(2);
         await Assert.That(values.Count(x => x.IsIdentityPsk)).IsEqualTo(1);

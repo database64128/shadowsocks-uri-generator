@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 using System.Buffers.Text;
 
@@ -38,8 +38,44 @@ public class IdentityMigrationTests
             CREATE INDEX IX_Users_Uuid ON Users(Uuid);
             INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
             CREATE TABLE Memberships (UserName TEXT NOT NULL, GroupName TEXT NOT NULL, Method TEXT NOT NULL, Password TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL, BytesRemaining TEXT NOT NULL, PRIMARY KEY(UserName, GroupName));
-            CREATE TABLE Groups (Name TEXT PRIMARY KEY, OwnerUuid TEXT);
-            CREATE TABLE Nodes (GroupName TEXT, Name TEXT, OwnerUuid TEXT, PRIMARY KEY(GroupName, Name));
+            CREATE TABLE Groups (
+                Name TEXT PRIMARY KEY,
+                OwnerUuid TEXT,
+                DataLimitInBytes TEXT NOT NULL DEFAULT '0',
+                PerUserDataLimitInBytes TEXT NOT NULL DEFAULT '0',
+                BytesUsed TEXT NOT NULL DEFAULT '0',
+                OutlineApiUrl TEXT NULL,
+                OutlineCertSha256 TEXT NULL,
+                HasOutlineServerInfo INTEGER NOT NULL DEFAULT 0,
+                OutlineName TEXT NULL,
+                OutlineServerId TEXT NULL,
+                OutlineMetricsEnabled INTEGER NOT NULL DEFAULT 0,
+                OutlineCreatedTimestamp TEXT NOT NULL DEFAULT '',
+                OutlineVersion TEXT NULL,
+                OutlineAccessKeyDataLimit TEXT NULL,
+                OutlinePortForNewAccessKeys INTEGER NOT NULL DEFAULT 0,
+                OutlineHostnameForAccessKeys TEXT NULL,
+                HasOutlineAccessKeys INTEGER NOT NULL DEFAULT 0,
+                HasOutlineDataUsage INTEGER NOT NULL DEFAULT 0,
+                SsmBaseUri TEXT NULL,
+                SsmServerMethod TEXT NULL,
+                SsmServerName TEXT NULL,
+                SsmApiVersion TEXT NULL
+            );
+            CREATE TABLE Nodes (
+                GroupName TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Uuid TEXT NOT NULL DEFAULT '',
+                Host TEXT NOT NULL DEFAULT '',
+                Port INTEGER NOT NULL DEFAULT 0,
+                Plugin TEXT NULL,
+                PluginVersion TEXT NULL,
+                PluginOpts TEXT NULL,
+                PluginArguments TEXT NULL,
+                Deactivated INTEGER NOT NULL DEFAULT 0,
+                OwnerUuid TEXT NULL,
+                PRIMARY KEY(GroupName, Name)
+            );
             CREATE TABLE BotAssociations (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
             CREATE TABLE ManagementTokens (UserUuid TEXT NOT NULL, Name TEXT NOT NULL, Hash TEXT NOT NULL, PRIMARY KEY(UserUuid, Name));
@@ -48,7 +84,7 @@ public class IdentityMigrationTests
             INSERT INTO ManagementTokens VALUES ('legacy-secret', 'phone', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
             """;
         await command.ExecuteNonQueryAsync();
-        command.CommandText = "INSERT INTO Users VALUES ('bob', $secret, '0', '0', '0'); INSERT INTO Groups VALUES ('alpha', $owner); INSERT INTO Nodes VALUES ('alpha', 'node', $owner);";
+        command.CommandText = "INSERT INTO Users VALUES ('bob', $secret, '0', '0', '0'); INSERT INTO Groups (Name, OwnerUuid) VALUES ('alpha', $owner); INSERT INTO Nodes (GroupName, Name, OwnerUuid) VALUES ('alpha', 'node', $owner);";
         command.Parameters.AddWithValue("$secret", secondSecret);
         command.Parameters.AddWithValue("$owner", owner);
         await command.ExecuteNonQueryAsync();

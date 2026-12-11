@@ -34,17 +34,24 @@ internal static class NewDatabaseWriter
                         DataLimitInBytes = user.DataLimitInBytes,
                         PerGroupDataLimitInBytes = user.PerGroupDataLimitInBytes,
                     });
+                var groupIdsByName = new Dictionary<string, int>(nodes.Groups.Count, StringComparer.Ordinal);
+                int nextGroupId = 1;
                 foreach (var (name, group) in nodes.Groups)
-                    db.Groups.Add(ToGroupRecord(name, group));
+                {
+                    int groupId = nextGroupId++;
+                    groupIdsByName.Add(name, groupId);
+                    db.Groups.Add(ToGroupRecord(groupId, name, group));
+                }
+                revision.NextGroupId = nextGroupId;
                 await db.SaveChangesAsync(token);
 
                 foreach (var (name, user) in users.Users)
                     foreach (var (groupName, membership) in user.Memberships)
-                        if (nodes.Groups.ContainsKey(groupName))
+                        if (groupIdsByName.TryGetValue(groupName, out int groupId))
                             db.Memberships.Add(new MembershipRecord
                             {
                                 UserName = name,
-                                GroupName = groupName,
+                                GroupId = groupId,
                                 Method = membership.Method,
                                 Password = membership.Password,
                                 DataLimitInBytes = membership.DataLimitInBytes,
@@ -53,11 +60,12 @@ internal static class NewDatabaseWriter
                 var userIdsByName = users.Users.ToDictionary(x => x.Key, x => x.Value.Id, StringComparer.Ordinal);
                 foreach (var (groupName, group) in nodes.Groups)
                 {
+                    int groupId = groupIdsByName[groupName];
                     foreach (var (nodeName, node) in group.Nodes)
                     {
                         db.Nodes.Add(new NodeRecord
                         {
-                            GroupName = groupName,
+                            GroupId = groupId,
                             Name = nodeName,
                             Uuid = node.Uuid,
                             Host = node.Host,
@@ -70,9 +78,9 @@ internal static class NewDatabaseWriter
                             OwnerUserId = node.OwnerId,
                         });
                         for (int i = 0; i < node.Tags.Count; i++)
-                            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, Position = i, Value = node.Tags[i] });
+                            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, Position = i, Value = node.Tags[i] });
                         for (int i = 0; i < node.IdentityPSKs.Count; i++)
-                            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
+                            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
                     }
 
                     if (group.OutlineAccessKeys is { } keys)
@@ -81,7 +89,7 @@ internal static class NewDatabaseWriter
                             var key = keys[i];
                             db.OutlineKeys.Add(new OutlineKeyRecord
                             {
-                                GroupName = groupName,
+                                GroupId = groupId,
                                 Position = i,
                                 Id = key.Id,
                                 Name = key.Name,
@@ -94,13 +102,13 @@ internal static class NewDatabaseWriter
                         }
                     if (group.OutlineDataUsage is { } usage)
                         foreach (var (keyId, bytes) in usage.BytesTransferredByUserId)
-                            db.OutlineUsage.Add(new OutlineUsageRecord { GroupName = groupName, KeyId = keyId, Bytes = bytes });
+                            db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = groupId, KeyId = keyId, Bytes = bytes });
 
                     if (group.SSMv1Server is { } ssm)
                     {
-                        AddStats(db, groupName, ssm.CurrentStats, userIdsByName);
+                        AddStats(db, groupId, ssm.CurrentStats, userIdsByName);
                         foreach (var stats in ssm.HistoricalStats)
-                            AddStats(db, groupName, stats, userIdsByName);
+                            AddStats(db, groupId, stats, userIdsByName);
                     }
                 }
 
@@ -138,12 +146,13 @@ internal static class NewDatabaseWriter
         }
     }
 
-    private static GroupRecord ToGroupRecord(string name, LegacyGroupDocument group)
+    private static GroupRecord ToGroupRecord(int id, string name, LegacyGroupDocument group)
     {
         var info = group.OutlineServerInfo;
         var ssm = group.SSMv1Server;
         return new()
         {
+            Id = id,
             Name = name,
             OwnerUserId = group.OwnerId,
             IsPublic = group.IsPublic,
@@ -171,13 +180,13 @@ internal static class NewDatabaseWriter
 
     private static void AddStats(
         StorageContext db,
-        string groupName,
+        int groupId,
         LegacySsmStats stats,
         IReadOnlyDictionary<string, int> userIdsByName)
     {
         var sample = new SsmTrafficSampleRecord
         {
-            GroupName = groupName,
+            GroupId = groupId,
             CollectedAt = new DateTimeOffset(stats.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
             DownlinkPackets = stats.GroupStats.DownlinkPackets,
             DownlinkBytes = stats.GroupStats.DownlinkBytes,

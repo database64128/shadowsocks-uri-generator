@@ -143,7 +143,7 @@ internal sealed class LegacyNodesDocument
             foreach (var node in Groups.Values.SelectMany(x => x.Nodes.Values))
             {
                 if (string.IsNullOrEmpty(node.Uuid))
-                    node.Uuid = Guid.NewGuid().ToString();
+                    node.Uuid = Guid.CreateVersion7().ToString();
                 if (string.IsNullOrEmpty(node.Plugin))
                     node.Plugin = null;
                 if (string.IsNullOrEmpty(node.PluginOpts))

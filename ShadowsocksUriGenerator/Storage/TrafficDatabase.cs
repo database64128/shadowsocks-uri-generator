@@ -242,10 +242,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        if (!await db.Groups.AsNoTracking().AnyAsync(x => x.Name == group, cancellationToken))
+        int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
+        if (groupId is null)
             return null;
 
-        var sampleQuery = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => x.GroupName == group), range);
+        var sampleQuery = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => x.GroupId == groupId), range);
         var samples = await sampleQuery
             .Select(x => new
             {
@@ -341,20 +342,30 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         var groups = await db.Groups.AsNoTracking()
             .OrderBy(x => x.Name)
-            .Select(x => new { x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
+            .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
             .ToArrayAsync(cancellationToken);
         if (groups.Length == 0)
             return [];
+        var groupNamesById = groups.ToDictionary(x => x.Id, x => x.Name);
 
-        var memberships = await db.Memberships.AsNoTracking()
+        var membershipRows = await db.Memberships.AsNoTracking()
             .OrderBy(x => x.UserName)
-            .Select(x => new { x.UserName, x.GroupName, x.DataLimitInBytes })
+            .Select(x => new { x.UserName, x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
-        var outlineKeys = await db.OutlineKeys.AsNoTracking()
-            .Select(x => new { x.GroupName, x.Id, x.Name, x.DataLimit })
+        var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
+            .Select(x => new { x.GroupId, x.Id, x.Name, x.DataLimit })
             .ToArrayAsync(cancellationToken);
-        var outlineUsage = await db.OutlineUsage.AsNoTracking()
-            .ToDictionaryAsync(x => (x.GroupName, x.KeyId), x => x.Bytes, cancellationToken);
+        var outlineUsageRows = await db.OutlineUsage.AsNoTracking().ToArrayAsync(cancellationToken);
+
+        var memberships = membershipRows
+            .Select(x => new { x.UserName, GroupName = groupNamesById[x.GroupId], x.DataLimitInBytes })
+            .ToArray();
+        var outlineKeys = outlineKeyRows
+            .Select(x => new { GroupName = groupNamesById[x.GroupId], x.Id, x.Name, x.DataLimit })
+            .ToArray();
+        var outlineUsage = outlineUsageRows.ToDictionary(
+            x => (GroupName: groupNamesById[x.GroupId], x.KeyId),
+            x => x.Bytes);
 
         var periodSamples = await SampleRows(db, range, cancellationToken);
         var lifetimeSamples = range.From is null && range.ToExclusive is null
@@ -440,33 +451,33 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         var memberships = await db.Memberships.AsNoTracking()
             .Where(x => x.UserName == userName)
-            .OrderBy(x => x.GroupName)
-            .Select(x => new { x.GroupName, x.DataLimitInBytes })
+            .OrderBy(x => x.GroupId)
+            .Select(x => new { x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
         if (memberships.Length == 0)
             return [];
 
-        var groupNames = memberships.Select(x => x.GroupName).ToArray();
+        int[] groupIds = [.. memberships.Select(x => x.GroupId).Distinct()];
         var groups = await db.Groups.AsNoTracking()
-            .Where(x => groupNames.Contains(x.Name))
-            .Select(x => new { x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
-            .ToDictionaryAsync(x => x.Name, x => x, StringComparer.Ordinal, cancellationToken);
-        var outlineKeys = await db.OutlineKeys.AsNoTracking()
-            .Where(x => groupNames.Contains(x.GroupName) && x.Name == userName)
-            .Select(x => new { x.GroupName, x.Id })
+            .Where(x => groupIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
+            .ToDictionaryAsync(x => x.Id, x => x, cancellationToken);
+        var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
+            .Where(x => groupIds.Contains(x.GroupId) && x.Name == userName)
+            .Select(x => new { x.GroupId, x.Id })
             .ToArrayAsync(cancellationToken);
-        var keyIds = outlineKeys
-            .Select(x => (x.GroupName, KeyId: ParseKeyId(x.Id)))
+        var keyIds = outlineKeyRows
+            .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
             .Where(x => x.KeyId > 0)
             .ToArray();
-        var outlineUsage = await db.OutlineUsage.AsNoTracking()
-            .Where(x => groupNames.Contains(x.GroupName))
-            .Select(x => new { x.GroupName, x.KeyId, x.Bytes })
+        var outlineUsageRows = await db.OutlineUsage.AsNoTracking()
+            .Where(x => groupIds.Contains(x.GroupId))
+            .Select(x => new { x.GroupId, x.KeyId, x.Bytes })
             .ToArrayAsync(cancellationToken);
-        var outlineByGroup = outlineUsage
-            .Where(x => keyIds.Contains((x.GroupName, x.KeyId)))
-            .GroupBy(x => x.GroupName, StringComparer.Ordinal)
-            .ToDictionary(x => x.Key, x => x.Aggregate(0UL, (sum, row) => sum + row.Bytes), StringComparer.Ordinal);
+        var outlineByGroup = outlineUsageRows
+            .Where(x => keyIds.Contains((x.GroupId, x.KeyId)))
+            .GroupBy(x => x.GroupId)
+            .ToDictionary(x => x.Key, x => x.Aggregate(0UL, (sum, row) => sum + row.Bytes));
 
         var period = (await GetSsmUserAsync(userId, userName, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
@@ -477,18 +488,17 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
         return [.. memberships.Select(membership =>
         {
-            var group = groups.GetValueOrDefault(membership.GroupName);
-            if (group is null)
+            if (!groups.TryGetValue(membership.GroupId, out var group))
                 return null;
-            var periodCounters = period.GetValueOrDefault(membership.GroupName);
-            ulong lifetimeBytes = lifetimeRange.GetValueOrDefault(membership.GroupName).TotalBytes;
-            ulong outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupName);
+            var periodCounters = period.GetValueOrDefault(group.Name);
+            ulong lifetimeBytes = lifetimeRange.GetValueOrDefault(group.Name).TotalBytes;
+            ulong outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupId);
             ulong limit = membership.DataLimitInBytes > 0
                 ? membership.DataLimitInBytes
                 : group.PerUserDataLimitInBytes;
             ulong used = lifetimeBytes + outlineBytes;
             return new TrafficUserGroupUsage(
-                membership.GroupName,
+                group.Name,
                 periodCounters,
                 outlineBytes,
                 limit,
@@ -507,23 +517,23 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .Aggregate(0UL, (sum, row) => sum + row.DownlinkBytes + row.UplinkBytes);
         var groups = await db.Memberships.AsNoTracking()
             .Where(x => x.UserName == userName)
-            .Select(x => x.GroupName)
+            .Select(x => x.GroupId)
             .ToArrayAsync(cancellationToken);
         if (groups.Length == 0)
             return ssmBytes;
         var keyIds = await db.OutlineKeys.AsNoTracking()
-            .Where(x => groups.Contains(x.GroupName) && x.Name == userName)
-            .Select(x => new { x.GroupName, x.Id })
+            .Where(x => groups.Contains(x.GroupId) && x.Name == userName)
+            .Select(x => new { x.GroupId, x.Id })
             .ToArrayAsync(cancellationToken);
         var parsed = keyIds
-            .Select(x => (x.GroupName, KeyId: ParseKeyId(x.Id)))
+            .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
             .Where(x => x.KeyId > 0)
             .ToArray();
         var outlineBytes = (await db.OutlineUsage.AsNoTracking()
-            .Where(x => groups.Contains(x.GroupName))
-            .Select(x => new { x.GroupName, x.KeyId, x.Bytes })
+            .Where(x => groups.Contains(x.GroupId))
+            .Select(x => new { x.GroupId, x.KeyId, x.Bytes })
             .ToArrayAsync(cancellationToken))
-            .Where(x => parsed.Contains((x.GroupName, x.KeyId)))
+            .Where(x => parsed.Contains((x.GroupId, x.KeyId)))
             .Aggregate(0UL, (sum, row) => sum + row.Bytes);
         return ssmBytes + outlineBytes;
     }
@@ -532,8 +542,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     public async Task<ulong> GetOutlineGroupBytesAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
+        if (groupId is null)
+            return 0;
         var rows = await db.OutlineUsage.AsNoTracking()
-            .Where(x => x.GroupName == group)
+            .Where(x => x.GroupId == groupId)
             .Select(x => x.Bytes)
             .ToArrayAsync(cancellationToken);
         return rows.Aggregate(0UL, (sum, bytes) => sum + bytes);
@@ -546,8 +559,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
+        if (groupId is null)
+            return 0;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var sampleQuery = ApplyRange(db.SsmTrafficSamples.Where(x => x.GroupName == group), range);
+        var sampleQuery = ApplyRange(db.SsmTrafficSamples.Where(x => x.GroupId == groupId), range);
         int removed = await sampleQuery.CountAsync(cancellationToken);
         if (removed == 0)
             return 0;
@@ -565,13 +581,13 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     /// <summary>Deletes SSMv1 samples for a group older than a cutoff. The caller owns the transaction.</summary>
     public static async Task<int> DeleteSsmSamplesBeforeAsync(
         StorageContext db,
-        string group,
+        int groupId,
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)
     {
         long cutoffMilliseconds = cutoff.ToUnixTimeMilliseconds();
         var sampleQuery = db.SsmTrafficSamples
-            .Where(x => x.GroupName == group && x.CollectedAtUnixTimeMilliseconds < cutoffMilliseconds);
+            .Where(x => x.GroupId == groupId && x.CollectedAtUnixTimeMilliseconds < cutoffMilliseconds);
         int removed = await sampleQuery.CountAsync(cancellationToken);
         if (removed == 0)
             return 0;
@@ -598,11 +614,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
         return from sample in db.SsmUserTrafficSamples.AsNoTracking()
                join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
+               join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
                where sample.UserId == userId || (sample.UserId == null && sample.UserName == userName)
                where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
                where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
                select new UserSampleRow(
-                   parent.GroupName,
+                   g.Name,
                    parent.CollectedAtUnixTimeMilliseconds,
                    sample.UserName,
                    sample.UserId,
@@ -617,15 +634,16 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     private static async Task<GroupSampleRow[]> SampleRows(StorageContext db, TrafficRange range, CancellationToken cancellationToken)
     {
         var query = ApplyRange(db.SsmTrafficSamples.AsNoTracking(), range);
-        return await query
-            .Select(x => new GroupSampleRow(
-                x.GroupName,
-                x.DownlinkPackets,
-                x.DownlinkBytes,
-                x.UplinkPackets,
-                x.UplinkBytes,
-                x.TcpSessions,
-                x.UdpSessions))
+        return await (from sample in query
+                      join g in db.Groups.AsNoTracking() on sample.GroupId equals g.Id
+                      select new GroupSampleRow(
+                          g.Name,
+                          sample.DownlinkPackets,
+                          sample.DownlinkBytes,
+                          sample.UplinkPackets,
+                          sample.UplinkBytes,
+                          sample.TcpSessions,
+                          sample.UdpSessions))
             .ToArrayAsync(cancellationToken);
     }
 
@@ -635,10 +653,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
         var query = from sample in db.SsmUserTrafficSamples.AsNoTracking()
                     join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
+                    join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
                     where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
                     where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
                     select new UserSampleRow(
-                        parent.GroupName,
+                        g.Name,
                         parent.CollectedAtUnixTimeMilliseconds,
                         sample.UserName,
                         sample.UserId,

@@ -16,12 +16,12 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
-                    Sample("alpha", new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero), 10, 100, 1, 10, 2, 3, 50, 5, 1, 5),
-                    Sample("alpha", new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero), 20, 200, 2, 20, 3, 4, 150, 15, 2, 6),
-                    Sample("alpha", new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero), 40, 400, 4, 40, 5, 6, 300, 30, 3, 7));
+                    Sample(1, new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero), 10, 100, 1, 10, 2, 3, 50, 5, 1, 5),
+                    Sample(1, new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero), 20, 200, 2, 20, 3, 4, 150, 15, 2, 6),
+                    Sample(1, new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero), 40, 400, 4, 40, 5, 6, 300, 30, 3, 7));
                 db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
@@ -62,11 +62,11 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
                 db.SsmTrafficSamples.AddRange(
-                    Sample("alpha", new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
-                    Sample("alpha", new DateTimeOffset(2026, 1, 10, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
-                    Sample("alpha", new DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1));
+                    Sample(1, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
+                    Sample(1, new DateTimeOffset(2026, 1, 10, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
+                    Sample(1, new DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1));
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
@@ -75,7 +75,7 @@ public class TrafficDatabaseTests
             {
                 removed = await TrafficDatabase.DeleteSsmSamplesBeforeAsync(
                     db,
-                    "alpha",
+                    1,
                     new DateTimeOffset(2026, 1, 15, 0, 0, 0, TimeSpan.Zero));
             });
             await Assert.That(removed).IsEqualTo(2);
@@ -99,7 +99,7 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
             await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False"))
@@ -133,6 +133,8 @@ public class TrafficDatabaseTests
                     );
                     INSERT INTO SsmStats VALUES ('alpha', -1, '2026-01-02', '10', '100', '2', '20', '3', '4');
                     INSERT INTO SsmUserStats VALUES ('alpha', -1, 'alice', '10', '100', '2', '20', '3', '4');
+                    DROP TABLE SsmUserTrafficSamples;
+                    DROP TABLE SsmTrafficSamples;
                     UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1;
                     """;
                 await command.ExecuteNonQueryAsync();
@@ -220,11 +222,11 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
-                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
-                    Sample("alpha", new DateTimeOffset(2026, 1, 20, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
+                    Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
+                    Sample(1, new DateTimeOffset(2026, 1, 20, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
             await Assert.That(TrafficRange.TryParseDateRange("2026-01-01", "2026-01-10", out var range)).IsTrue();
@@ -261,7 +263,7 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
             await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False"))
@@ -286,7 +288,7 @@ public class TrafficDatabaseTests
             }
 
             await store.UpgradeAsync();
-            await Assert.That(await store.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(7);
+            await Assert.That(await store.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(8);
             await Assert.That(await store.ReadAsync(db => db.SsmTrafficSamples.CountAsync())).IsEqualTo(0);
             await Assert.That(await store.ReadAsync(async db => (await db.Settings.SingleAsync()).SsmTrafficRetentionDays)).IsEqualTo(0);
 
@@ -344,11 +346,11 @@ public class TrafficDatabaseTests
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                db.Groups.Add(new GroupRecord { Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "alpha" });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
-                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
-                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
+                    Sample(1, new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
+                    Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
             var trafficDb = new TrafficDatabase(store.Options);
@@ -371,7 +373,7 @@ public class TrafficDatabaseTests
     }
 
     private static SsmTrafficSampleRecord Sample(
-        string group,
+        int groupId,
         DateTimeOffset collectedAt,
         ulong downlinkPackets,
         ulong downlinkBytes,
@@ -386,7 +388,7 @@ public class TrafficDatabaseTests
     {
         var sample = new SsmTrafficSampleRecord
         {
-            GroupName = group,
+            GroupId = groupId,
             CollectedAt = collectedAt,
             DownlinkPackets = downlinkPackets,
             DownlinkBytes = downlinkBytes,

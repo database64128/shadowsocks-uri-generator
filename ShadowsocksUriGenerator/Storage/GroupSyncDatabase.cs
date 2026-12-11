@@ -22,31 +22,49 @@ public sealed record PasswordRotationReport(
 /// </summary>
 public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 {
-    public async Task<IReadOnlyList<string>> ListGroupNamesAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        return await db.Groups.AsNoTracking().Select(x => x.Name).ToListAsync(cancellationToken);
-    }
-
     public async Task<OwnedGroupSyncOutcome> SyncForUserAsync(int userId, IReadOnlyList<string>? requestedGroups, bool pull, CancellationToken cancellationToken = default)
     {
-        var (resolution, groupNames) = await ResolveGroupNamesAsync(userId, requestedGroups, cancellationToken);
+        var (resolution, groups) = await ResolveGroupsAsync(userId, requestedGroups, cancellationToken);
         if (resolution != OwnedResourceResult.Success)
             return new(resolution, null);
-        if (groupNames.Count == 0)
+        if (groups.Count == 0)
             return new(OwnedResourceResult.Success, new GroupSyncReport([], []));
-        return new(OwnedResourceResult.Success, await SyncAsync(groupNames, pull, cancellationToken));
+        return new(OwnedResourceResult.Success, await SyncTargetsAsync(groups, pull, cancellationToken));
     }
 
     public async Task<GroupSyncReport> SyncAllAsync(bool pull, CancellationToken cancellationToken = default)
     {
-        var groups = await ListGroupNamesAsync(cancellationToken);
-        return await SyncAsync(groups, pull, cancellationToken);
+        await using var db = new StorageContext(options);
+        GroupRecord[] groups = await db.Groups.AsNoTracking().OrderBy(x => x.Name).ToArrayAsync(cancellationToken);
+        return await SyncTargetsAsync(groups, pull, cancellationToken);
     }
 
     public async Task<GroupSyncReport> SyncAsync(IReadOnlyList<string> groups, bool pull, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(groups);
+        if (groups.Count == 0)
+            return new([], []);
+        await using var db = new StorageContext(options);
+        string[] names = [.. groups.Distinct(StringComparer.Ordinal)];
+        GroupRecord[] found = await db.Groups.AsNoTracking()
+            .Where(x => names.Contains(x.Name))
+            .ToArrayAsync(cancellationToken);
+        var report = await SyncTargetsAsync(found, pull, cancellationToken);
+        var foundNames = found.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+        string[] missing = [.. names.Where(name => !foundNames.Contains(name))];
+        if (missing.Length == 0)
+            return report;
+        var errors = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (report.Errors is { } existingErrors)
+            foreach (var (name, message) in existingErrors)
+                errors[name] = message;
+        foreach (string name in missing)
+            errors[name] = "Group not found";
+        return new(report.Groups, [.. report.FailedGroups, .. missing], errors);
+    }
+
+    private async Task<GroupSyncReport> SyncTargetsAsync(IReadOnlyList<GroupRecord> groups, bool pull, CancellationToken cancellationToken)
+    {
         if (groups.Count == 0)
             return new([], []);
 
@@ -57,26 +75,26 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             .SingleAsync(cancellationToken);
         int concurrency = settings.ApiRequestConcurrency;
         if (concurrency <= 0)
-            throw new ArgumentOutOfRangeException(nameof(concurrency), "API request concurrency must be greater than zero.");
+            throw new InvalidOperationException("API request concurrency must be greater than zero.");
 
-        string[] groupNames = [.. groups.Distinct(StringComparer.Ordinal)];
+        GroupRecord[] targets = [.. groups.DistinctBy(x => x.Id)];
         var failures = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         using var httpClient = new HttpClient();
         await Parallel.ForEachAsync(
-            groupNames,
+            targets,
             new ParallelOptions
             {
                 CancellationToken = cancellationToken,
-                MaxDegreeOfParallelism = Math.Min(concurrency, groupNames.Length),
+                MaxDegreeOfParallelism = Math.Min(concurrency, targets.Length),
             },
-            async (groupName, token) =>
+            async (group, token) =>
             {
                 try
                 {
                     if (pull)
-                        await PullGroupAsync(groupName, settings.SsmTrafficRetentionDays, httpClient, token);
+                        await PullGroupAsync(group, settings.SsmTrafficRetentionDays, httpClient, token);
                     else
-                        await DeployGroupAsync(groupName, httpClient, token);
+                        await DeployGroupAsync(group, httpClient, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -84,10 +102,11 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 }
                 catch (Exception ex)
                 {
-                    failures[groupName] = ex.Message;
+                    failures[group.Name] = ex.Message;
                 }
             });
 
+        string[] groupNames = [.. targets.Select(x => x.Name)];
         string[] failed = [.. groupNames.Where(failures.ContainsKey)];
         var errors = failed.ToDictionary(x => x, x => failures[x], StringComparer.Ordinal);
         return new(groupNames, failed, errors);
@@ -155,7 +174,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         if (group is null)
             return null;
         var defaultUser = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupName == groupName && x.Id == "0")
+            .Where(x => x.GroupId == group.Id && x.Id == "0")
             .Select(x => x.Name)
             .SingleOrDefaultAsync(cancellationToken);
         var apiKey = new OutlineApiKey(new Uri(group.OutlineApiUrl!), group.OutlineCertSha256);
@@ -224,10 +243,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         group.OutlineHostnameForAccessKeys = null;
         group.HasOutlineAccessKeys = false;
         group.HasOutlineDataUsage = false;
-        await db.OutlineKeys.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
-        await db.OutlineUsage.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
+        await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
+        await db.OutlineUsage.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
         if (removeCredentials)
-            await db.Memberships.Where(x => x.GroupName == groupName).ExecuteUpdateAsync(
+            await db.Memberships.Where(x => x.GroupId == group.Id).ExecuteUpdateAsync(
                 setters => setters.SetProperty(x => x.Method, "").SetProperty(x => x.Password, ""), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
@@ -274,7 +293,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         else
         {
             targetGroups = await db.Groups
-                .Where(x => x.OutlineApiUrl != null && db.Memberships.Any(m => m.GroupName == x.Name && usernames.Contains(m.UserName)))
+                .Where(x => x.OutlineApiUrl != null && db.Memberships.Any(m => m.GroupId == x.Id && usernames.Contains(m.UserName)))
                 .Select(x => x.Name)
                 .ToArrayAsync(cancellationToken);
         }
@@ -295,9 +314,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     .ToArray();
                 foreach (var key in keys)
                     await EnsureSuccessAsync(await api.DeleteAccessKeyAsync(key.Id, cancellationToken), cancellationToken);
-                await groupDb.Memberships.Where(x => x.GroupName == groupName && (usernames.Count == 0 || usernames.Contains(x.UserName)))
+                int groupId = group.Id;
+                await groupDb.Memberships.Where(x => x.GroupId == groupId && (usernames.Count == 0 || usernames.Contains(x.UserName)))
                     .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Method, "").SetProperty(x => x.Password, ""), cancellationToken);
-                await groupDb.OutlineKeys.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
+                await groupDb.OutlineKeys.Where(x => x.GroupId == groupId).ExecuteDeleteAsync(cancellationToken);
                 await DeployOutlineAsync(groupDb, group, httpClient, cancellationToken);
                 await BumpRevisionAsync(groupDb, cancellationToken);
                 await groupDb.SaveChangesAsync(cancellationToken);
@@ -316,15 +336,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(missingUsers, missingGroups, nonOutlineGroups, failures);
     }
 
-    private async Task PullGroupAsync(string groupName, int retentionDays, HttpClient httpClient, CancellationToken cancellationToken)
+    private async Task PullGroupAsync(GroupRecord group, int retentionDays, HttpClient httpClient, CancellationToken cancellationToken)
     {
-        GroupRecord group;
-        await using (var readDb = new StorageContext(options))
-        {
-            group = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken)
-                ?? throw new GroupApiRequestException(groupName, "Group not found", null);
-        }
-
         Task<OutlinePullData>? outlineTask = group.OutlineApiUrl is null
             ? null
             : FetchOutlineAsync(group, httpClient, cancellationToken);
@@ -346,8 +359,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken)
-            ?? throw new GroupApiRequestException(groupName, "Group not found", null);
+        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken)
+            ?? throw new GroupApiRequestException(group.Name, "Group not found", null);
         if (outline is not null)
             await ApplyOutlinePullAsync(db, writeGroup, outline, cancellationToken);
         if (ssm is not null)
@@ -357,16 +370,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private async Task DeployGroupAsync(string groupName, HttpClient httpClient, CancellationToken cancellationToken)
+    private async Task DeployGroupAsync(GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
     {
-        GroupRecord group;
         MembershipRecord[] memberships;
         await using (var readDb = new StorageContext(options))
         {
-            group = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken)
-                ?? throw new GroupApiRequestException(groupName, "Group not found", null);
             memberships = await readDb.Memberships.AsNoTracking()
-                .Where(x => x.GroupName == groupName)
+                .Where(x => x.GroupId == group.Id)
                 .OrderBy(x => x.UserName)
                 .ToArrayAsync(cancellationToken);
         }
@@ -392,8 +402,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken)
-            ?? throw new GroupApiRequestException(groupName, "Group not found", null);
+        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken)
+            ?? throw new GroupApiRequestException(group.Name, "Group not found", null);
         if (outline is not null)
             await ApplyOutlineDeployAsync(db, writeGroup, outline, cancellationToken);
         if (ssm is not null)
@@ -435,15 +445,15 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         group.HasOutlineAccessKeys = true;
         group.HasOutlineDataUsage = data.Usage is not null;
 
-        await db.OutlineKeys.Where(x => x.GroupName == group.Name).ExecuteDeleteAsync(cancellationToken);
-        await db.OutlineUsage.Where(x => x.GroupName == group.Name).ExecuteDeleteAsync(cancellationToken);
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).ToDictionaryAsync(x => x.UserName, cancellationToken);
+        await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
+        await db.OutlineUsage.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserName, cancellationToken);
         for (int i = 0; i < data.AccessKeys.Count; i++)
         {
             var key = data.AccessKeys[i];
             db.OutlineKeys.Add(new OutlineKeyRecord
             {
-                GroupName = group.Name,
+                GroupId = group.Id,
                 Position = i,
                 Id = key.Id,
                 Name = key.Name,
@@ -454,7 +464,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 AccessUrl = key.AccessUrl,
             });
             if (data.Usage is not null && int.TryParse(key.Id, out int keyId) && data.Usage.BytesTransferredByUserId.TryGetValue(keyId, out ulong bytes))
-                db.OutlineUsage.Add(new OutlineUsageRecord { GroupName = group.Name, KeyId = keyId, Bytes = bytes });
+                db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = group.Id, KeyId = keyId, Bytes = bytes });
 
             if (memberships.TryGetValue(key.Name, out var membership))
             {
@@ -468,14 +478,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task DeployOutlineAsync(StorageContext db, GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
     {
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).OrderBy(x => x.UserName).ToArrayAsync(cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).OrderBy(x => x.UserName).ToArrayAsync(cancellationToken);
         var data = await FetchOutlineDeployAsync(group, memberships, httpClient, cancellationToken);
         await ApplyOutlineDeployAsync(db, group, data, cancellationToken);
     }
 
     private static async Task<OutlineDeployData> FetchOutlineDeployAsync(
         GroupRecord group,
-        IReadOnlyList<MembershipRecord> memberships,
+        MembershipRecord[] memberships,
         HttpClient httpClient,
         CancellationToken cancellationToken)
     {
@@ -486,8 +496,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         foreach (var key in accessKeys.Where(x => x.Id != "0" && !memberNames.Contains(x.Name)))
             await EnsureSuccessAsync(await api.DeleteAccessKeyAsync(key.Id, cancellationToken), cancellationToken);
 
-        var resultKeys = new List<OutlineKeyRecord>(memberships.Count);
-        var credentials = new List<MembershipCredential>(memberships.Count);
+        var resultKeys = new List<OutlineKeyRecord>(memberships.Length);
+        var credentials = new List<MembershipCredential>(memberships.Length);
         int position = 0;
         foreach (var membership in memberships)
         {
@@ -520,7 +530,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             }
             resultKeys.Add(new OutlineKeyRecord
             {
-                GroupName = group.Name,
+                GroupId = group.Id,
                 Position = position++,
                 Id = key.Id,
                 Name = key.Name,
@@ -541,9 +551,9 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task ApplyOutlineDeployAsync(StorageContext db, GroupRecord group, OutlineDeployData data, CancellationToken cancellationToken)
     {
-        await db.OutlineKeys.Where(x => x.GroupName == group.Name).ExecuteDeleteAsync(cancellationToken);
+        await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
         db.OutlineKeys.AddRange(data.Keys);
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).ToDictionaryAsync(x => x.UserName, cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserName, cancellationToken);
         foreach (var credential in data.Credentials)
             if (memberships.TryGetValue(credential.UserName, out var membership))
             {
@@ -579,14 +589,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var knownUsers = await db.Users.AsNoTracking()
             .Where(x => serverNames.Contains(x.Name))
             .ToDictionaryAsync(x => x.Name, x => x.Id, cancellationToken);
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).ToDictionaryAsync(x => x.UserName, cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserName, cancellationToken);
         foreach (var user in data.Users)
         {
             if (!knownUsers.ContainsKey(user.Username))
                 continue;
             if (!memberships.TryGetValue(user.Username, out var membership))
             {
-                membership = new MembershipRecord { UserName = user.Username, GroupName = group.Name, Method = group.SsmServerMethod ?? "" };
+                membership = new MembershipRecord { UserName = user.Username, GroupId = group.Id, Method = group.SsmServerMethod ?? "" };
                 db.Memberships.Add(membership);
                 memberships.Add(user.Username, membership);
             }
@@ -598,11 +608,11 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             return;
 
         if (retentionDays > 0)
-            await TrafficDatabase.DeleteSsmSamplesBeforeAsync(db, group.Name, data.CollectedAt.AddDays(-retentionDays), cancellationToken);
+            await TrafficDatabase.DeleteSsmSamplesBeforeAsync(db, group.Id, data.CollectedAt.AddDays(-retentionDays), cancellationToken);
 
         var sample = new SsmTrafficSampleRecord
         {
-            GroupName = group.Name,
+            GroupId = group.Id,
             CollectedAt = data.CollectedAt,
             DownlinkPackets = stats.DownlinkPackets,
             DownlinkBytes = stats.DownlinkBytes,
@@ -627,14 +637,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task DeploySsmAsync(StorageContext db, GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
     {
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).OrderBy(x => x.UserName).ToArrayAsync(cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).OrderBy(x => x.UserName).ToArrayAsync(cancellationToken);
         var data = await FetchSsmDeployAsync(group, memberships, httpClient, cancellationToken);
         await ApplySsmDeployAsync(db, group, data, cancellationToken);
     }
 
     private static async Task<SsmDeployData> FetchSsmDeployAsync(
         GroupRecord group,
-        IReadOnlyList<MembershipRecord> memberships,
+        MembershipRecord[] memberships,
         HttpClient httpClient,
         CancellationToken cancellationToken)
     {
@@ -645,7 +655,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             await api.DeleteUserAsync(serverUser.Username, cancellationToken);
 
         var serverPasswordByName = serverUsers.ToDictionary(x => x.Username, x => x.UserPSK, StringComparer.Ordinal);
-        var credentials = new List<MembershipCredential>(memberships.Count);
+        var credentials = new List<MembershipCredential>(memberships.Length);
         foreach (var membership in memberships)
         {
             string method = string.IsNullOrEmpty(membership.Method) ? group.SsmServerMethod ?? "" : membership.Method;
@@ -666,7 +676,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task ApplySsmDeployAsync(StorageContext db, GroupRecord group, SsmDeployData data, CancellationToken cancellationToken)
     {
-        var memberships = await db.Memberships.Where(x => x.GroupName == group.Name).ToDictionaryAsync(x => x.UserName, cancellationToken);
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserName, cancellationToken);
         foreach (var credential in data.Credentials)
             if (memberships.TryGetValue(credential.UserName, out var membership))
             {
@@ -675,21 +685,26 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             }
     }
 
-    private async Task<(OwnedResourceResult Resolution, IReadOnlyList<string> GroupNames)> ResolveGroupNamesAsync(int userId, IReadOnlyList<string>? requestedGroups, CancellationToken cancellationToken)
+    private async Task<(OwnedResourceResult Resolution, IReadOnlyList<GroupRecord> Groups)> ResolveGroupsAsync(int userId, IReadOnlyList<string>? requestedGroups, CancellationToken cancellationToken)
     {
         await using var db = new StorageContext(options);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId, cancellationToken))
             return (OwnedResourceResult.UserNotFound, []);
-        var owned = await db.Groups.AsNoTracking().Where(x => x.OwnerUserId == userId).Select(x => x.Name).ToArrayAsync(cancellationToken);
+        GroupRecord[] owned = await db.Groups.AsNoTracking()
+            .Where(x => x.OwnerUserId == userId)
+            .OrderBy(x => x.Name)
+            .ToArrayAsync(cancellationToken);
         if (requestedGroups is null || requestedGroups.Count == 0)
             return (OwnedResourceResult.Success, owned);
-        var requested = requestedGroups.Distinct(StringComparer.Ordinal).ToArray();
-        var existing = await db.Groups.AsNoTracking().Where(x => requested.Contains(x.Name)).Select(x => x.Name).ToArrayAsync(cancellationToken);
+        string[] requested = [.. requestedGroups.Distinct(StringComparer.Ordinal)];
+        GroupRecord[] existing = await db.Groups.AsNoTracking()
+            .Where(x => requested.Contains(x.Name))
+            .ToArrayAsync(cancellationToken);
         if (existing.Length != requested.Length)
             return (OwnedResourceResult.NotFound, []);
-        var ownedSet = owned.ToHashSet(StringComparer.Ordinal);
-        return requested.All(ownedSet.Contains)
-            ? (OwnedResourceResult.Success, requested)
+        var ownedIds = owned.Select(x => x.Id).ToHashSet();
+        return existing.All(x => ownedIds.Contains(x.Id))
+            ? (OwnedResourceResult.Success, requested.Select(name => existing.First(x => string.Equals(x.Name, name, StringComparison.Ordinal))).ToArray())
             : (OwnedResourceResult.Forbidden, []);
     }
 

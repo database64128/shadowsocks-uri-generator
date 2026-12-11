@@ -406,8 +406,9 @@ namespace ShadowsocksUriGenerator.CLI
         private static async Task<int> SyncGroupsAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, bool pull, CancellationToken cancellationToken)
         {
             var db = new GroupSyncDatabase(store.Options);
-            IReadOnlyList<string> groups = groupNames.IsEmpty ? await db.ListGroupNamesAsync(cancellationToken) : groupNames.ToArray();
-            var report = await db.SyncAsync(groups, pull, cancellationToken);
+            var report = groupNames.IsEmpty
+                ? await db.SyncAllAsync(pull, cancellationToken)
+                : await db.SyncAsync(groupNames.ToArray(), pull, cancellationToken);
             if (report.Errors is { } errors)
             {
                 foreach (var (group, message) in errors)

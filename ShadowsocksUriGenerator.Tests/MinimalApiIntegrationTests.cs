@@ -20,13 +20,13 @@ public class MinimalApiIntegrationTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
-            db.Groups.AddRange(new GroupRecord { Name = "alpha" }, new GroupRecord { Name = "beta" });
+            db.Groups.AddRange(new GroupRecord { Id = 1, Name = "alpha" }, new GroupRecord { Id = 2, Name = "beta" });
             db.Memberships.AddRange(
-                new MembershipRecord { UserName = "alice", GroupName = "alpha", Method = "aes-256-gcm", Password = "test-password" },
-                new MembershipRecord { UserName = "alice", GroupName = "beta", Method = "aes-256-gcm", Password = "test-password" });
+                new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "test-password" },
+                new MembershipRecord { UserName = "alice", GroupId = 2, Method = "aes-256-gcm", Password = "test-password" });
             db.Nodes.AddRange(
-                new NodeRecord { GroupName = "alpha", Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "example.com", Port = 8388, PluginVersion = "1.0" },
-                new NodeRecord { GroupName = "beta", Name = "aaa", Uuid = Guid.NewGuid().ToString(), Host = "example.org", Port = 8389 });
+                new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "example.com", Port = 8388, PluginVersion = "1.0" },
+                new NodeRecord { GroupId = 2, Name = "aaa", Uuid = Guid.NewGuid().ToString(), Host = "example.org", Port = 8389 });
             return Task.CompletedTask;
         });
 
@@ -95,9 +95,21 @@ public class MinimalApiIntegrationTests
                         await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
                     }
                 }
+                foreach (var method in new[] { "get", "delete" })
+                {
+                    var operation = swagger.RootElement.GetProperty("paths")
+                        .GetProperty("/manage/v1/groups/{group}/traffic")
+                        .GetProperty(method);
+                    var parameters = operation.GetProperty("parameters").EnumerateArray().ToArray();
+                    foreach (string name in new[] { "from", "to" })
+                    {
+                        var parameter = parameters.Single(p => p.GetProperty("name").GetString() == name);
+                        await Assert.That(parameter.GetProperty("in").GetString()).IsEqualTo("query");
+                        await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
+                    }
+                }
                 var schemas = swagger.RootElement.GetProperty("components").GetProperty("schemas");
-                var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");
-                await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
+                var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");                await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
                 await Assert.That(sipProperties.TryGetProperty("bytesUsed", out _)).IsFalse();
                 var serverProperties = schemas.GetProperty("SIP008Server").GetProperty("properties");
                 await Assert.That(serverProperties.TryGetProperty("server_port", out _)).IsTrue();

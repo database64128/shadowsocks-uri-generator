@@ -30,13 +30,19 @@ internal static class TestDatabase
         store.ReadAsync(db => db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == name, cancellationToken), cancellationToken);
 
     public static Task<MembershipRecord?> FindMembershipAsync(this StorageDatabase store, string userName, string groupName, CancellationToken cancellationToken = default) =>
-        store.ReadAsync(db => db.Memberships.AsNoTracking().SingleOrDefaultAsync(x => x.UserName == userName && x.GroupName == groupName, cancellationToken), cancellationToken);
+        store.ReadAsync(db => (from membership in db.Memberships.AsNoTracking()
+                               join g in db.Groups.AsNoTracking() on membership.GroupId equals g.Id
+                               where membership.UserName == userName && g.Name == groupName
+                               select membership).SingleOrDefaultAsync(cancellationToken), cancellationToken);
 
     public static Task<GroupRecord?> FindGroupAsync(this StorageDatabase store, string name, CancellationToken cancellationToken = default) =>
         store.ReadAsync(db => db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == name, cancellationToken), cancellationToken);
 
     public static Task<NodeRecord?> FindNodeAsync(this StorageDatabase store, string groupName, string name, CancellationToken cancellationToken = default) =>
-        store.ReadAsync(db => db.Nodes.AsNoTracking().SingleOrDefaultAsync(x => x.GroupName == groupName && x.Name == name, cancellationToken), cancellationToken);
+        store.ReadAsync(db => (from node in db.Nodes.AsNoTracking()
+                               join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
+                               where g.Name == groupName && node.Name == name
+                               select node).SingleOrDefaultAsync(cancellationToken), cancellationToken);
 
     public static Task<long> GetRevisionAsync(this StorageDatabase store, CancellationToken cancellationToken = default) =>
         store.ReadAsync(db => db.Revisions.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync(cancellationToken), cancellationToken);

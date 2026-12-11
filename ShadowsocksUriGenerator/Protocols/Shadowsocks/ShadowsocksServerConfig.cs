@@ -8,7 +8,7 @@ public class ShadowsocksServerConfig
     /// <summary>
     /// Gets or sets the server ID.
     /// </summary>
-    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string Id { get; set; } = Guid.CreateVersion7().ToString();
 
     /// <summary>
     /// Gets or sets the server name.

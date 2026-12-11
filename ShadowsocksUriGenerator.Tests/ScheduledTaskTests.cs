@@ -39,8 +39,8 @@ public class ScheduledTaskTests
             return Task.CompletedTask;
         });
         var database = new GroupSyncDatabase(store.Options);
-        await Assert.That(() => database.SyncAllAsync(pull: true)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => database.SyncAllAsync(pull: false)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => database.SyncAllAsync(pull: true)).Throws<InvalidOperationException>();
+        await Assert.That(() => database.SyncAllAsync(pull: false)).Throws<InvalidOperationException>();
     }
 
     [Test]

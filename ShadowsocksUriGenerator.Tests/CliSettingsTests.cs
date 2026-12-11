@@ -76,7 +76,7 @@ public class CliSettingsTests
                 .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0)));
             var failedPull = await Run(directory, ["group", "pull"]);
             await Assert.That(failedPull.ExitCode).IsNotEqualTo(0);
-            await Assert.That(failedPull.Output).Contains("ArgumentOutOfRangeException");
+            await Assert.That(failedPull.Output).Contains("InvalidOperationException");
             await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 4)));
             var invalidEdit = await Run(directory, ["group", "edit", "alpha", "--owner", "missing"]);
@@ -177,7 +177,7 @@ public class CliSettingsTests
             await Assert.That(node1!.OwnerUserId).IsEqualTo(bob.Id);
             await Assert.That(node1.Host).IsEqualTo("new.example.com");
             var tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupName == "alpha" && x.NodeName == "node1" && !x.IsIdentityPsk)
+                .Where(x => x.GroupId == alpha!.Id && x.NodeName == "node1" && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags).Contains("fast");
@@ -229,14 +229,14 @@ public class CliSettingsTests
             await store.WriteAsync(async db =>
             {
                 db.Groups.AddRange(
-                    new GroupRecord { Name = "joined" },
-                    new GroupRecord { Name = "not-joined" },
-                    new GroupRecord { Name = "shared", IsPublic = true });
+                    new GroupRecord { Id = 1, Name = "joined" },
+                    new GroupRecord { Id = 2, Name = "not-joined" },
+                    new GroupRecord { Id = 3, Name = "shared", IsPublic = true });
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserName = "alice", GroupName = "joined" },
-                    new MembershipRecord { UserName = "alice", GroupName = "obsolete" },
-                    new MembershipRecord { UserName = "alice", GroupName = "shared", Method = "aes-256-gcm", Password = "fixture-password" });
+                    new MembershipRecord { UserName = "alice", GroupId = 1 },
+                    new MembershipRecord { UserName = "alice", GroupId = 2 },
+                    new MembershipRecord { UserName = "alice", GroupId = 3, Method = "aes-256-gcm", Password = "fixture-password" });
                 await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
@@ -245,7 +245,11 @@ public class CliSettingsTests
             await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
             var memberships = await store.ReadAsync(db => db.Memberships.AsNoTracking().Where(x => x.UserName == "alice").ToArrayAsync());
             await Assert.That(memberships.Length).IsEqualTo(1);
-            await Assert.That(memberships[0].GroupName).IsEqualTo("shared");
+            var remainingGroupName = await store.ReadAsync(db => db.Groups.AsNoTracking()
+                .Where(x => x.Id == memberships[0].GroupId)
+                .Select(x => x.Name)
+                .SingleAsync());
+            await Assert.That(remainingGroupName).IsEqualTo("shared");
             await Assert.That(memberships[0].Password).IsEqualTo("fixture-password");
         }
         finally
@@ -283,25 +287,29 @@ public class CliSettingsTests
             await Assert.That((await Run(directory, ["user", "add", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "add", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
+            var createdNode = await store.FindNodeAsync("alpha", "one");
+            await Assert.That(createdNode).IsNotNull();
+            await Assert.That(Guid.Parse(createdNode!.Uuid).Version).IsEqualTo(7);
             await Assert.That((await Run(directory, ["user", "join", "alice", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That(await store.FindMembershipAsync("alice", "beta")).IsNotNull();
-            await Assert.That(await store.FindNodeAsync("beta", "two")).IsNotNull();
+            await Assert.That((await store.FindNodeAsync("beta", "two"))!.Uuid).IsEqualTo(createdNode.Uuid);
             await Assert.That(await store.FindGroupAsync("alpha")).IsNull();
             await Assert.That((await Run(directory, ["node", "deactivate", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.Deactivated).IsTrue();
             await Assert.That((await Run(directory, ["node", "activate", "beta", "--all-nodes"])).ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.Deactivated).IsFalse();
             await Assert.That((await Run(directory, ["node", "add-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
+            var beta = await store.FindGroupAsync("beta");
             var tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupName == "beta" && x.NodeName == "two" && !x.IsIdentityPsk)
+                .Where(x => x.GroupId == beta!.Id && x.NodeName == "two" && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags).Contains("fast");
             await Assert.That((await Run(directory, ["node", "remove-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupName == "beta" && x.NodeName == "two" && !x.IsIdentityPsk)
+                .Where(x => x.GroupId == beta!.Id && x.NodeName == "two" && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags.Length).IsEqualTo(0);

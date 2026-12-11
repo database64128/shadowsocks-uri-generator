@@ -322,7 +322,7 @@ public static class DataCommands
     {
         builder.Append('|');
         foreach (int width in widths)
-            builder.Append(new string('-', width)).Append('|');
+            builder.Append('-', width).Append('|');
         builder.AppendLine();
     }
 }

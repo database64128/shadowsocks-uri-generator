@@ -222,6 +222,8 @@ public class ManagementTokenStorageTests
         command.CommandText = """
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserId INTEGER NOT NULL);
             INSERT INTO TelegramApprovals VALUES (42, 1);
+            DROP TABLE SsmUserTrafficSamples;
+            DROP TABLE SsmTrafficSamples;
             ALTER TABLE Groups DROP COLUMN IsPublic;
             UPDATE Revisions SET SchemaVersion=4 WHERE Id=1;
             """;
