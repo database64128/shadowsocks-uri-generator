@@ -457,6 +457,17 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return ssmBytes + outlineBytes;
     }
 
+    /// <summary>Gets the Outline access keys' current cumulative bytes for one group.</summary>
+    public async Task<ulong> GetOutlineGroupBytesAsync(string group, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        var rows = await db.OutlineUsage.AsNoTracking()
+            .Where(x => x.GroupName == group)
+            .Select(x => x.Bytes)
+            .ToArrayAsync(cancellationToken);
+        return rows.Aggregate(0UL, (sum, bytes) => sum + bytes);
+    }
+
     /// <summary>Deletes SSMv1 samples for a group in a range.</summary>
     public async Task<int> DeleteSsmGroupRangeAsync(
         string group,
@@ -512,25 +523,24 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
     private static IQueryable<UserSampleRow> UserSamples(StorageContext db, int userId, string userName, TrafficRange range)
     {
-        var query = from sample in db.SsmUserTrafficSamples.AsNoTracking()
-                    join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
-                    where sample.UserId == userId || (sample.UserId == null && sample.UserName == userName)
-                    select new UserSampleRow(
-                        parent.GroupName,
-                        parent.CollectedAtUnixTimeMilliseconds,
-                        sample.UserName,
-                        sample.UserId,
-                        sample.DownlinkPackets,
-                        sample.DownlinkBytes,
-                        sample.UplinkPackets,
-                        sample.UplinkBytes,
-                        sample.TcpSessions,
-                        sample.UdpSessions);
-        if (range.From is DateTimeOffset from)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds >= from.ToUnixTimeMilliseconds());
-        if (range.ToExclusive is DateTimeOffset to)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds < to.ToUnixTimeMilliseconds());
-        return query;
+        long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
+        long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
+        return from sample in db.SsmUserTrafficSamples.AsNoTracking()
+               join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
+               where sample.UserId == userId || (sample.UserId == null && sample.UserName == userName)
+               where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
+               where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
+               select new UserSampleRow(
+                   parent.GroupName,
+                   parent.CollectedAtUnixTimeMilliseconds,
+                   sample.UserName,
+                   sample.UserId,
+                   sample.DownlinkPackets,
+                   sample.DownlinkBytes,
+                   sample.UplinkPackets,
+                   sample.UplinkBytes,
+                   sample.TcpSessions,
+                   sample.UdpSessions);
     }
 
     private static async Task<GroupSampleRow[]> SampleRows(StorageContext db, TrafficRange range, CancellationToken cancellationToken)
@@ -550,8 +560,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task<UserSampleRow[]> UserSampleRows(StorageContext db, TrafficRange range, CancellationToken cancellationToken)
     {
+        long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
+        long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
         var query = from sample in db.SsmUserTrafficSamples.AsNoTracking()
                     join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
+                    where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
+                    where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
                     select new UserSampleRow(
                         parent.GroupName,
                         parent.CollectedAtUnixTimeMilliseconds,
@@ -563,10 +577,6 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                         sample.UplinkBytes,
                         sample.TcpSessions,
                         sample.UdpSessions);
-        if (range.From is DateTimeOffset from)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds >= from.ToUnixTimeMilliseconds());
-        if (range.ToExclusive is DateTimeOffset to)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds < to.ToUnixTimeMilliseconds());
         return await query.ToArrayAsync(cancellationToken);
     }
 

@@ -20,6 +20,7 @@ public sealed partial class UpdateHandler
     private readonly DbContextOptions<StorageContext> _databaseOptions;
     private readonly BotDatabase _database;
     private readonly OwnedResourceDatabase _ownedDatabase;
+    private readonly BotCommandDefinition[] _definitions;
     private readonly FrozenDictionary<string, BotCommandDefinition> _commands;
 
     public UpdateHandler(string botUsername, ILogger logger, ITelegramBotClient botClient, DbContextOptions<StorageContext> databaseOptions)
@@ -32,12 +33,13 @@ public sealed partial class UpdateHandler
         _ownedDatabase = new(databaseOptions);
 
         var definitions = CommandRegistry.CreateDefinitions();
+        _definitions = definitions;
         _commands = definitions.ToFrozenDictionary(x => x.Name, StringComparer.Ordinal);
     }
 
-    /// <summary>Creates the command list for Telegram registration without retaining it for the process lifetime.</summary>
+    /// <summary>Creates the command list in registration order for Telegram.</summary>
     public BotCommand[] CreateBotCommands(bool includePrivateOnly) =>
-        [.. _commands.Values.Where(x => includePrivateOnly || !x.PrivateOnly).Select(x => x.ToBotCommand())];
+        [.. _definitions.Where(x => includePrivateOnly || !x.PrivateOnly).Select(x => x.ToBotCommand())];
 
     public async Task RunAsync(ChannelReader<Update> reader, CancellationToken cancellationToken = default)
     {

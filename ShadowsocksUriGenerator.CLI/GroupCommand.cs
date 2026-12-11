@@ -329,6 +329,7 @@ namespace ShadowsocksUriGenerator.CLI
             Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.UplinkBytes),-32}");
             if (usage.OutlineBytes != 0UL)
                 Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(usage.OutlineBytes),-32}");
+            Console.WriteLine($"{"Lifetime used",-16}{InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed),-32}");
             if (usage.BytesRemaining != 0UL)
                 Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
             if (usage.DataLimitInBytes != 0UL)

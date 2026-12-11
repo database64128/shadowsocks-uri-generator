@@ -38,7 +38,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
                 return;
@@ -49,6 +49,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         // The schema may have changed after releasing the read session and before acquiring this lock.
         await using var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
+        if (schemaVersion is 7 or 8 or 9)
+        {
+            // A discarded development build advanced the revision to 7-9 while dropping the SSM
+            // history tables, accumulating usage into columns this model no longer has, and adding
+            // case-insensitive and unique indexes. Rewind it so the v6 to v7 step repairs everything.
+            schemaVersion = 6;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
+        }
         if (schemaVersion == 1)
         {
             await db.Database.ExecuteSqlRawAsync("""
@@ -102,7 +110,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6))
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9))
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
@@ -153,6 +161,15 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             statements.Add("ALTER TABLE Memberships DROP COLUMN BytesRemaining;");
         if (!await ColumnExistsAsync(db, "Settings", "SsmTrafficRetentionDays", cancellationToken))
             statements.Add("ALTER TABLE Settings ADD COLUMN SsmTrafficRetentionDays INTEGER NOT NULL DEFAULT 0;");
+        statements.Add("""
+            DROP INDEX IF EXISTS IX_Users_Name_NOCASE;
+            DROP INDEX IF EXISTS IX_Groups_Name_NOCASE;
+            """);
+        if (await IndexIsUniqueAsync(db, "BotAssociations", "IX_BotAssociations_UserId", cancellationToken))
+            statements.Add("""
+                DROP INDEX IX_BotAssociations_UserId;
+                CREATE INDEX IX_BotAssociations_UserId ON BotAssociations (UserId);
+                """);
         statements.Add("""
             CREATE TABLE IF NOT EXISTS SsmTrafficSamples (
                 Id INTEGER NOT NULL CONSTRAINT PK_SsmTrafficSamples PRIMARY KEY AUTOINCREMENT,
@@ -314,6 +331,29 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
     {
         var columns = await ReadRowsAsync(db, $"PRAGMA table_info(\"{table}\")", reader => reader.GetString(1), cancellationToken);
         return columns.Contains(column, StringComparer.Ordinal);
+    }
+
+    private static async Task<bool> IndexIsUniqueAsync(
+        StorageContext db,
+        string table,
+        string index,
+        CancellationToken cancellationToken)
+    {
+        var indexes = await ReadRowsAsync(db, $"PRAGMA index_list(\"{table}\")", reader => (reader.GetString(1), reader.GetInt32(2)), cancellationToken);
+        return indexes.Any(x => string.Equals(x.Item1, index, StringComparison.Ordinal) && x.Item2 != 0);
+    }
+
+    private static async Task<bool> SchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        var userColumns = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => reader.GetString(1), cancellationToken);
+        if (userColumns.Contains("BytesUsed", StringComparer.Ordinal))
+            return false;
+        var tables = await ReadRowsAsync(
+            db,
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('SsmTrafficSamples', 'SsmUserTrafficSamples')",
+            reader => reader.GetString(0),
+            cancellationToken);
+        return tables.Contains("SsmTrafficSamples") && tables.Contains("SsmUserTrafficSamples");
     }
 
     private sealed record LegacyUser(string Name, string Secret, int Id);

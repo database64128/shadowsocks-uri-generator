@@ -40,6 +40,7 @@ public static class DataCommands
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
         AppendCounters(builder, "Total", totalCounters, outlineBytes);
+        builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(lifetimeBytes))}*");
         if (target.DataLimitInBytes != 0UL)
         {
             ulong remaining = target.DataLimitInBytes > lifetimeBytes ? target.DataLimitInBytes - lifetimeBytes : 0UL;
@@ -129,18 +130,16 @@ public static class DataCommands
         var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
         if (string.IsNullOrEmpty(requestedGroup))
         {
-            var ownedGroups = await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken);
+            var ownedGroups = (await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken)).ToHashSet(StringComparer.Ordinal);
             var summary = new StringBuilder();
             summary.AppendLine($"Owned Groups: {ownedGroups.Count}");
             summary.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
-            foreach (string ownedGroup in ownedGroups)
+            foreach (var groupUsage in groupUsages.Where(x => ownedGroups.Contains(x.Group)))
             {
-                if (await trafficDb.GetSsmGroupAsync(ownedGroup, range, cancellationToken) is not { } ssm)
-                    continue;
-                var groupUsage = groupUsages.FirstOrDefault(x => string.Equals(x.Group, ownedGroup, StringComparison.Ordinal));
                 summary.AppendLine();
-                summary.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(ownedGroup)}*");
-                AppendCounters(summary, "Total", ssm.Totals, groupUsage?.OutlineBytes ?? 0UL);
+                summary.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupUsage.Group)}*");
+                AppendCounters(summary, "Total", groupUsage.Traffic, groupUsage.OutlineBytes);
+                summary.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(groupUsage.LifetimeBytesUsed))}*");
             }
             return await context.ReplyAsync(summary.ToString(), cancellationToken);
         }
@@ -161,6 +160,8 @@ public static class DataCommands
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}*");
         builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
         AppendCounters(builder, "Total", ssmGroup.Totals, usage?.OutlineBytes ?? 0UL);
+        if (usage is not null)
+            builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed))}*");
         if (usage is not null && usage.DataLimitInBytes != 0UL)
         {
             builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes))}*");

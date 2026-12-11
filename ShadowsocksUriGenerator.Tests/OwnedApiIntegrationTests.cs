@@ -235,6 +235,7 @@ public class OwnedApiIntegrationTests
                             },
                         ],
                     });
+                    db.OutlineUsage.Add(new OutlineUsageRecord { GroupName = "alpha", KeyId = 1, Bytes = 123 });
                     return Task.CompletedTask;
                 });
                 using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", aliceToken, true, null, timeout.Token))
@@ -244,6 +245,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
                     await Assert.That(json.RootElement.GetProperty("totals").GetProperty("downlinkBytes").GetUInt64()).IsEqualTo(100UL);
                     await Assert.That(json.RootElement.GetProperty("totals").GetProperty("uplinkBytes").GetUInt64()).IsEqualTo(20UL);
+                    await Assert.That(json.RootElement.GetProperty("outlineBytes").GetUInt64()).IsEqualTo(123UL);
                     await Assert.That(json.RootElement.GetProperty("users")[0].GetProperty("userName").GetString()).IsEqualTo("bob");
                 }
                 using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
