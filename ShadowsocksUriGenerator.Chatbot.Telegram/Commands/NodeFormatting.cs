@@ -12,7 +12,7 @@ internal static class NodeFormatting
         builder.AppendLine($"Node: *{ChatHelper.EscapeMarkdownV2Plaintext(nodeName)}*");
         if (node.Uuid is not null)
         {
-            builder.AppendLine($"UUID: {ChatHelper.EscapeMarkdownV2Plaintext(node.Uuid)}");
+            builder.AppendLine($"UUID: {ChatHelper.EscapeMarkdownV2Plaintext(node.Uuid.Value.ToString())}");
         }
         builder.AppendLine($"Status: {(node.Deactivated ? "🛑" : "✅")}");
         builder.AppendLine($"Host: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Host)}`");

@@ -168,7 +168,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             .Where(x => distinct.Contains(x.Name))
             .Select(x => new { x.Name, x.Id })
             .ToArrayAsync(cancellationToken);
-        return rows.Length == distinct.Length ? rows.Select(x => x.Id).ToArray() : null;
+        return rows.Length == distinct.Length ? [.. rows.Select(x => x.Id)] : null;
     }
 
     private sealed record UserRecordView(string Name, int Id, ulong DataLimitInBytes, ulong PerGroupDataLimitInBytes);
@@ -177,7 +177,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         int GroupId,
         string GroupName,
         string Name,
-        string Uuid,
+        Guid Uuid,
         string Host,
         int Port,
         string? Plugin,

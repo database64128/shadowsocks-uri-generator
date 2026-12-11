@@ -17,9 +17,9 @@ public class ReportHelperTests
         {
             using var parser = new TextFieldParser(new StringReader(report));
             parser.SetDelimiters(",");
-            await Assert.That(parser.ReadFields()).IsEquivalentTo(new[] { header, "Data Used", "Data Remaining" }, CollectionOrdering.Matching);
+            await Assert.That(parser.ReadFields()).IsEquivalentTo([header, "Data Used", "Data Remaining"], CollectionOrdering.Matching);
             foreach (var name in names)
-                await Assert.That(parser.ReadFields()).IsEquivalentTo(new[] { name, "12", "" }, CollectionOrdering.Matching);
+                await Assert.That(parser.ReadFields()).IsEquivalentTo([name, "12", ""], CollectionOrdering.Matching);
             await Assert.That(parser.EndOfData).IsTrue();
         }
     }

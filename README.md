@@ -324,39 +324,52 @@ the actual proxy address; IPv4 loopback and IPv6 loopback are distinct.
 Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
 and ReDoc):
 
-- `GET /manage/v1/groups` lists owned groups; `POST`, `PATCH`, and `DELETE`
-  `/manage/v1/groups/{group}` create, rename, and delete an owned group.
-- `GET /manage/v1/groups/{group}/members` lists members of an owned group. Public
+- `GET /manage/v1/groups` lists owned groups as `{ "id", "name", "isPublic" }`
+  records. `POST /manage/v1/groups` with `{ "name": "alpha" }` creates a private
+  group and returns 201 with `{ "id": 1 }`; use that numeric ID in all group
+  routes. `PATCH` and `DELETE /manage/v1/groups/{groupId}` rename and delete an
+  owned group. Renaming a group does not change its ID.
+- `GET /manage/v1/groups/{groupId}/members` lists members of an owned group. Public
   groups list every user. Responses include each member's credential method and
-  password when one is configured. `POST /manage/v1/groups/{group}/members` with
+  password when one is configured. `POST /manage/v1/groups/{groupId}/members` with
   `{ "users": ["alice", "bob"] }` adds users to a private group, and
-  `DELETE /manage/v1/groups/{group}/members/{user}` removes one. These member
+  `DELETE /manage/v1/groups/{groupId}/members/{user}` removes one. These member
   changes return 409 for a public group because every user is already a member.
-  `PUT /manage/v1/groups/{group}/members/{user}/credential` with
+  `PUT /manage/v1/groups/{groupId}/members/{user}/credential` with
   `{ "method": "aes-256-gcm", "password": "..." }` sets or replaces a member's
   credential, and `DELETE` on the same path clears it without removing the
   membership. Setting a credential for a user who is not yet in a private group
   adds the membership automatically. This lets owners of manually configured
   servers provision the per-user passwords required outside the SSMv1 and
   Outline deployment paths.
-- `PUT /manage/v1/groups/{group}/type` with `{ "type": "public" }` or
+- `PUT /manage/v1/groups/{groupId}/type` with `{ "type": "public" }` or
   `{ "type": "private" }` changes visibility. New groups are private until this
   request changes them. Switching to private keeps current members; switching to
   public adds every current user.
 - `POST /manage/v1/pull` and `POST /manage/v1/deploy` pull server information or
-  deploy local configuration for an owned group. The optional body
-  `{ "groups": ["group-a"] }` selects groups; an omitted or empty list targets
-  every group owned by the authenticated user. The response is
-  `{ "groups": [...], "failedGroups": [...] }`. Unknown groups return 404 and
-  groups owned by another user return 403; per-group remote failures are reported
-  in `failedGroups` with HTTP 200.
-- `GET /manage/v1/nodes` lists owned nodes; `POST`, `PUT`, `PATCH`, and `DELETE`
-  `/manage/v1/groups/{group}/nodes/{node}` create, update, rename, and delete a node.
-- `GET`, `PUT`, and `DELETE /manage/v1/groups/{group}/ssmv1` read, set, and remove
-  the SSMv1 server of an owned group. Set requests supply `baseUri` and/or
+  deploy local configuration for owned groups. The optional body
+  `{ "groups": [1, 2] }` selects groups by numeric ID; an omitted or empty list
+  targets every group owned by the authenticated user. The response is
+  `{ "groups": [1], "failedGroups": [] }`. Unknown group IDs return 404 and groups
+  owned by another user return 403; per-group remote failures are reported in
+  `failedGroups` with HTTP 200.
+- `GET /manage/v1/nodes` lists owned nodes with their group name, node name, UUID,
+  and details. `POST /manage/v1/groups/{groupId}/nodes` with
+  `{ "name": "node", "details": { ... } }` creates a node and returns 201 with
+  `{ "id": "<UUIDv7>" }`. `PUT`, `PATCH`, and `DELETE /manage/v1/nodes/{nodeId}`
+  update, rename, and delete that node by UUID. Node UUIDs are stable across
+  renames.
+- `GET`, `PUT`, and `DELETE /manage/v1/groups/{groupId}/ssmv1` read, set, and
+  remove the SSMv1 server of an owned group. Set requests supply `baseUri` and/or
   `serverMethod`. A changed `baseUri` points the group at the new server but keeps
   the server method and stored traffic statistics; address-specific server info is
   refreshed by the next pull.
+- `GET /manage/v1/groups/{groupId}/traffic` and `DELETE` on the same path query
+  and remove SSMv1 traffic samples for an owned group. Optional `from` and `to`
+  query values accept `yyyy-MM-dd` for whole UTC days (inclusive end) or
+  `yyyy-MM-ddTHH:mm:ss` for second-precision instants (exclusive end). Deletion
+  requires both values. GET also returns current Outline usage and per-user
+  counters.
 - `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
 
@@ -364,21 +377,23 @@ Refreshing the delivery secret invalidates old dynamic URLs. Refresh clients' UR
 using `/get_online_config_links` or the CLI. The bot can refresh the secret with
 `/rotate_delivery` in private chat.
 
-Rename requests have JSON body `{ "name": "new-name" }`. Node create/update
-requests supply `host`, `port`, optional `plugin`, `pluginVersion`,
-`pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and `identityPsks`;
-provide arrays for the last two fields. Host, plugin and version are limited to
-512 characters; options and arguments to 65,536 characters; tags and identity
-PSKs to 64 entries of at most 512 characters each. A group owner can create nodes
-in their group; only the node owner can update or delete a node. Groups linked to
-Outline or an SSMv1 server accept the same node and group operations as unlinked
-groups; group rename/delete is rejected only if it would affect another owner's
-nodes. Note that nodes added to an externally managed group can collide with
-credentials synchronized from that server, so review such changes before relying
-on per-user traffic accounting. A successful mutation returns 204, invalid input 400,
-unauthenticated requests 401, unauthorized ownership 403, missing resources
-404, and conflicts 409. Keep older JSON-based writers stopped and maintain
-independent backups.
+Rename requests have JSON body `{ "name": "new-name" }`. Node create requests
+use `{ "name": "node", "details": { ... } }`; node update requests send the
+details object directly. Details supply `host`, `port`, optional `plugin`,
+`pluginVersion`, `pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and
+`identityPsks`; provide arrays for the last two fields. Host, plugin and version
+are limited to 512 characters; options and arguments to 65,536 characters; tags
+and identity PSKs to 64 entries of at most 512 characters each. A group owner can
+create nodes in their group; only the node owner can update or delete a node.
+Groups linked to Outline or an SSMv1 server accept the same node and group
+operations as unlinked groups; group rename/delete is rejected only if it would
+affect another owner's nodes. Note that nodes added to an externally managed group
+can collide with credentials synchronized from that server, so review such
+changes before relying on per-user traffic accounting. Successful creates return
+201 with the new ID; successful updates and deletes return 204; invalid input 400,
+unauthenticated requests 401, unauthorized ownership 403, missing resources 404,
+and conflicts 409. Keep older JSON-based writers stopped and maintain independent
+backups.
 
 ## Telegram Bot
 

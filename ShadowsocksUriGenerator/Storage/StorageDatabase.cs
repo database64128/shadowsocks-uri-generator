@@ -8,7 +8,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
 {
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
 
     public DbContextOptions<StorageContext> Options => options;
 
@@ -103,6 +103,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             await UpgradeV7ToV8Async(db, cancellationToken);
             schemaVersion = 8;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 8 WHERE Id = 1", cancellationToken);
+        }
+        if (schemaVersion == 8)
+        {
+            await UpgradeV8ToV9Async(db, cancellationToken);
+            schemaVersion = 9;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
         }
         ValidateSchema(schemaVersion);
         if (!hasBearerTableAfterLock)
@@ -735,6 +741,38 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             WHERE Id = 1 AND NextGroupId <= (SELECT COALESCE(MAX(Id), 0) FROM Groups);
             """, cancellationToken);
         return result;
+    }
+
+    private static async Task UpgradeV8ToV9Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        var groups = await ReadRowsAsync(
+            db,
+            "SELECT Id, OutlineServerId FROM Groups WHERE OutlineServerId IS NOT NULL",
+            reader => (Id: reader.GetInt32(0), ServerId: reader.GetString(1)),
+            cancellationToken);
+        foreach (var (groupId, serverId) in groups)
+        {
+            if (Guid.TryParse(serverId, out var parsed) && parsed != Guid.Empty)
+                continue;
+            await db.Database.ExecuteSqlAsync(
+                $"UPDATE Groups SET OutlineServerId = NULL WHERE Id = {groupId}",
+                cancellationToken);
+        }
+
+        var nodes = await ReadRowsAsync(
+            db,
+            "SELECT GroupId, Name, Uuid FROM Nodes",
+            reader => (GroupId: reader.GetInt32(0), Name: reader.GetString(1), Uuid: reader.GetString(2)),
+            cancellationToken);
+        foreach (var (groupId, name, uuid) in nodes)
+        {
+            if (Guid.TryParse(uuid, out var parsed) && parsed != Guid.Empty)
+                continue;
+            Guid replacement = Guid.CreateVersion7();
+            await db.Database.ExecuteSqlAsync(
+                $"UPDATE Nodes SET Uuid = {replacement.ToString()} WHERE GroupId = {groupId} AND Name = {name}",
+                cancellationToken);
+        }
     }
 
     private static async Task<List<T>> ReadRowsAsync<T>(StorageContext db, string sql, Func<DbDataReader, T> map, CancellationToken cancellationToken)

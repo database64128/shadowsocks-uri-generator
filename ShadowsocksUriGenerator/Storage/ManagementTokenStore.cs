@@ -101,10 +101,10 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
     {
         ValidateHash(hash);
         await using var db = new StorageContext(options);
-        var result = await ResolveHashAsync(db, hash, cancellationToken);
-        return result.Status == ManagementTokenStatus.Success
-            ? new(result.Status, result.UserName)
-            : new(result.Status);
+        var (status, userName) = await ResolveHashAsync(db, hash, cancellationToken);
+        return status == ManagementTokenStatus.Success
+            ? new(status, userName)
+            : new(status);
     }
 
     /// <summary>Authenticates a token hash and runs a read-only action with the associated user name.</summary>
@@ -124,12 +124,12 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         ArgumentNullException.ThrowIfNull(action);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var result = await ResolveHashAsync(db, hash, cancellationToken);
-        if (result.Status != ManagementTokenStatus.Success)
-            return new(result.Status);
-        var value = await action(result.UserName!, cancellationToken);
+        var (status, userName) = await ResolveHashAsync(db, hash, cancellationToken);
+        if (status != ManagementTokenStatus.Success)
+            return new(status);
+        var value = await action(userName!, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(result.Status, value);
+        return new(status, value);
     }
 
     private static async Task<(ManagementTokenStatus Status, string? UserName)> ResolveHashAsync(StorageContext db, string hash, CancellationToken cancellationToken)

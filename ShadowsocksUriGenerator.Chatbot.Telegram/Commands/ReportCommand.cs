@@ -137,10 +137,10 @@ public static class ReportCommand
             WriteBorder(builder, nameFieldWidth, 11, 11, 11);
         else
             WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
-        foreach (var row in rows)
+        foreach (var (name, total, downlink, uplink, remaining) in rows)
         {
-            builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(row.Name).PadRight(nameFieldWidth)}|{Format(row.Total),11}|{Format(row.Downlink),11}|{Format(row.Uplink),11}|");
-            builder.AppendLine(showRemaining ? $"{Format(row.Remaining),16}|" : "");
+            builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{Format(total),11}|{Format(downlink),11}|{Format(uplink),11}|");
+            builder.AppendLine(showRemaining ? $"{Format(remaining),16}|" : "");
         }
         if (!showRemaining)
             WriteBorder(builder, nameFieldWidth, 11, 11, 11);

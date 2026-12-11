@@ -10,7 +10,26 @@ using System.Text.Json.Serialization;
 namespace ShadowsocksUriGenerator.Server;
 
 public sealed record RenameResourceRequest(string Name);
-public sealed record OwnedNodeView(string Group, string Name, string Id, OwnedNodeDetails Details);
+public sealed record OwnedGroupView(int Id, string Name, bool IsPublic);
+public sealed record CreateGroupRequest(string Name);
+public sealed record CreatedGroupView(int Id);
+public sealed record CreateNodeRequest(string Name, NodeDetailsRequest Details);
+public sealed record NodeDetailsRequest(
+    string Host,
+    int Port,
+    string? Plugin = null,
+    string? PluginVersion = null,
+    string? PluginOptions = null,
+    string? PluginArguments = null,
+    bool Deactivated = false,
+    IReadOnlyList<string>? Tags = null,
+    IReadOnlyList<string>? IdentityPsks = null)
+{
+    public OwnedNodeDetails ToDetails() =>
+        new(Host, Port, Plugin, PluginVersion, PluginOptions, PluginArguments, Deactivated, Tags ?? [], IdentityPsks ?? []);
+}
+public sealed record CreatedNodeView(Guid Id);
+public sealed record OwnedNodeView(string Group, string Name, Guid Id, OwnedNodeDetails Details);
 public sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
 public sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 public sealed record GroupTypeRequest(string? Type);
@@ -25,8 +44,8 @@ public sealed record GroupMemberView(
     ulong BytesUsed,
     ulong BytesRemaining);
 public sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
-public sealed record GroupSyncRequest(string[]? Groups);
-public sealed record GroupSyncView(string[] Groups, string[] FailedGroups);
+public sealed record GroupSyncRequest(int[]? Groups);
+public sealed record GroupSyncView(int[] Groups, int[] FailedGroups);
 public sealed record SsmTrafficCountersView(
     ulong DownlinkPackets,
     ulong DownlinkBytes,
@@ -39,6 +58,7 @@ public sealed record SsmTrafficCountersView(
 }
 public sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
 public sealed record GroupTrafficView(
+    int GroupId,
     string Group,
     DateTimeOffset? From,
     DateTimeOffset? ToExclusive,
@@ -55,7 +75,10 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     public async Task<IResult> ListGroups(HttpContext context)
     {
         var (user, failure) = await AuthenticateAsync(context);
-        return failure ?? Results.Ok((await _database.ListGroupsAsync(user!.Id, context.RequestAborted)).ToArray());
+        if (failure is not null)
+            return failure;
+        var groups = await _database.ListGroupsAsync(user!.Id, context.RequestAborted);
+        return Results.Ok(groups.Select(group => new OwnedGroupView(group.Id, group.Name, group.IsPublic)).ToArray());
     }
 
     public async Task<IResult> ListNodes(HttpContext context)
@@ -67,37 +90,113 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         return Results.Ok(nodes.Select(node => new OwnedNodeView(node.Group, node.Name, node.Id, node.Details)).ToArray());
     }
 
-    public Task<IResult> CreateGroup(HttpContext context, string group, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.CreateGroupAsync(userId, group, false, ct), cancellationToken);
+    public async Task<IResult> CreateGroup(HttpContext context, CreateGroupRequest request, CancellationToken cancellationToken)
+    {
+        var (user, failure) = await AuthenticateAsync(context);
+        if (failure is not null)
+            return failure;
+        int userId = user!.Id;
+        try
+        {
+            var (result, groupId) = await _database.CreateGroupWithIdAsync(userId, request.Name, false, cancellationToken);
+            LogMutation(context, userId, result.ToString());
+            return result switch
+            {
+                OwnedResourceResult.Success => Results.Created(
+                    $"/manage/v1/groups/{groupId}",
+                    new CreatedGroupView(groupId!.Value)),
+                OwnedResourceResult.InvalidInput => Results.BadRequest("Invalid group name."),
+                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                OwnedResourceResult.Conflict => Results.Conflict("A group with that name already exists."),
+                _ => throw new InvalidOperationException($"Unexpected ownership result: {result}."),
+            };
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            LogMutation(context, userId, "concurrency conflict");
+            return Results.Conflict("The database changed concurrently; retry the operation.");
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            LogMutation(context, userId, "database busy");
+            context.Response.Headers.RetryAfter = "30";
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (Exception ex)
+        {
+            LogMutation(context, userId, "error");
+            logger.LogError(ex, "Owner management group creation failed.");
+            throw;
+        }
+    }
 
-    public Task<IResult> RenameGroup(HttpContext context, string group, RenameResourceRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RenameGroupAsync(userId, group, request.Name, ct), cancellationToken);
+    public Task<IResult> RenameGroup(HttpContext context, int groupId, RenameResourceRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.RenameGroupAsync(userId, groupId, request.Name, ct), cancellationToken);
 
-    public Task<IResult> DeleteGroup(HttpContext context, string group, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.DeleteGroupAsync(userId, group, ct), cancellationToken);
+    public Task<IResult> DeleteGroup(HttpContext context, int groupId, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.DeleteGroupAsync(userId, groupId, ct), cancellationToken);
 
-    public Task<IResult> CreateNode(HttpContext context, string group, string node, OwnedNodeDetails details, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.CreateNodeAsync(userId, group, node, details, ct), cancellationToken);
+    public async Task<IResult> CreateNode(HttpContext context, int groupId, CreateNodeRequest request, CancellationToken cancellationToken)
+    {
+        var (user, failure) = await AuthenticateAsync(context);
+        if (failure is not null)
+            return failure;
+        int userId = user!.Id;
+        try
+        {
+            var (result, nodeId) = await _database.CreateNodeAsync(userId, groupId, request.Name, request.Details.ToDetails(), cancellationToken);
+            LogMutation(context, userId, result.ToString());
+            return result switch
+            {
+                OwnedResourceResult.Success => Results.Created(
+                    $"/manage/v1/nodes/{nodeId}",
+                    new CreatedNodeView(nodeId!.Value)),
+                OwnedResourceResult.InvalidInput => Results.BadRequest("Invalid node name or node details."),
+                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                OwnedResourceResult.NotFound => Results.NotFound(),
+                OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+                OwnedResourceResult.Conflict => Results.Conflict("A node with that name already exists in the group."),
+                _ => throw new InvalidOperationException($"Unexpected ownership result: {result}."),
+            };
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            LogMutation(context, userId, "concurrency conflict");
+            return Results.Conflict("The database changed concurrently; retry the operation.");
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            LogMutation(context, userId, "database busy");
+            context.Response.Headers.RetryAfter = "30";
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (Exception ex)
+        {
+            LogMutation(context, userId, "error");
+            logger.LogError(ex, "Owner management node creation failed.");
+            throw;
+        }
+    }
 
-    public Task<IResult> UpdateNode(HttpContext context, string group, string node, OwnedNodeDetails details, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.UpdateNodeAsync(userId, group, node, details, ct), cancellationToken);
+    public Task<IResult> UpdateNode(HttpContext context, Guid nodeId, NodeDetailsRequest details, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.UpdateNodeAsync(userId, nodeId, details.ToDetails(), ct), cancellationToken);
 
-    public Task<IResult> RenameNode(HttpContext context, string group, string node, RenameResourceRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RenameNodeAsync(userId, group, node, request.Name, ct), cancellationToken);
+    public Task<IResult> RenameNode(HttpContext context, Guid nodeId, RenameResourceRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.RenameNodeAsync(userId, nodeId, request.Name, ct), cancellationToken);
 
-    public Task<IResult> DeleteNode(HttpContext context, string group, string node, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.DeleteNodeAsync(userId, group, node, ct), cancellationToken);
+    public Task<IResult> DeleteNode(HttpContext context, Guid nodeId, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.DeleteNodeAsync(userId, nodeId, ct), cancellationToken);
 
-    public async Task<IResult> GetSsmv1Server(HttpContext context, string group)
+    public async Task<IResult> GetSsmv1Server(HttpContext context, int groupId)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
         try
         {
-            if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
+            if (await _database.GetGroupAsync(user!.Id, groupId, context.RequestAborted) is null)
                 return Results.NotFound();
-            var server = await _database.GetSsmv1Async(user.Id, group, context.RequestAborted);
+            var server = await _database.GetSsmv1Async(user.Id, groupId, context.RequestAborted);
             return server is null
                 ? Results.NotFound()
                 : Results.Ok(new Ssmv1ServerView(server.BaseUri, server.ServerMethod, server.Server, server.ApiVersion));
@@ -108,13 +207,13 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         }
     }
 
-    public Task<IResult> SetSsmv1Server(HttpContext context, string group, Ssmv1ServerRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.SetSsmv1Async(userId, group, request.BaseUri, request.ServerMethod, ct), cancellationToken);
+    public Task<IResult> SetSsmv1Server(HttpContext context, int groupId, Ssmv1ServerRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.SetSsmv1Async(userId, groupId, request.BaseUri, request.ServerMethod, ct), cancellationToken);
 
-    public Task<IResult> RemoveSsmv1Server(HttpContext context, string group, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RemoveSsmv1Async(userId, group, ct), cancellationToken);
+    public Task<IResult> RemoveSsmv1Server(HttpContext context, int groupId, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.RemoveSsmv1Async(userId, groupId, ct), cancellationToken);
 
-    public async Task<IResult> GetGroupMembers(HttpContext context, string group)
+    public async Task<IResult> GetGroupMembers(HttpContext context, int groupId)
     {
         context.Response.Headers.CacheControl = "no-store";
         var (user, failure) = await AuthenticateAsync(context);
@@ -122,11 +221,11 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             return failure;
         try
         {
-            var details = await _database.GetGroupMembersAsync(user!.Id, group, context.RequestAborted);
+            var details = await _database.GetGroupMembersAsync(user!.Id, groupId, context.RequestAborted);
             if (details is null)
                 return Results.NotFound();
             return Results.Ok(new GroupMembersView(
-                group,
+                details.Group,
                 details.IsPublic ? "public" : "private",
                 [.. details.Members.Select(member => new GroupMemberView(
                     member.UserName,
@@ -143,20 +242,23 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         }
     }
 
-    public Task<IResult> AddGroupMembers(HttpContext context, string group, GroupMembersRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.AddMembersAsync(userId, group, request.Users ?? [], ct), cancellationToken);
+    public Task<IResult> AddGroupMembers(HttpContext context, int groupId, GroupMembersRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.AddMembersAsync(userId, groupId, request.Users ?? [], ct), cancellationToken);
 
-    public async Task<IResult> GetGroupTraffic(HttpContext context, string group, [FromQuery] string? from, [FromQuery] string? to)
+    public async Task<IResult> GetGroupTraffic(HttpContext context, int groupId, [FromQuery] string? from, [FromQuery] string? to)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
         if (!TrafficRange.TryParseRange(from, to, out var range))
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
+        OwnedGroupInfo group;
         try
         {
-            if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
+            var found = await _database.GetGroupAsync(user!.Id, groupId, context.RequestAborted);
+            if (found is null)
                 return Results.NotFound();
+            group = found;
         }
         catch (UnauthorizedAccessException)
         {
@@ -164,11 +266,12 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         }
 
         var trafficDb = new TrafficDatabase(databaseOptions);
-        var traffic = await trafficDb.GetSsmGroupAsync(group, range, context.RequestAborted);
+        var traffic = await trafficDb.GetSsmGroupAsync(groupId, group.Name, range, context.RequestAborted);
         if (traffic is null)
             return Results.NotFound();
-        var outlineBytes = await trafficDb.GetOutlineGroupBytesAsync(group, context.RequestAborted);
+        var outlineBytes = await trafficDb.GetOutlineGroupBytesAsync(groupId, context.RequestAborted);
         return Results.Ok(new GroupTrafficView(
+            groupId,
             traffic.Group,
             traffic.Range.From,
             traffic.Range.ToExclusive,
@@ -178,7 +281,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             traffic.SampleCount));
     }
 
-    public async Task<IResult> DeleteGroupTraffic(HttpContext context, string group, [FromQuery] string? from, [FromQuery] string? to)
+    public async Task<IResult> DeleteGroupTraffic(HttpContext context, int groupId, [FromQuery] string? from, [FromQuery] string? to)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
@@ -189,7 +292,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             return Results.BadRequest("Both from and to are required.");
         try
         {
-            if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
+            if (await _database.GetGroupAsync(user!.Id, groupId, context.RequestAborted) is null)
                 return Results.NotFound();
         }
         catch (UnauthorizedAccessException)
@@ -197,27 +300,27 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        int removed = await new TrafficDatabase(databaseOptions).DeleteSsmGroupRangeAsync(group, range, context.RequestAborted);
+        int removed = await new TrafficDatabase(databaseOptions).DeleteSsmGroupRangeAsync(groupId, range, context.RequestAborted);
         LogMutation(context, user.Id, $"deleted {removed} traffic sample(s)");
         return Results.Ok(new TrafficDeletionView(removed));
     }
 
-    public Task<IResult> RemoveGroupMember(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RemoveMembersAsync(userId, group, [user], ct), cancellationToken);
+    public Task<IResult> RemoveGroupMember(HttpContext context, int groupId, string user, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.RemoveMembersAsync(userId, groupId, [user], ct), cancellationToken);
 
-    public Task<IResult> SetGroupMemberCredential(HttpContext context, string group, string user, GroupMemberCredentialRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.SetMemberCredentialAsync(userId, group, user, request.Method, request.Password, ct),
+    public Task<IResult> SetGroupMemberCredential(HttpContext context, int groupId, string user, GroupMemberCredentialRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.SetMemberCredentialAsync(userId, groupId, user, request.Method, request.Password, ct),
             cancellationToken, "Invalid credential method, password, group, or user.");
 
-    public Task<IResult> RemoveGroupMemberCredential(HttpContext context, string group, string user, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RemoveMemberCredentialAsync(userId, group, user, ct),
+    public Task<IResult> RemoveGroupMemberCredential(HttpContext context, int groupId, string user, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.RemoveMemberCredentialAsync(userId, groupId, user, ct),
             cancellationToken, "Invalid group or user name.");
 
-    public Task<IResult> SetGroupType(HttpContext context, string group, GroupTypeRequest request, CancellationToken cancellationToken)
+    public Task<IResult> SetGroupType(HttpContext context, int groupId, GroupTypeRequest request, CancellationToken cancellationToken)
     {
         if (!TryParseGroupType(request.Type, out bool isPublic))
             return Task.FromResult(Results.BadRequest("Group type must be \"public\" or \"private\"."));
-        return Mutate(context, (db, userId, ct) => db.SetVisibilityAsync(userId, group, isPublic, ct), cancellationToken);
+        return Mutate(context, (db, userId, ct) => db.SetVisibilityAsync(userId, groupId, isPublic, ct), cancellationToken);
     }
 
     public Task<IResult> PullGroups(HttpContext context, GroupSyncRequest? request, CancellationToken cancellationToken) =>
@@ -226,7 +329,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     public Task<IResult> DeployGroups(HttpContext context, GroupSyncRequest? request, CancellationToken cancellationToken) =>
         SyncGroups(context, request?.Groups, pull: false, cancellationToken);
 
-    private async Task<IResult> SyncGroups(HttpContext context, IReadOnlyList<string>? groups, bool pull, CancellationToken cancellationToken)
+    private async Task<IResult> SyncGroups(HttpContext context, IReadOnlyList<int>? groups, bool pull, CancellationToken cancellationToken)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
@@ -238,7 +341,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         int userId = user!.Id;
         try
         {
-            var outcome = await new GroupSyncDatabase(databaseOptions).SyncForUserAsync(userId, groups, pull, cancellationToken);
+            var outcome = await new GroupSyncDatabase(databaseOptions).SyncForUserByIdsAsync(userId, groups, pull, cancellationToken);
             LogMutation(context, userId, outcome.Resolution.ToString());
             if (outcome.Resolution != OwnedResourceResult.Success)
                 return outcome.Resolution switch
@@ -250,7 +353,9 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
                 };
 
             var report = outcome.Report ?? throw new InvalidOperationException("Missing group sync report.");
-            return Results.Ok(new GroupSyncView([.. report.Groups], [.. report.FailedGroups]));
+            return Results.Ok(new GroupSyncView(
+                [.. report.GroupIds ?? []],
+                [.. report.FailedGroupIds ?? []]));
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -353,7 +458,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             return;
         var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(CultureInfo.InvariantCulture))));
         var remote = context.Features.Get<OriginalTransport>()?.RemoteAddress;
-        logger.LogInformation("Owner mutation {Method} group {Group} node {Node} by user hash {UserHash} from {RemoteAddress}: {Result}.",
-            context.Request.Method, context.Request.RouteValues["group"], context.Request.RouteValues["node"], identity, remote, result);
+        logger.LogInformation("Owner mutation {Method} group {GroupId} node {NodeId} by user hash {UserHash} from {RemoteAddress}: {Result}.",
+            context.Request.Method, context.Request.RouteValues["groupId"], context.Request.RouteValues["nodeId"], identity, remote, result);
     }
 }

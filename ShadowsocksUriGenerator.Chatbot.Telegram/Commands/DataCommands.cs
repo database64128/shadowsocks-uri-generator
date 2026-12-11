@@ -64,8 +64,8 @@ public static class DataCommands
         WriteTableBorder(builder, nameWidth, 11, 11, 11);
         builder.AppendLine($"|{"Group".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
         WriteTableBorder(builder, nameWidth, 11, 11, 11);
-        foreach (var record in records)
-            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.Group).PadRight(nameWidth)}|{FormatBytes(record.Total),11}|{FormatBytes(record.counters.DownlinkBytes),11}|{FormatBytes(record.counters.UplinkBytes),11}|");
+        foreach (var (group, counters, _, total) in records)
+            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(nameWidth)}|{FormatBytes(total),11}|{FormatBytes(counters.DownlinkBytes),11}|{FormatBytes(counters.UplinkBytes),11}|");
         WriteTableBorder(builder, nameWidth, 11, 11, 11);
         builder.AppendLine("```");
         if (outlineBytes != 0UL)
@@ -130,7 +130,7 @@ public static class DataCommands
         var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
         if (string.IsNullOrEmpty(requestedGroup))
         {
-            var ownedGroups = (await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken)).ToHashSet(StringComparer.Ordinal);
+            var ownedGroups = (await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken)).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
             var summary = new StringBuilder();
             summary.AppendLine($"Owned Groups: {ownedGroups.Count}");
             summary.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");

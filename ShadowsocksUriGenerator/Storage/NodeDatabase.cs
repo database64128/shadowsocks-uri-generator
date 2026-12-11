@@ -5,7 +5,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed record NodeInfo(
     string Group,
     string Name,
-    string Uuid,
+    Guid Uuid,
     string Host,
     int Port,
     string? Plugin,
@@ -110,7 +110,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         {
             GroupId = groupRecord.Id,
             Name = name,
-            Uuid = Guid.CreateVersion7().ToString(),
+            Uuid = Guid.CreateVersion7(),
             Host = host,
             Port = port,
             Plugin = plugin,

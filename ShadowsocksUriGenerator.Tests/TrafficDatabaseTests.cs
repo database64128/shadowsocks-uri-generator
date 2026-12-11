@@ -288,7 +288,7 @@ public class TrafficDatabaseTests
             }
 
             await store.UpgradeAsync();
-            await Assert.That(await store.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(8);
+            await Assert.That(await store.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(9);
             await Assert.That(await store.ReadAsync(db => db.SsmTrafficSamples.CountAsync())).IsEqualTo(0);
             await Assert.That(await store.ReadAsync(async db => (await db.Settings.SingleAsync()).SsmTrafficRetentionDays)).IsEqualTo(0);
 

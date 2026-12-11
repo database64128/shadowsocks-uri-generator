@@ -442,8 +442,8 @@ namespace ShadowsocksUriGenerator.CLI
             foreach (var group in nodes.GroupBy(x => x.Group).OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 Console.WriteLine($"Group: {group.Key}");
-                foreach (var node in group.OrderBy(x => x.Node, StringComparer.Ordinal))
-                    Console.WriteLine($"  {node.Node}");
+                foreach (var (_, node) in group.OrderBy(x => x.Node, StringComparer.Ordinal))
+                    Console.WriteLine($"  {node}");
             }
             return 0;
         }
