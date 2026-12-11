@@ -58,17 +58,18 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         if (groups is { Count: > 0 })
             query = query.Where(x => groups.Contains(x.Name));
         var rows = await query.OrderBy(x => x.Name).ToArrayAsync(cancellationToken);
+        int[] groupIds = [.. rows.Select(x => x.Id)];
         var owners = await GetOwnerNamesAsync(db, rows.Select(x => x.OwnerUserId), cancellationToken);
         var members = await db.Memberships.AsNoTracking()
-            .Where(x => rows.Select(g => g.Name).Contains(x.GroupName))
-            .GroupBy(x => x.GroupName)
-            .Select(x => new { GroupName = x.Key, Count = x.Count() })
-            .ToDictionaryAsync(x => x.GroupName, x => x.Count, cancellationToken);
+            .Where(x => groupIds.Contains(x.GroupId))
+            .GroupBy(x => x.GroupId)
+            .Select(x => new { GroupId = x.Key, Count = x.Count() })
+            .ToDictionaryAsync(x => x.GroupId, x => x.Count, cancellationToken);
         return [.. rows.Select(x => new GroupSummary(
             x.Name,
             x.IsPublic,
             x.OwnerUserId is int id && owners.TryGetValue(id, out string? owner) ? owner : "N/A",
-            members.GetValueOrDefault(x.Name),
+            members.GetValueOrDefault(x.Id),
             x.SsmBaseUri is not null,
             x.OutlineApiUrl is not null))];
     }
@@ -80,7 +81,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         if (g is null)
             return null;
         var owners = await GetOwnerNamesAsync(db, [g.OwnerUserId], cancellationToken);
-        int members = await db.Memberships.CountAsync(x => x.GroupName == name, cancellationToken);
+        int members = await db.Memberships.CountAsync(x => x.GroupId == g.Id, cancellationToken);
         return new(
             g.Name,
             g.IsPublic,
@@ -126,8 +127,10 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 results.Add((name, 1));
                 continue;
             }
+            int groupId = await GroupIds.AllocateAsync(db, cancellationToken);
             db.Groups.Add(new GroupRecord
             {
+                Id = groupId,
                 Name = name,
                 OwnerUserId = ownerId,
                 IsPublic = isPublic ?? false,
@@ -138,7 +141,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             {
                 var users = await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken);
                 foreach (string user in users)
-                    db.Memberships.Add(new MembershipRecord { UserName = user, GroupName = name });
+                    db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = groupId });
             }
             results.Add((name, 0));
             changed = true;
@@ -192,11 +195,11 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 {
                     var users = await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken);
                     var existing = await db.Memberships.AsNoTracking()
-                        .Where(x => x.GroupName == name)
+                        .Where(x => x.GroupId == g.Id)
                         .Select(x => x.UserName)
                         .ToArrayAsync(cancellationToken);
                     foreach (string user in users.Except(existing, StringComparer.Ordinal))
-                        db.Memberships.Add(new MembershipRecord { UserName = user, GroupName = name });
+                        db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = g.Id });
                 }
             }
             if (unsetOwner)
@@ -239,18 +242,6 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 return -2;
             await db.Groups.Where(x => x.Name == oldName).ExecuteUpdateAsync(
                 setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-            await db.Memberships.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-            await db.Nodes.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-            await db.NodeValues.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-            await db.OutlineKeys.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-            await db.OutlineUsage.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-            await db.SsmTrafficSamples.Where(x => x.GroupName == oldName).ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
             return 0;
         }, cancellationToken);
 
@@ -267,13 +258,13 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 results.Add((name, false));
                 continue;
             }
-            await db.Memberships.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.NodeValues.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.Nodes.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.OutlineUsage.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.OutlineKeys.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.SsmTrafficSamples.Where(x => x.GroupName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.Groups.Where(x => x.Name == name).ExecuteDeleteAsync(cancellationToken);
+            await db.Memberships.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.NodeValues.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.Nodes.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.OutlineUsage.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.OutlineKeys.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.SsmTrafficSamples.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
+            await db.Groups.Where(x => x.Id == g.Id).ExecuteDeleteAsync(cancellationToken);
             results.Add((name, true));
         }
         if (results.Any(x => x.Item2))
@@ -291,16 +282,16 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         if (groupRecord is null)
             return [];
         var memberships = await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupName == group)
+            .Where(x => x.GroupId == groupRecord.Id)
             .OrderBy(x => x.UserName)
             .ToArrayAsync(cancellationToken);
         var ssm = await new TrafficDatabase(options).GetSsmGroupAsync(group, TrafficRange.All, cancellationToken);
         var keys = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupName == group)
+            .Where(x => x.GroupId == groupRecord.Id)
             .Select(x => new { x.Id, x.Name })
             .ToArrayAsync(cancellationToken);
         var usage = await db.OutlineUsage.AsNoTracking()
-            .Where(x => x.GroupName == group)
+            .Where(x => x.GroupId == groupRecord.Id)
             .ToDictionaryAsync(x => x.KeyId, x => x.Bytes, cancellationToken);
         var outlineByName = keys
             .Where(x => int.TryParse(x.Id, out _))
@@ -345,9 +336,9 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 result--;
                 continue;
             }
-            if (await db.Memberships.AnyAsync(x => x.UserName == user && x.GroupName == group, cancellationToken))
+            if (await db.Memberships.AnyAsync(x => x.UserName == user && x.GroupId == g.Id, cancellationToken))
                 continue;
-            db.Memberships.Add(new MembershipRecord { UserName = user, GroupName = group });
+            db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = g.Id });
             changed = true;
         }
         if (changed)
@@ -368,7 +359,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return -2;
         if (g.IsPublic)
             return -1;
-        var query = db.Memberships.Where(x => x.GroupName == group);
+        var query = db.Memberships.Where(x => x.GroupId == g.Id);
         if (!allUsers)
             query = query.Where(x => users.Contains(x.UserName));
         var memberships = await query.ToArrayAsync(cancellationToken);
@@ -388,7 +379,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return -2;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (g is null)
             return -2;
         var names = allUsers
             ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
@@ -397,7 +389,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         bool changed = false;
         foreach (string user in names)
         {
-            var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserName == user && x.GroupName == group, cancellationToken);
+            var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserName == user && x.GroupId == g.Id, cancellationToken);
             if (membership is null)
             {
                 if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == user, cancellationToken))
@@ -405,7 +397,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                     result--;
                     continue;
                 }
-                membership = new MembershipRecord { UserName = user, GroupName = group };
+                membership = new MembershipRecord { UserName = user, GroupId = g.Id };
                 db.Memberships.Add(membership);
             }
             if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwrite)
@@ -430,9 +422,10 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (g is null)
             return -2;
-        var query = db.Memberships.Where(x => x.GroupName == group);
+        var query = db.Memberships.Where(x => x.GroupId == g.Id);
         if (!allUsers)
             query = query.Where(x => users.Contains(x.UserName));
         var memberships = await query.ToArrayAsync(cancellationToken);
@@ -498,7 +491,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             }
             foreach (string user in users)
             {
-                int updated = await db.Memberships.Where(x => x.UserName == user && x.GroupName == name)
+                int updated = await db.Memberships.Where(x => x.UserName == user && x.GroupId == g.Id)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DataLimitInBytes, limit), cancellationToken);
                 if (updated == 0)
                     result -= 2;
@@ -519,7 +512,6 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON", cancellationToken);
         int result = await action(db);
         if (result == 0)
         {

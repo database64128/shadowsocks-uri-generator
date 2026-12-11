@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -43,8 +43,44 @@ public class DatabaseSchemaStartupLockTests
             CREATE INDEX IX_Users_Uuid ON Users(Uuid);
             INSERT INTO Users VALUES ('alice', 'legacy-secret', '0', '0', '0');
             CREATE TABLE Memberships (UserName TEXT NOT NULL, GroupName TEXT NOT NULL, Method TEXT NOT NULL, Password TEXT NOT NULL, DataLimitInBytes TEXT NOT NULL, BytesUsed TEXT NOT NULL, BytesRemaining TEXT NOT NULL, PRIMARY KEY(UserName, GroupName));
-            CREATE TABLE Groups (Name TEXT PRIMARY KEY, OwnerUuid TEXT);
-            CREATE TABLE Nodes (GroupName TEXT, Name TEXT, OwnerUuid TEXT, PRIMARY KEY(GroupName, Name));
+            CREATE TABLE Groups (
+                Name TEXT PRIMARY KEY,
+                OwnerUuid TEXT,
+                DataLimitInBytes TEXT NOT NULL DEFAULT '0',
+                PerUserDataLimitInBytes TEXT NOT NULL DEFAULT '0',
+                BytesUsed TEXT NOT NULL DEFAULT '0',
+                OutlineApiUrl TEXT NULL,
+                OutlineCertSha256 TEXT NULL,
+                HasOutlineServerInfo INTEGER NOT NULL DEFAULT 0,
+                OutlineName TEXT NULL,
+                OutlineServerId TEXT NULL,
+                OutlineMetricsEnabled INTEGER NOT NULL DEFAULT 0,
+                OutlineCreatedTimestamp TEXT NOT NULL DEFAULT '',
+                OutlineVersion TEXT NULL,
+                OutlineAccessKeyDataLimit TEXT NULL,
+                OutlinePortForNewAccessKeys INTEGER NOT NULL DEFAULT 0,
+                OutlineHostnameForAccessKeys TEXT NULL,
+                HasOutlineAccessKeys INTEGER NOT NULL DEFAULT 0,
+                HasOutlineDataUsage INTEGER NOT NULL DEFAULT 0,
+                SsmBaseUri TEXT NULL,
+                SsmServerMethod TEXT NULL,
+                SsmServerName TEXT NULL,
+                SsmApiVersion TEXT NULL
+            );
+            CREATE TABLE Nodes (
+                GroupName TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Uuid TEXT NOT NULL DEFAULT '',
+                Host TEXT NOT NULL DEFAULT '',
+                Port INTEGER NOT NULL DEFAULT 0,
+                Plugin TEXT NULL,
+                PluginVersion TEXT NULL,
+                PluginOpts TEXT NULL,
+                PluginArguments TEXT NULL,
+                Deactivated INTEGER NOT NULL DEFAULT 0,
+                OwnerUuid TEXT NULL,
+                PRIMARY KEY(GroupName, Name)
+            );
             CREATE TABLE BotAssociations (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
             INSERT INTO BotAssociations VALUES (42, 'legacy-secret');
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserUuid TEXT NOT NULL);
@@ -86,6 +122,8 @@ public class DatabaseSchemaStartupLockTests
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
         await ExecuteAsync(connection, """
+            DROP TABLE SsmUserTrafficSamples;
+            DROP TABLE SsmTrafficSamples;
             CREATE TABLE Settings_v3 (
                 Id INTEGER NOT NULL CONSTRAINT PK_Settings PRIMARY KEY,
                 UserDataUsageDefaultSortBy INTEGER NOT NULL,

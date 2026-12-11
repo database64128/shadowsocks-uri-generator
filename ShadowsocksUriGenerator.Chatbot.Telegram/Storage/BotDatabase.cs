@@ -122,7 +122,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         {
             query = query.Where(group => group.IsPublic
                 || group.OwnerUserId == user.Id
-                || db.Memberships.Any(m => m.GroupName == group.Name && m.UserName == user.Name));
+                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserName == user.Name));
         }
 
         var rows = await query
@@ -151,28 +151,37 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         if (groupNames.Length == 0)
             return [];
 
-        var nodeRows = await db.Nodes.AsNoTracking()
-            .Where(x => groupNames.Contains(x.GroupName))
-            .OrderBy(x => x.GroupName)
-            .ThenBy(x => x.Name)
+        var groupIds = await db.Groups.AsNoTracking()
+            .Where(x => groupNames.Contains(x.Name))
+            .Select(x => x.Id)
+            .ToArrayAsync(cancellationToken);
+        if (groupIds.Length == 0)
+            return [];
+
+        var nodeRows = await (from node in db.Nodes.AsNoTracking()
+                              join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
+                              where groupIds.Contains(node.GroupId)
+                              orderby g.Name, node.Name
+                              select new { Node = node, GroupName = g.Name })
             .ToArrayAsync(cancellationToken);
         var values = await db.NodeValues.AsNoTracking()
-            .Where(x => groupNames.Contains(x.GroupName))
+            .Where(x => groupIds.Contains(x.GroupId))
             .OrderBy(x => x.Position)
-            .Select(x => new { x.GroupName, x.NodeName, x.IsIdentityPsk, x.Value })
+            .Select(x => new { x.GroupId, x.NodeName, x.IsIdentityPsk, x.Value })
             .ToArrayAsync(cancellationToken);
-        var ownerNames = await GetUserNamesAsync(db, nodeRows.Select(x => x.OwnerUserId), cancellationToken);
+        var ownerNames = await GetUserNamesAsync(db, nodeRows.Select(x => x.Node.OwnerUserId), cancellationToken);
         var valueMap = values
-            .GroupBy(x => (x.GroupName, x.NodeName))
+            .GroupBy(x => (x.GroupId, x.NodeName))
             .ToDictionary(x => x.Key, x => x.ToArray());
 
-        return [.. nodeRows.Select(node =>
+        return [.. nodeRows.Select(row =>
         {
-            valueMap.TryGetValue((node.GroupName, node.Name), out var nodeValues);
+            var node = row.Node;
+            valueMap.TryGetValue((node.GroupId, node.Name), out var nodeValues);
             var tags = nodeValues?.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
             var identityPsks = nodeValues?.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
             var ownerName = node.OwnerUserId is int ownerId && ownerNames.TryGetValue(ownerId, out var name) ? name : null;
-            return new BotNode(node.GroupName, node.Name, ownerName, new OwnedNodeDetails(
+            return new BotNode(row.GroupName, node.Name, ownerName, new OwnedNodeDetails(
                 node.Host,
                 node.Port,
                 node.Plugin,
@@ -205,8 +214,11 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
     public async Task<BotGroupMemberUsage[]> ListGroupMembersAsync(string groupName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        int? groupId = await GroupIds.ResolveAsync(db, groupName, cancellationToken);
+        if (groupId is null)
+            return [];
         return await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupName == groupName)
+            .Where(x => x.GroupId == groupId)
             .OrderBy(x => x.UserName)
             .Select(x => new BotGroupMemberUsage(x.UserName))
             .ToArrayAsync(cancellationToken);
@@ -217,20 +229,27 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         var query = db.Memberships.AsNoTracking().Where(x => x.UserName == userName);
         if (!string.IsNullOrEmpty(group))
-            query = query.Where(x => x.GroupName == group);
-        return await query
-            .OrderBy(x => x.GroupName)
-            .Select(x => new BotCredential(x.GroupName, x.Method, x.Password))
+        {
+            int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
+            if (groupId is null)
+                return [];
+            query = query.Where(x => x.GroupId == groupId);
+        }
+        return await (from membership in query
+                      join g in db.Groups.AsNoTracking() on membership.GroupId equals g.Id
+                      orderby g.Name
+                      select new BotCredential(g.Name, membership.Method, membership.Password))
             .ToArrayAsync(cancellationToken);
     }
 
     public async Task<BotCustomLimit[]> GetUserCustomLimitsAsync(string userName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        return await db.Memberships.AsNoTracking()
-            .Where(x => x.UserName == userName && x.DataLimitInBytes > 0)
-            .OrderBy(x => x.GroupName)
-            .Select(x => new BotCustomLimit(x.GroupName, x.DataLimitInBytes))
+        return await (from membership in db.Memberships.AsNoTracking()
+                      join g in db.Groups.AsNoTracking() on membership.GroupId equals g.Id
+                      where membership.UserName == userName && membership.DataLimitInBytes > 0
+                      orderby g.Name
+                      select new BotCustomLimit(g.Name, membership.DataLimitInBytes))
             .ToArrayAsync(cancellationToken);
     }
 
@@ -242,7 +261,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
             && (allGroups
                 || group.IsPublic
                 || group.OwnerUserId == user.Id
-                || db.Memberships.Any(m => m.GroupName == group.Name && m.UserName == user.Name)),
+                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserName == user.Name)),
             cancellationToken);
     }
 
@@ -251,13 +270,13 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         var group = await db.Groups.AsNoTracking()
             .Where(x => x.Name == groupName)
-            .Select(x => new { x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
+            .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
             .SingleOrDefaultAsync(cancellationToken);
         if (group is null)
             return null;
 
         var customLimits = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupName == groupName && x.DataLimit != null)
+            .Where(x => x.GroupId == group.Id && x.DataLimit != null)
             .OrderBy(x => x.Position)
             .Select(x => new BotCustomLimit(x.Name, x.DataLimit!.Value))
             .ToArrayAsync(cancellationToken);

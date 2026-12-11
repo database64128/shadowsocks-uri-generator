@@ -208,11 +208,12 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("baseUri").GetString()).IsEqualTo("https://ssm.example.com/");
                     await Assert.That(json.RootElement.GetProperty("serverMethod").GetString()).IsEqualTo("2022-blake3-aes-128-gcm");
                 }
-                await store.WriteAsync(db =>
+                await store.WriteAsync(async db =>
                 {
+                    int alphaId = await db.Groups.Where(x => x.Name == "alpha").Select(x => x.Id).SingleAsync();
                     db.SsmTrafficSamples.Add(new SsmTrafficSampleRecord
                     {
-                        GroupName = "alpha",
+                        GroupId = alphaId,
                         CollectedAt = new DateTimeOffset(2026, 1, 15, 12, 0, 0, TimeSpan.Zero),
                         DownlinkPackets = 10,
                         DownlinkBytes = 100,
@@ -235,8 +236,7 @@ public class OwnedApiIntegrationTests
                             },
                         ],
                     });
-                    db.OutlineUsage.Add(new OutlineUsageRecord { GroupName = "alpha", KeyId = 1, Bytes = 123 });
-                    return Task.CompletedTask;
+                    db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = alphaId, KeyId = 1, Bytes = 123 });
                 });
                 using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", aliceToken, true, null, timeout.Token))
                 {

@@ -17,6 +17,7 @@ public class GroupSyncDatabaseTests
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord
                 {
+                    Id = 1,
                     Name = "alpha",
                     IsPublic = true,
                     OwnerUserId = 1,
@@ -27,7 +28,7 @@ public class GroupSyncDatabaseTests
                 db.Memberships.Add(new MembershipRecord
                 {
                     UserName = "alice",
-                    GroupName = "alpha",
+                    GroupId = 1,
                     Method = "aes-256-gcm",
                     Password = "password",
                     DataLimitInBytes = 100,

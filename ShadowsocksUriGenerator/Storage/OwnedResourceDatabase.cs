@@ -75,16 +75,18 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     public async Task<IReadOnlyList<OwnedNodeInfo>> ListNodesAsync(int userId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var nodes = await db.Nodes.AsNoTracking()
-            .Where(x => x.OwnerUserId == userId)
-            .OrderBy(x => x.GroupName)
-            .ThenBy(x => x.Name)
+        var rows = await (from node in db.Nodes.AsNoTracking()
+                          join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
+                          where node.OwnerUserId == userId
+                          orderby g.Name, node.Name
+                          select new { Node = node, GroupName = g.Name })
             .ToArrayAsync(cancellationToken);
+        int[] groupIds = [.. rows.Select(row => row.Node.GroupId).Distinct()];
         var values = await db.NodeValues.AsNoTracking()
-            .Where(x => nodes.Select(n => n.GroupName).Contains(x.GroupName))
+            .Where(x => groupIds.Contains(x.GroupId))
             .OrderBy(x => x.Position)
             .ToArrayAsync(cancellationToken);
-        return [.. nodes.Select(node => ToNodeInfo(node, values))];
+        return [.. rows.Select(row => ToNodeInfo(row.Node, row.GroupName, values))];
     }
 
     public async Task<OwnedGroupInfo?> GetGroupAsync(int userId, string groupName, CancellationToken cancellationToken = default)
@@ -110,10 +112,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (await GroupNameExistsAsync(db, groupName, cancellationToken))
             return OwnedResourceResult.Conflict;
 
-        db.Groups.Add(new GroupRecord { Name = groupName, OwnerUserId = userId, IsPublic = isPublic });
+        int groupId = await GroupIds.AllocateAsync(db, cancellationToken);
+        db.Groups.Add(new GroupRecord { Id = groupId, Name = groupName, OwnerUserId = userId, IsPublic = isPublic });
         await db.SaveChangesAsync(cancellationToken);
         if (isPublic)
-            await AddPublicMembershipsAsync(db, groupName, cancellationToken);
+            await AddPublicMembershipsAsync(db, groupId, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -130,24 +133,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return group.Result;
         if (await GroupNameExistsAsync(db, newName, cancellationToken))
             return OwnedResourceResult.Conflict;
-        if (await db.Nodes.AnyAsync(x => x.GroupName == groupName && x.OwnerUserId != userId, cancellationToken))
+        int groupId = group.Group!.Id;
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.OwnerUserId != userId, cancellationToken))
             return OwnedResourceResult.Conflict;
 
-        await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON;", cancellationToken);
-        await db.Groups.Where(x => x.Name == groupName)
+        await db.Groups.Where(x => x.Id == groupId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        await db.Memberships.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.Nodes.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.NodeValues.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.OutlineKeys.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.OutlineUsage.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
-        await db.SsmTrafficSamples.Where(x => x.GroupName == groupName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.GroupName, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -162,11 +153,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var group = await GetOwnedGroupAsync(db, userId, groupName, cancellationToken);
         if (group.Result != OwnedResourceResult.Success)
             return group.Result;
-        if (await db.Nodes.AnyAsync(x => x.GroupName == groupName && x.OwnerUserId != userId, cancellationToken))
+        int groupId = group.Group!.Id;
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.OwnerUserId != userId, cancellationToken))
             return OwnedResourceResult.Conflict;
 
-        await db.Memberships.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
-        await db.Groups.Where(x => x.Name == groupName).ExecuteDeleteAsync(cancellationToken);
+        await db.Memberships.Where(x => x.GroupId == groupId).ExecuteDeleteAsync(cancellationToken);
+        await db.Groups.Where(x => x.Id == groupId).ExecuteDeleteAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -181,11 +173,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (group.OwnerUserId != userId)
             throw new UnauthorizedAccessException("The group is owned by another user.");
 
+        int groupId = group.Id;
         var rows = group.IsPublic
             ? await (from user in db.Users.AsNoTracking()
                      join membership in db.Memberships.AsNoTracking()
-                         on new { UserName = user.Name, GroupName = groupName }
-                         equals new { membership.UserName, membership.GroupName } into memberships
+                         on new { UserName = user.Name, GroupId = groupId }
+                         equals new { membership.UserName, membership.GroupId } into memberships
                      from membership in memberships.DefaultIfEmpty()
                      orderby user.Name
                      select new MemberRow(user.Name, membership == null ? null : membership.Method,
@@ -194,7 +187,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                 .ToArrayAsync(cancellationToken)
             : await (from membership in db.Memberships.AsNoTracking()
                      join user in db.Users.AsNoTracking() on membership.UserName equals user.Name
-                     where membership.GroupName == groupName
+                     where membership.GroupId == groupId
                      orderby user.Name
                      select new MemberRow(user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken);
@@ -254,18 +247,19 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                 return OwnedResourceResult.NotFound;
         }
 
+        int groupId = group.Group!.Id;
         var memberships = allUsers
             ? await db.Memberships
-                .Where(x => x.GroupName == groupName)
+                .Where(x => x.GroupId == groupId)
                 .ToDictionaryAsync(x => x.UserName, cancellationToken)
             : await db.Memberships
-                .Where(x => x.GroupName == groupName && targets.Contains(x.UserName))
+                .Where(x => x.GroupId == groupId && targets.Contains(x.UserName))
                 .ToDictionaryAsync(x => x.UserName, cancellationToken);
         foreach (var userName in targets)
         {
             if (!memberships.TryGetValue(userName, out var membership))
             {
-                membership = new MembershipRecord { UserName = userName, GroupName = groupName };
+                membership = new MembershipRecord { UserName = userName, GroupId = groupId };
                 db.Memberships.Add(membership);
             }
             else if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwriteExisting)
@@ -288,7 +282,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (group.Result != OwnedResourceResult.Success)
             return new Dictionary<string, string>();
         return await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupName == groupName && x.Method != "" && x.Password != "")
+            .Where(x => x.GroupId == group.Group!.Id && x.Method != "" && x.Password != "")
             .OrderBy(x => x.UserName)
             .ToDictionaryAsync(x => x.UserName, x => x.Password, cancellationToken);
     }
@@ -318,11 +312,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (!await db.Users.AnyAsync(x => x.Name == userName, cancellationToken))
             return OwnedResourceResult.NotFound;
 
+        int groupId = group.Group!.Id;
         var membership = await db.Memberships.SingleOrDefaultAsync(
-            x => x.UserName == userName && x.GroupName == groupName, cancellationToken);
+            x => x.UserName == userName && x.GroupId == groupId, cancellationToken);
         if (membership is null)
         {
-            membership = new MembershipRecord { UserName = userName, GroupName = groupName };
+            membership = new MembershipRecord { UserName = userName, GroupId = groupId };
             db.Memberships.Add(membership);
         }
         membership.Method = normalizedMethod;
@@ -351,7 +346,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.NotFound;
 
         var membership = await db.Memberships.SingleOrDefaultAsync(
-            x => x.UserName == userName && x.GroupName == groupName, cancellationToken);
+            x => x.UserName == userName && x.GroupId == group.Group!.Id, cancellationToken);
         if (membership is null)
         {
             if (group.Group!.IsPublic)
@@ -387,11 +382,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.NotFound;
 
         var members = await db.Memberships
-            .Where(x => x.GroupName == groupName && distinct.Contains(x.UserName))
+            .Where(x => x.GroupId == group.Group!.Id && distinct.Contains(x.UserName))
             .Select(x => x.UserName)
             .ToArrayAsync(cancellationToken);
         foreach (var userName in distinct.Except(members, StringComparer.Ordinal))
-            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupName = groupName });
+            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = group.Group.Id });
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -414,7 +409,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         int existing = await db.Users.AsNoTracking().CountAsync(x => distinct.Contains(x.Name), cancellationToken);
         if (existing != distinct.Length)
             return OwnedResourceResult.NotFound;
-        await db.Memberships.Where(x => x.GroupName == groupName && distinct.Contains(x.UserName))
+        await db.Memberships.Where(x => x.GroupId == group.Group!.Id && distinct.Contains(x.UserName))
             .ExecuteDeleteAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -433,7 +428,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         group.Group!.IsPublic = isPublic;
         await db.SaveChangesAsync(cancellationToken);
         if (isPublic)
-            await AddPublicMembershipsAsync(db, groupName, cancellationToken);
+            await AddPublicMembershipsAsync(db, group.Group.Id, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -456,16 +451,15 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     }
 
     private static async Task<bool> GroupNameExistsAsync(StorageContext db, string name, CancellationToken cancellationToken) =>
-        await db.Groups.AnyAsync(x => x.Name == name, cancellationToken) ||
-        await db.Memberships.AnyAsync(x => x.GroupName == name, cancellationToken);
+        await db.Groups.AnyAsync(x => x.Name == name, cancellationToken);
 
-    private static async Task AddPublicMembershipsAsync(StorageContext db, string groupName, CancellationToken cancellationToken)
+    private static async Task AddPublicMembershipsAsync(StorageContext db, int groupId, CancellationToken cancellationToken)
     {
         var missing = await (from user in db.Users
-                             where !db.Memberships.Any(x => x.GroupName == groupName && x.UserName == user.Name)
+                             where !db.Memberships.Any(x => x.GroupId == groupId && x.UserName == user.Name)
                              select user.Name).ToArrayAsync(cancellationToken);
         foreach (var userName in missing)
-            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupName = groupName });
+            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = groupId });
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -483,14 +477,15 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var group = await GetOwnedGroupAsync(db, userId, groupName, cancellationToken);
         if (group.Result != OwnedResourceResult.Success)
             return group.Result;
-        if (await db.Nodes.AnyAsync(x => x.GroupName == groupName && x.Name == nodeName, cancellationToken))
+        int groupId = group.Group!.Id;
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == nodeName, cancellationToken))
             return OwnedResourceResult.Conflict;
 
         var node = new NodeRecord
         {
-            GroupName = groupName,
+            GroupId = groupId,
             Name = nodeName,
-            Uuid = Guid.NewGuid().ToString(),
+            Uuid = Guid.CreateVersion7().ToString(),
             Host = details.Host,
             Port = details.Port,
             Plugin = details.Plugin,
@@ -501,7 +496,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             OwnerUserId = userId,
         };
         db.Nodes.Add(node);
-        AddNodeValues(db, nodeName, groupName, details);
+        AddNodeValues(db, nodeName, groupId, details);
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -523,7 +518,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (node.Result != OwnedResourceResult.Success)
             return node.Result;
         var entity = node.Node!;
-        await ApplyNodeDetailsAsync(db, entity, groupName, nodeName, details, cancellationToken);
+        await ApplyNodeDetailsAsync(db, entity, nodeName, details, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -544,10 +539,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (node.Result != OwnedResourceResult.Success)
             return node.Result;
         var values = await db.NodeValues.AsNoTracking()
-            .Where(x => x.GroupName == groupName && x.NodeName == nodeName)
+            .Where(x => x.GroupId == node.Node!.GroupId && x.NodeName == nodeName)
             .OrderBy(x => x.Position)
             .ToArrayAsync(cancellationToken);
-        var current = ToNodeInfo(node.Node!, values).Details;
+        var current = ToNodeInfo(node.Node!, groupName, values).Details;
         var details = new OwnedNodeDetails(
             patch.Host ?? current.Host,
             patch.Port ?? current.Port,
@@ -560,7 +555,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             patch.IdentityPsks ?? current.IdentityPsks);
         if (!IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
-        await ApplyNodeDetailsAsync(db, node.Node!, groupName, nodeName, details, cancellationToken);
+        await ApplyNodeDetailsAsync(db, node.Node!, nodeName, details, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -575,13 +570,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var node = await GetOwnedNodeAsync(db, userId, groupName, nodeName, cancellationToken);
         if (node.Result != OwnedResourceResult.Success)
             return node.Result;
-        if (await db.Nodes.AnyAsync(x => x.GroupName == groupName && x.Name == newName, cancellationToken))
+        int groupId = node.Node!.GroupId;
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == newName, cancellationToken))
             return OwnedResourceResult.Conflict;
 
         await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON;", cancellationToken);
-        await db.NodeValues.Where(x => x.GroupName == groupName && x.NodeName == nodeName)
+        await db.NodeValues.Where(x => x.GroupId == groupId && x.NodeName == nodeName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NodeName, newName), cancellationToken);
-        await db.Nodes.Where(x => x.GroupName == groupName && x.Name == nodeName)
+        await db.Nodes.Where(x => x.GroupId == groupId && x.Name == nodeName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -597,7 +593,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var node = await GetOwnedNodeAsync(db, userId, groupName, nodeName, cancellationToken);
         if (node.Result != OwnedResourceResult.Success)
             return node.Result;
-        await db.Nodes.Where(x => x.GroupName == groupName && x.Name == nodeName).ExecuteDeleteAsync(cancellationToken);
+        await db.Nodes.Where(x => x.GroupId == node.Node!.GroupId && x.Name == nodeName).ExecuteDeleteAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -610,10 +606,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (node.Result != OwnedResourceResult.Success)
             return null;
         var values = await db.NodeValues.AsNoTracking()
-            .Where(x => x.GroupName == groupName && x.NodeName == nodeName)
+            .Where(x => x.GroupId == node.Node!.GroupId && x.NodeName == nodeName)
             .OrderBy(x => x.Position)
             .ToArrayAsync(cancellationToken);
-        return ToNodeInfo(node.Node!, values);
+        return ToNodeInfo(node.Node!, groupName, values);
     }
 
     public async Task<Ssmv1ServerDetails?> GetSsmv1Async(int userId, string groupName, CancellationToken cancellationToken = default)
@@ -674,7 +670,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         group.Group.SsmServerMethod = null;
         group.Group.SsmServerName = null;
         group.Group.SsmApiVersion = null;
-        await db.SsmTrafficSamples.Where(x => x.GroupName == groupName).ExecuteDeleteAsync(cancellationToken);
+        await db.SsmTrafficSamples.Where(x => x.GroupId == group.Group!.Id).ExecuteDeleteAsync(cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -717,8 +713,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     {
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId, cancellationToken))
             return (OwnedResourceResult.UserNotFound, null);
+        int? groupId = await GroupIds.ResolveAsync(db, groupName, cancellationToken);
+        if (groupId is null)
+            return (OwnedResourceResult.NotFound, null);
         var node = await db.Nodes.SingleOrDefaultAsync(
-            x => x.GroupName == groupName && x.Name == nodeName, cancellationToken);
+            x => x.GroupId == groupId && x.Name == nodeName, cancellationToken);
         if (node is null)
             return (OwnedResourceResult.NotFound, null);
         return node.OwnerUserId == userId
@@ -729,7 +728,6 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     private static async Task ApplyNodeDetailsAsync(
         StorageContext db,
         NodeRecord entity,
-        string groupName,
         string nodeName,
         OwnedNodeDetails details,
         CancellationToken cancellationToken)
@@ -741,18 +739,18 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         entity.PluginOpts = details.PluginOptions;
         entity.PluginArguments = details.PluginArguments;
         entity.Deactivated = details.Deactivated;
-        await db.NodeValues.Where(x => x.GroupName == groupName && x.NodeName == nodeName)
+        await db.NodeValues.Where(x => x.GroupId == entity.GroupId && x.NodeName == nodeName)
             .ExecuteDeleteAsync(cancellationToken);
-        AddNodeValues(db, nodeName, groupName, details);
+        AddNodeValues(db, nodeName, entity.GroupId, details);
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private static void AddNodeValues(StorageContext db, string nodeName, string groupName, OwnedNodeDetails details)
+    private static void AddNodeValues(StorageContext db, string nodeName, int groupId, OwnedNodeDetails details)
     {
         for (int i = 0; i < details.Tags.Count; i++)
-            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, Position = i, Value = details.Tags[i] });
+            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, Position = i, Value = details.Tags[i] });
         for (int i = 0; i < details.IdentityPsks.Count; i++)
-            db.NodeValues.Add(new NodeValueRecord { GroupName = groupName, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = details.IdentityPsks[i] });
+            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = details.IdentityPsks[i] });
     }
 
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
@@ -788,10 +786,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         string? Password,
         ulong DataLimitInBytes);
 
-    private static OwnedNodeInfo ToNodeInfo(NodeRecord node, NodeValueRecord[] values)
+    private static OwnedNodeInfo ToNodeInfo(NodeRecord node, string groupName, NodeValueRecord[] values)
     {
-        var nodeValues = values.Where(x => x.GroupName == node.GroupName && x.NodeName == node.Name).ToArray();
-        return new(node.GroupName, node.Name, node.Uuid, new OwnedNodeDetails(
+        var nodeValues = values.Where(x => x.GroupId == node.GroupId && x.NodeName == node.Name).ToArray();
+        return new(groupName, node.Name, node.Uuid, new OwnedNodeDetails(
             node.Host,
             node.Port,
             node.Plugin,

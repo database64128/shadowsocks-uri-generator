@@ -35,20 +35,24 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     public async Task<IReadOnlyList<NodeInfo>> ListAsync(IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var query = db.Nodes.AsNoTracking();
+        var query = from node in db.Nodes.AsNoTracking()
+                    join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
+                    select new { Node = node, GroupName = g.Name };
         if (groups is { Count: > 0 })
             query = query.Where(x => groups.Contains(x.GroupName));
-        var nodes = await query.OrderBy(x => x.GroupName).ThenBy(x => x.Name).ToArrayAsync(cancellationToken);
+        var rows = await query.OrderBy(x => x.GroupName).ThenBy(x => x.Node.Name).ToArrayAsync(cancellationToken);
+        int[] groupIds = [.. rows.Select(x => x.Node.GroupId).Distinct()];
         var values = await db.NodeValues.AsNoTracking()
-            .Where(x => nodes.Select(n => n.GroupName).Contains(x.GroupName))
+            .Where(x => groupIds.Contains(x.GroupId))
             .OrderBy(x => x.Position)
             .ToArrayAsync(cancellationToken);
-        var owners = await GetOwnerNamesAsync(db, nodes.Select(x => x.OwnerUserId), cancellationToken);
-        return [.. nodes.Select(node =>
+        var owners = await GetOwnerNamesAsync(db, rows.Select(x => x.Node.OwnerUserId), cancellationToken);
+        return [.. rows.Select(row =>
         {
-            var nodeValues = values.Where(x => x.GroupName == node.GroupName && x.NodeName == node.Name).ToArray();
+            var node = row.Node;
+            var nodeValues = values.Where(x => x.GroupId == node.GroupId && x.NodeName == node.Name).ToArray();
             return new NodeInfo(
-                node.GroupName,
+                row.GroupName,
                 node.Name,
                 node.Uuid,
                 node.Host,
@@ -89,9 +93,10 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             return new(group, name, NodeMutationStatus.InvalidInput);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (groupRecord is null)
             return new(group, name, NodeMutationStatus.GroupNotFound);
-        if (await db.Nodes.AnyAsync(x => x.GroupName == group && x.Name == name, cancellationToken))
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupRecord.Id && x.Name == name, cancellationToken))
             return new(group, name, NodeMutationStatus.Conflict);
         int? ownerId = null;
         if (!string.IsNullOrEmpty(owner))
@@ -103,9 +108,9 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         }
         db.Nodes.Add(new NodeRecord
         {
-            GroupName = group,
+            GroupId = groupRecord.Id,
             Name = name,
-            Uuid = Guid.NewGuid().ToString(),
+            Uuid = Guid.CreateVersion7().ToString(),
             Host = host,
             Port = port,
             Plugin = plugin,
@@ -116,9 +121,9 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         });
         int position = 0;
         foreach (string tag in tags.Distinct(StringComparer.Ordinal))
-            db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, Position = position++, Value = tag });
+            db.NodeValues.Add(new NodeValueRecord { GroupId = groupRecord.Id, NodeName = name, Position = position++, Value = tag });
         foreach (string psk in identityPsks)
-            db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, IsIdentityPsk = true, Position = position++, Value = psk });
+            db.NodeValues.Add(new NodeValueRecord { GroupId = groupRecord.Id, NodeName = name, IsIdentityPsk = true, Position = position++, Value = psk });
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -146,11 +151,13 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (groupRecord is null)
             return new(group, name, NodeMutationStatus.GroupNotFound);
-        var node = await db.Nodes.SingleOrDefaultAsync(x => x.GroupName == group && x.Name == name, cancellationToken);
+        var node = await db.Nodes.SingleOrDefaultAsync(x => x.GroupId == groupRecord.Id && x.Name == name, cancellationToken);
         if (node is null)
             return new(group, name, NodeMutationStatus.NodeNotFound);
+        int groupId = node.GroupId;
         if (!string.IsNullOrEmpty(host))
             node.Host = host;
         if (port > 0)
@@ -179,7 +186,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         }
         if (unsetOwner)
             node.OwnerUserId = null;
-        var values = await db.NodeValues.Where(x => x.GroupName == group && x.NodeName == name).OrderBy(x => x.Position).ToArrayAsync(cancellationToken);
+        var values = await db.NodeValues.Where(x => x.GroupId == groupId && x.NodeName == name).OrderBy(x => x.Position).ToArrayAsync(cancellationToken);
         if (clearTags)
             db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk));
         else
@@ -189,7 +196,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
             foreach (string tag in addTags)
                 if (!values.Any(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.Ordinal)))
-                    db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, Position = position++, Value = tag });
+                    db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = name, Position = position++, Value = tag });
         }
         if (clearIPSKs)
             db.NodeValues.RemoveRange(values.Where(x => x.IsIdentityPsk));
@@ -198,7 +205,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             db.NodeValues.RemoveRange(values.Where(x => x.IsIdentityPsk));
             int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
             foreach (string psk in identityPsks)
-                db.NodeValues.Add(new NodeValueRecord { GroupName = group, NodeName = name, IsIdentityPsk = true, Position = position++, Value = psk });
+                db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = name, IsIdentityPsk = true, Position = position++, Value = psk });
         }
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
@@ -211,15 +218,17 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON", cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (groupRecord is null)
             return new(group, oldName, NodeMutationStatus.GroupNotFound);
-        if (!await db.Nodes.AnyAsync(x => x.GroupName == group && x.Name == oldName, cancellationToken))
+        int groupId = groupRecord.Id;
+        if (!await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == oldName, cancellationToken))
             return new(group, oldName, NodeMutationStatus.NodeNotFound);
-        if (await db.Nodes.AnyAsync(x => x.GroupName == group && x.Name == newName, cancellationToken))
+        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == newName, cancellationToken))
             return new(group, newName, NodeMutationStatus.Conflict);
-        await db.Nodes.Where(x => x.GroupName == group && x.Name == oldName)
+        await db.Nodes.Where(x => x.GroupId == groupId && x.Name == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        await db.NodeValues.Where(x => x.GroupName == group && x.NodeName == oldName)
+        await db.NodeValues.Where(x => x.GroupId == groupId && x.NodeName == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NodeName, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -230,18 +239,20 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (groupRecord is null)
             return [new(group, "*", NodeMutationStatus.GroupNotFound)];
+        int groupId = groupRecord.Id;
         var results = new List<NodeMutation>(names.Count);
         foreach (string name in names)
         {
-            if (!await db.Nodes.AnyAsync(x => x.GroupName == group && x.Name == name, cancellationToken))
+            if (!await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == name, cancellationToken))
             {
                 results.Add(new(group, name, NodeMutationStatus.NodeNotFound));
                 continue;
             }
-            await db.NodeValues.Where(x => x.GroupName == group && x.NodeName == name).ExecuteDeleteAsync(cancellationToken);
-            await db.Nodes.Where(x => x.GroupName == group && x.Name == name).ExecuteDeleteAsync(cancellationToken);
+            await db.NodeValues.Where(x => x.GroupId == groupId && x.NodeName == name).ExecuteDeleteAsync(cancellationToken);
+            await db.Nodes.Where(x => x.GroupId == groupId && x.Name == name).ExecuteDeleteAsync(cancellationToken);
             results.Add(new(group, name, NodeMutationStatus.Success));
         }
         if (results.Any(x => x.Status == NodeMutationStatus.Success))
@@ -256,9 +267,10 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Groups.AnyAsync(x => x.Name == group, cancellationToken))
+        var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
+        if (groupRecord is null)
             return -2;
-        var query = db.Nodes.Where(x => x.GroupName == group);
+        var query = db.Nodes.Where(x => x.GroupId == groupRecord.Id);
         if (!allNodes)
             query = query.Where(x => names.Contains(x.Name));
         int updated = await query.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Deactivated, !active), cancellationToken);
@@ -282,15 +294,18 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var query = db.Nodes.AsQueryable();
+        var query = from node in db.Nodes.AsQueryable()
+                    join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
+                    select new { Node = node, GroupName = g.Name };
         if (!allGroups)
             query = query.Where(x => groups.Contains(x.GroupName));
         if (!allNodes)
-            query = query.Where(x => names.Contains(x.Name));
-        var nodes = await query.ToArrayAsync(cancellationToken);
-        foreach (var node in nodes)
+            query = query.Where(x => names.Contains(x.Node.Name));
+        var rows = await query.ToArrayAsync(cancellationToken);
+        foreach (var row in rows)
         {
-            var values = await db.NodeValues.Where(x => x.GroupName == node.GroupName && x.NodeName == node.Name && !x.IsIdentityPsk).ToArrayAsync(cancellationToken);
+            var node = row.Node;
+            var values = await db.NodeValues.Where(x => x.GroupId == node.GroupId && x.NodeName == node.Name && !x.IsIdentityPsk).ToArrayAsync(cancellationToken);
             if (clear)
                 db.NodeValues.RemoveRange(values);
             else
@@ -300,10 +315,10 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
                 int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
                 foreach (string tag in add)
                     if (!values.Any(x => string.Equals(x.Value, tag, StringComparison.Ordinal)))
-                        db.NodeValues.Add(new NodeValueRecord { GroupName = node.GroupName, NodeName = node.Name, Position = position++, Value = tag });
+                        db.NodeValues.Add(new NodeValueRecord { GroupId = node.GroupId, NodeName = node.Name, Position = position++, Value = tag });
             }
         }
-        if (nodes.Length != 0)
+        if (rows.Length != 0)
         {
             await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -332,7 +347,13 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         }
         var query = db.Nodes.AsQueryable();
         if (!allGroups)
-            query = query.Where(x => groups.Contains(x.GroupName));
+        {
+            int[] groupIds = await db.Groups.AsNoTracking()
+                .Where(x => groups.Contains(x.Name))
+                .Select(x => x.Id)
+                .ToArrayAsync(cancellationToken);
+            query = query.Where(x => groupIds.Contains(x.GroupId));
+        }
         if (!allNodes)
             query = query.Where(x => names.Contains(x.Name));
         var nodes = await query.ToArrayAsync(cancellationToken);

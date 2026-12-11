@@ -20,9 +20,9 @@ public class DeliveryIntegrationTests
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-                db.Groups.Add(new GroupRecord { Name = "group" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "group", Method = "aes-256-gcm", Password = "password" });
-                db.Nodes.Add(new NodeRecord { GroupName = "group", Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "before.example.com", Port = 8388 });
+                db.Groups.Add(new GroupRecord { Id = 1, Name = "group" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "password" });
+                db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid().ToString(), Host = "before.example.com", Port = 8388 });
                 db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
                 return Task.CompletedTask;
             });
@@ -43,7 +43,7 @@ public class DeliveryIntegrationTests
                 }
                 await store.WriteAsync(async db =>
                 {
-                    var node = await db.Nodes.SingleAsync(x => x.GroupName == "group" && x.Name == "node");
+                    var node = await db.Nodes.SingleAsync(x => x.GroupId == 1 && x.Name == "node");
                     node.Host = "after.example.com";
                 });
                 using var second = JsonDocument.Parse(await client.GetStringAsync("/sip008/alice-id", timeout.Token));

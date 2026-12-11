@@ -16,6 +16,9 @@ public sealed class RevisionRecord
 
     /// <summary>Gets or sets the next numeric user ID to allocate.</summary>
     public int NextUserId { get; set; } = 1;
+
+    /// <summary>Gets or sets the next numeric group ID to allocate.</summary>
+    public int NextGroupId { get; set; } = 1;
 }
 
 /// <summary>Represents a user and the user's delivery and data-limit settings.</summary>
@@ -43,8 +46,8 @@ public sealed class MembershipRecord
     /// <summary>Gets or sets the user name. Part of the composite primary key.</summary>
     public string UserName { get; set; } = "";
 
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the Shadowsocks encryption method. Empty when no credential is assigned.</summary>
     public string Method { get; set; } = "";
@@ -65,6 +68,9 @@ public sealed class MembershipRecord
 /// </summary>
 public sealed class GroupRecord
 {
+    /// <summary>Gets or sets the stable numeric identity used by memberships and resources.</summary>
+    public int Id { get; set; }
+
     /// <summary>Gets or sets the unique group name.</summary>
     public string Name { get; set; } = "";
 
@@ -138,8 +144,8 @@ public sealed class GroupRecord
 /// <summary>Stores a node's address, plugin settings, and ownership.</summary>
 public sealed class NodeRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the node name. Part of the composite primary key.</summary>
     public string Name { get; set; } = "";
@@ -175,8 +181,8 @@ public sealed class NodeRecord
 /// <summary>Stores an ordered node tag or identity PSK.</summary>
 public sealed class NodeValueRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the node name. Part of the composite primary key.</summary>
     public string NodeName { get; set; } = "";
@@ -194,8 +200,8 @@ public sealed class NodeValueRecord
 /// <summary>Stores an Outline access key pulled from a group's Outline server.</summary>
 public sealed class OutlineKeyRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the local ordering position within the group.</summary>
     public int Position { get; set; }
@@ -225,8 +231,8 @@ public sealed class OutlineKeyRecord
 /// <summary>Stores Outline data usage for one access key.</summary>
 public sealed class OutlineUsageRecord
 {
-    /// <summary>Gets or sets the group name. Part of the composite primary key.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the numeric Outline access key ID. Part of the composite primary key.</summary>
     public int KeyId { get; set; }
@@ -241,8 +247,8 @@ public sealed class SsmTrafficSampleRecord
     /// <summary>Gets or sets the sample ID.</summary>
     public long Id { get; set; }
 
-    /// <summary>Gets or sets the group name.</summary>
-    public string GroupName { get; set; } = "";
+    /// <summary>Gets or sets the numeric group ID.</summary>
+    public int GroupId { get; set; }
 
     /// <summary>Gets or sets the sample collection time as Unix milliseconds. Stored as an integer so SQLite can filter it.</summary>
     public long CollectedAtUnixTimeMilliseconds { get; set; }

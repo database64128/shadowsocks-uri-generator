@@ -6,7 +6,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 public class SIP008Server
 {
     /// <inheritdoc cref="ShadowsocksServerConfig.Id"/>
-    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string Id { get; set; } = Guid.CreateVersion7().ToString();
 
     /// <inheritdoc cref="ShadowsocksServerConfig.Name"/>
     [JsonPropertyName("remarks")]

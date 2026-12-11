@@ -52,7 +52,7 @@ public static class ReportCommand
         var usernameFieldWidth = Math.Max(6, byUser.Select(x => x.Name.Length).DefaultIfEmpty().Max() + 2);
 
         var replyBuilder = new StringBuilder();
-        replyBuilder.AppendLine("In the last 30 days (UTC):");
+        replyBuilder.AppendLine(@"In the last 30 days \(UTC\):");
         replyBuilder.AppendLine();
         if (totalBytesUsed != 0UL)
             replyBuilder.AppendLine($"Total data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesUsed))}*");
@@ -154,7 +154,7 @@ public static class ReportCommand
     {
         builder.Append('|');
         foreach (int width in widths)
-            builder.Append(new string('-', width)).Append('|');
+            builder.Append('-', width).Append('|');
         builder.AppendLine();
     }
 

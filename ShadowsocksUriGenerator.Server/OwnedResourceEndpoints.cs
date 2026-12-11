@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
@@ -145,12 +146,12 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     public Task<IResult> AddGroupMembers(HttpContext context, string group, GroupMembersRequest request, CancellationToken cancellationToken) =>
         Mutate(context, (db, userId, ct) => db.AddMembersAsync(userId, group, request.Users ?? [], ct), cancellationToken);
 
-    public async Task<IResult> GetGroupTraffic(HttpContext context, string group)
+    public async Task<IResult> GetGroupTraffic(HttpContext context, string group, [FromQuery] string? from, [FromQuery] string? to)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
-        if (!TrafficRange.TryParseRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+        if (!TrafficRange.TryParseRange(from, to, out var range))
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         try
         {
@@ -177,12 +178,12 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             traffic.SampleCount));
     }
 
-    public async Task<IResult> DeleteGroupTraffic(HttpContext context, string group)
+    public async Task<IResult> DeleteGroupTraffic(HttpContext context, string group, [FromQuery] string? from, [FromQuery] string? to)
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
-        if (!TrafficRange.TryParseRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+        if (!TrafficRange.TryParseRange(from, to, out var range))
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         if (range.From is null || range.ToExclusive is null)
             return Results.BadRequest("Both from and to are required.");

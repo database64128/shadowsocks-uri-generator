@@ -145,12 +145,12 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         if (advanced != 1)
             throw new DbUpdateConcurrencyException("The next user ID changed concurrently.");
         db.Users.Add(new UserRecord { Name = username, Id = userId, DeliverySecret = DeliverySecretGenerator.Generate() });
-        var publicGroups = await db.Groups.AsNoTracking()
+        int[] publicGroupIds = await db.Groups.AsNoTracking()
             .Where(x => x.IsPublic)
-            .Select(x => x.Name)
+            .Select(x => x.Id)
             .ToArrayAsync(cancellationToken);
-        foreach (var groupName in publicGroups)
-            db.Memberships.Add(new MembershipRecord { UserName = username, GroupName = groupName });
+        foreach (int groupId in publicGroupIds)
+            db.Memberships.Add(new MembershipRecord { UserName = username, GroupId = groupId });
         var (managementToken, managementHash) = ManagementToken.Generate();
         db.ManagementTokens.Add(new ManagementTokenRecord { UserId = userId, Name = "registration", Hash = managementHash });
         if (telegramUserId is long telegramId)
