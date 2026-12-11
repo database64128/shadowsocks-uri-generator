@@ -19,7 +19,7 @@ public static class CommandRegistry
             new("get_user_data_limit", "Get data limit settings of the associated user or the specified user", false, false, DataCommands.GetUserDataLimitAsync),
             new("get_group_data_usage", "Get data usage statistics of owned groups or the specified group", false, false, DataCommands.GetGroupDataUsageAsync),
             new("get_group_data_limit", "Get data limit settings of the specified group", false, false, DataCommands.GetGroupDataLimitAsync),
-            new("delete_group_data_usage", "Delete SSMv1 traffic samples of an owned group: <group> from=yyyy-MM-dd to=yyyy-MM-dd", true, false, DataCommands.DeleteGroupDataUsageAsync),
+            new("delete_group_data_usage", "Delete SSMv1 traffic samples of an owned group: <group> from=yyyy-MM-dd to=yyyy-MM-dd, or timestamps with THH:mm:ss", true, false, DataCommands.DeleteGroupDataUsageAsync),
             new("report", "Generate server usage report", false, false, ReportCommand.ReportAsync),
             new("report_csv", "Generate server usage report in CSV format", false, false, ReportCommand.ReportCsvAsync),
 

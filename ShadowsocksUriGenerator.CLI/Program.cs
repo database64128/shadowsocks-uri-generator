@@ -15,7 +15,7 @@ var userRemoveCredentialsCommand = new Command("remove-credentials", "Remove the
 var userListCredentialsCommand = new Command("list-credentials", "List user-group credentials.");
 var userGetSSLinksCommand = new Command("get-ss-links", "Get the user's Shadowsocks URLs.");
 var userGetDataUsageCommand = new Command("get-data-usage", "Get the user's data usage records.");
-var userGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the user's SSMv1 traffic for a date range (UTC).");
+var userGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the user's SSMv1 traffic for a date or second-precision range (UTC).");
 var userGetDataLimitCommand = new Command("get-data-limit", "Get the user's data limit settings.");
 var userSetDataLimitCommand = new Command("set-data-limit", "Set a global or per-group data limit on the specified users in all or the specified groups.");
 
@@ -99,8 +99,8 @@ var groupAddCredentialCommand = new Command("add-credential", "Add credential to
 var groupGenerateCredentialsCommand = new Command("generate-credentials", "Generate credentials for specified users.");
 var groupRemoveCredentialsCommand = new Command("remove-credentials", "Remove credentials from selected users in the group.");
 var groupGetDataUsageCommand = new Command("get-data-usage", "Get the group's data usage records.");
-var groupGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the group's SSMv1 traffic details for a date range (UTC).");
-var groupDeleteSsmTrafficCommand = new Command("delete-ssm-traffic", "Delete the group's SSMv1 traffic samples in a date range (UTC).");
+var groupGetSsmTrafficCommand = new Command("get-ssm-traffic", "Get the group's SSMv1 traffic details for a date or second-precision range (UTC).");
+var groupDeleteSsmTrafficCommand = new Command("delete-ssm-traffic", "Delete the group's SSMv1 traffic samples in a date or second-precision range (UTC).");
 var groupGetDataLimitCommand = new Command("get-data-limit", "Get the group's data limit settings.");
 var groupSetDataLimitCommand = new Command("set-data-limit", "Set a global or per-user data limit in the specified groups on all or the specified users.");
 var groupPullCommand = new Command("pull", "Pull server information, user credentials, and statistics, from servers of the specified or all groups, via available APIs.");
@@ -449,11 +449,11 @@ var groupSortByOption = new Option<SortBy?>("--group-sort-by")
 
 var fromOption = new Option<string?>("--from")
 {
-    Description = "Start date (inclusive) in yyyy-MM-dd form, interpreted as UTC.",
+    Description = "Start of the range: yyyy-MM-dd (UTC day) or yyyy-MM-ddTHH:mm:ss (UTC instant).",
 };
 var toOption = new Option<string?>("--to")
 {
-    Description = "End date (inclusive) in yyyy-MM-dd form, interpreted as UTC.",
+    Description = "End of the range: yyyy-MM-dd (inclusive UTC day) or yyyy-MM-ddTHH:mm:ss (exclusive instant).",
 };
 
 var outlineServerNameOption = new Option<string?>("--name")

@@ -44,6 +44,10 @@ public sealed record TrafficRange(DateTimeOffset? From, DateTimeOffset? ToExclus
     /// <summary>Gets an unbounded range.</summary>
     public static TrafficRange All { get; } = new(null, null);
 
+    private static readonly DateTimeOffset MaxDay = new(DateOnly.MaxValue.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+    private static readonly string[] OffsetInstantFormats = ["yyyy-MM-ddTHH:mm:ssZ", "yyyy-MM-ddTHH:mm:sszzz"];
+    private static readonly string[] PlainInstantFormats = ["yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm:ss"];
+
     /// <summary>Gets the last 30 days ending at the given instant.</summary>
     public static TrafficRange Last30Days(DateTimeOffset now) => new(now.AddDays(-30), now);
 
@@ -65,12 +69,58 @@ public sealed record TrafficRange(DateTimeOffset? From, DateTimeOffset? ToExclus
             return false;
         DateTimeOffset? toExclusive = null;
         if (!string.IsNullOrWhiteSpace(to))
-            toExclusive = end == new DateTimeOffset(DateOnly.MaxValue.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))
-                ? DateTimeOffset.MaxValue
-                : end.AddDays(1);
+            toExclusive = end == MaxDay ? DateTimeOffset.MaxValue : end.AddDays(1);
         range = new(
             string.IsNullOrWhiteSpace(from) ? null : start,
             toExclusive);
+        return true;
+    }
+
+    /// <summary>Parses a range whose bounds are either UTC dates or second-precision instants.</summary>
+    /// <remarks>
+    /// Date-only bounds select whole UTC days, and the end date stays inclusive. Instant bounds are
+    /// half-open: the end instant is excluded. Instants without an offset are interpreted as UTC.
+    /// </remarks>
+    public static bool TryParseRange(string? from, string? to, out TrafficRange range)
+    {
+        range = All;
+        DateTimeOffset? start = null;
+        DateTimeOffset? end = null;
+        if (!string.IsNullOrWhiteSpace(from) && !TryParseStart(from, out start))
+            return false;
+        if (!string.IsNullOrWhiteSpace(to) && !TryParseEnd(to, out end))
+            return false;
+        if (start is not null && end is not null && start.Value >= end.Value)
+            return false;
+        range = new(start, end);
+        return true;
+    }
+
+    private static bool TryParseStart(string value, out DateTimeOffset? bound)
+    {
+        bound = null;
+        if (TryParseDate(value, out var date))
+        {
+            bound = date;
+            return true;
+        }
+        if (!TryParseInstant(value, out var instant))
+            return false;
+        bound = instant;
+        return true;
+    }
+
+    private static bool TryParseEnd(string value, out DateTimeOffset? bound)
+    {
+        bound = null;
+        if (TryParseDate(value, out var date))
+        {
+            bound = date == MaxDay ? DateTimeOffset.MaxValue : date.AddDays(1);
+            return true;
+        }
+        if (!TryParseInstant(value, out var instant))
+            return false;
+        bound = instant;
         return true;
     }
 
@@ -84,14 +134,35 @@ public sealed record TrafficRange(DateTimeOffset? From, DateTimeOffset? ToExclus
         return true;
     }
 
+    /// <summary>Parses one second-precision instant in ISO 8601 form. Offsets are honored, otherwise UTC is assumed.</summary>
+    public static bool TryParseInstant(string value, out DateTimeOffset instant)
+    {
+        instant = default;
+        if (DateTimeOffset.TryParseExact(value, OffsetInstantFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var withOffset))
+        {
+            instant = withOffset;
+            return true;
+        }
+        if (!DateTime.TryParseExact(value, PlainInstantFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var plain))
+            return false;
+        instant = new DateTimeOffset(plain);
+        return true;
+    }
+
     /// <summary>Formats the range for human-readable output.</summary>
     public string Describe()
     {
         if (From is null && ToExclusive is null)
             return "all time (UTC)";
         string from = From?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "beginning";
-        string to = ToExclusive?.AddTicks(-1).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "now";
-        return $"{from} to {to} UTC";
+        if (ToExclusive is null)
+            return $"{from} to now UTC";
+        var end = ToExclusive.Value;
+        if (end == DateTimeOffset.MaxValue)
+            return $"{from} to end UTC";
+        if (end.UtcDateTime.TimeOfDay == TimeSpan.Zero)
+            return $"{from} to {end.AddTicks(-1).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC";
+        return $"{from} to {end.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC (exclusive end)";
     }
 }
 

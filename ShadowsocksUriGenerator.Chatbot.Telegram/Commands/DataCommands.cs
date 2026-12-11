@@ -14,7 +14,7 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, out string? requestedName, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: false, out string? requestedName, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
         BotUser target = user;
@@ -123,7 +123,7 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, out string? requestedGroup, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
         var trafficDb = new TrafficDatabase(context.DatabaseOptions);
@@ -189,12 +189,12 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, out string? requestedGroup, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
         if (string.IsNullOrEmpty(requestedGroup))
-            return await context.ReplyAsync(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd"), cancellationToken, "missing argument");
+            return await context.ReplyAsync(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd; timestamps may append THH:mm:ss"), cancellationToken, "missing argument");
         if (range.From is null || range.ToExclusive is null)
-            return await context.ReplyAsync(@"Both from and to dates are required for deletion\.", cancellationToken, "missing date range");
+            return await context.ReplyAsync(@"Both from and to are required for deletion\.", cancellationToken, "missing time range");
 
         string groupName = ChatHelper.NormalizeGroupArgument(requestedGroup);
         try
@@ -260,6 +260,7 @@ public static class DataCommands
 
     private static bool TryParseUsageArguments(
         string? argument,
+        bool allowTimestamps,
         out string? name,
         out TrafficRange range,
         out string? error)
@@ -279,16 +280,23 @@ public static class DataCommands
                 name = token;
             else
             {
-                error = "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd.";
+                error = allowTimestamps
+                    ? "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss."
+                    : "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd.";
                 return false;
             }
         }
 
         if (from is null && to is null)
             return true;
-        if (!TrafficRange.TryParseDateRange(from, to, out range))
+        bool parsed = allowTimestamps
+            ? TrafficRange.TryParseRange(from, to, out range)
+            : TrafficRange.TryParseDateRange(from, to, out range);
+        if (!parsed)
         {
-            error = "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
+            error = allowTimestamps
+                ? "Invalid range. Use from=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant to is exclusive."
+                : "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
             return false;
         }
         return true;

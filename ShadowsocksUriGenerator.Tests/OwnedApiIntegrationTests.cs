@@ -248,11 +248,26 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("outlineBytes").GetUInt64()).IsEqualTo(123UL);
                     await Assert.That(json.RootElement.GetProperty("users")[0].GetProperty("userName").GetString()).IsEqualTo("bob");
                 }
+                using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-15T11:59:59&to=2026-01-15T12:00:00", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await traffic.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.TryGetProperty("sampleCount", out _)).IsFalse();
+                }
+                using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:01", aliceToken, true, null, timeout.Token))
+                {
+                    await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await traffic.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
+                    await Assert.That(json.RootElement.GetProperty("totals").GetProperty("downlinkBytes").GetUInt64()).IsEqualTo(100UL);
+                }
+                using (var invalid = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:00", aliceToken, true, null, timeout.Token))
+                    await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
                 using (var traffic = await Send(client, HttpMethod.Get, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
                     await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
                 using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-                using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/traffic?from=2026-01-01&to=2026-01-31", aliceToken, true, null, timeout.Token))
+                using (var deleted = await Send(client, HttpMethod.Delete, "/manage/v1/groups/alpha/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:01", aliceToken, true, null, timeout.Token))
                 {
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     using var json = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync(timeout.Token));
