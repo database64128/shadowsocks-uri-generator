@@ -209,6 +209,110 @@ public class TrafficDatabaseTests
         }
     }
 
+    [Test]
+    public async Task BoundedRangeQueriesTranslateAndSumUserSamples()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-range-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await store.WriteAsync(async db =>
+            {
+                db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
+                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "alpha" });
+                db.SsmTrafficSamples.AddRange(
+                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
+                    Sample("alpha", new DateTimeOffset(2026, 1, 20, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
+                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+            });
+            await Assert.That(TrafficRange.TryParseDateRange("2026-01-01", "2026-01-10", out var range)).IsTrue();
+            var trafficDb = new TrafficDatabase(store.Options);
+
+            var user = await trafficDb.GetSsmUserAsync(1, "alice", range);
+            await Assert.That(user.Count).IsEqualTo(1);
+            await Assert.That(user[0].Counters.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That(user[0].Counters.UplinkBytes).IsEqualTo(20UL);
+
+            var userUsage = await trafficDb.GetUserUsageAsync(1, "alice", range);
+            await Assert.That(userUsage.Single().Traffic.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That(userUsage.Single().Traffic.UplinkBytes).IsEqualTo(20UL);
+
+            var groupUsage = (await trafficDb.ListGroupUsageAsync(range)).Single();
+            await Assert.That(groupUsage.Traffic.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That(groupUsage.Traffic.UplinkBytes).IsEqualTo(20UL);
+            await Assert.That(groupUsage.Members.Single().Traffic.DownlinkBytes).IsEqualTo(100UL);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task DiscardedBuildSchemaIsRepairedOnUpgrade()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-repair-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await store.WriteAsync(async db =>
+            {
+                db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
+                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+            });
+            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    DROP TABLE SsmUserTrafficSamples;
+                    DROP TABLE SsmTrafficSamples;
+                    ALTER TABLE Users ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
+                    ALTER TABLE Groups ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
+                    ALTER TABLE Memberships ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
+                    ALTER TABLE Memberships ADD COLUMN BytesRemaining TEXT NOT NULL DEFAULT '0';
+                    ALTER TABLE Settings DROP COLUMN SsmTrafficRetentionDays;
+                    DROP INDEX IX_BotAssociations_UserId;
+                    CREATE UNIQUE INDEX IX_BotAssociations_UserId ON BotAssociations (UserId);
+                    CREATE UNIQUE INDEX IX_Users_Name_NOCASE ON Users (Name COLLATE NOCASE);
+                    CREATE UNIQUE INDEX IX_Groups_Name_NOCASE ON Groups (Name COLLATE NOCASE);
+                    UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1;
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await store.UpgradeAsync();
+            await Assert.That(await store.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(7);
+            await Assert.That(await store.ReadAsync(db => db.SsmTrafficSamples.CountAsync())).IsEqualTo(0);
+            await Assert.That(await store.ReadAsync(async db => (await db.Settings.SingleAsync()).SsmTrafficRetentionDays)).IsEqualTo(0);
+
+            var telegram = new TelegramStore(store.Options);
+            await Assert.That(await telegram.LinkByUserIdAsync(1001, 1)).IsEqualTo(TelegramAssociationResult.Success);
+            await Assert.That(await telegram.LinkByUserIdAsync(1002, 1)).IsEqualTo(TelegramAssociationResult.Success);
+
+            await using var verify = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False");
+            await verify.OpenAsync();
+            await using var check = verify.CreateCommand();
+            check.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('IX_Users_Name_NOCASE', 'IX_Groups_Name_NOCASE')),
+                    (SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name = 'BytesUsed')
+                """;
+            await using var reader = await check.ExecuteReaderAsync();
+            await reader.ReadAsync();
+            await Assert.That(reader.GetInt32(0)).IsEqualTo(0);
+            await Assert.That(reader.GetInt32(1)).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static SsmTrafficSampleRecord Sample(
         string group,
         DateTimeOffset collectedAt,

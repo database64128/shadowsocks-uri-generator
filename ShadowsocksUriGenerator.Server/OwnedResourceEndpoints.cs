@@ -42,6 +42,7 @@ public sealed record GroupTrafficView(
     DateTimeOffset? From,
     DateTimeOffset? ToExclusive,
     SsmTrafficCountersView Totals,
+    ulong OutlineBytes,
     SsmUserTrafficView[] Users,
     int SampleCount);
 public sealed record TrafficDeletionView(int RemovedSamples);
@@ -161,14 +162,17 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        var traffic = await new TrafficDatabase(databaseOptions).GetSsmGroupAsync(group, range, context.RequestAborted);
+        var trafficDb = new TrafficDatabase(databaseOptions);
+        var traffic = await trafficDb.GetSsmGroupAsync(group, range, context.RequestAborted);
         if (traffic is null)
             return Results.NotFound();
+        var outlineBytes = await trafficDb.GetOutlineGroupBytesAsync(group, context.RequestAborted);
         return Results.Ok(new GroupTrafficView(
             traffic.Group,
             traffic.Range.From,
             traffic.Range.ToExclusive,
             ToView(traffic.Totals),
+            outlineBytes,
             [.. traffic.Users.Select(x => new SsmUserTrafficView(x.UserName, x.UserId, ToView(x.Counters)))],
             traffic.SampleCount));
     }
