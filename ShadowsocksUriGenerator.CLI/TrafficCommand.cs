@@ -24,14 +24,14 @@ internal static class TrafficCommand
         var usage = (await trafficDb.ListGroupUsageAsync(range, cancellationToken))
             .FirstOrDefault(x => string.Equals(x.Group, group, StringComparison.Ordinal));
 
-        Console.WriteLine($"{"Group",-16}{group,-32}");
-        Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
+        Console.WriteLine($"{"Group",-18}{group,-32}");
+        Console.WriteLine($"{"Range",-18}{range.Describe(),-48}");
         PrintCounters("Total", ssm.Totals, usage?.OutlineBytes ?? 0UL);
-        Console.WriteLine($"{"Samples",-16}{ssm.SampleCount,-32}");
+        Console.WriteLine($"{"Samples",-18}{ssm.SampleCount,-32}");
         if (usage is not null && usage.DataLimitInBytes != 0UL)
         {
-            Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
-            Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
+            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
+            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
         }
         if (ssm.Users.Count == 0)
             return 0;
@@ -86,13 +86,13 @@ internal static class TrafficCommand
         var total = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
         ulong outlineBytes = usage.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
 
-        Console.WriteLine($"{"User",-16}{user.Name,-32}");
-        Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
+        Console.WriteLine($"{"User",-18}{user.Name,-32}");
+        Console.WriteLine($"{"Range",-18}{range.Describe(),-48}");
         PrintCounters("Total", total, outlineBytes);
         if (user.DataLimitInBytes != 0UL)
         {
-            Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
-            Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes > user.BytesUsed ? user.DataLimitInBytes - user.BytesUsed : 0UL),-32}");
+            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
+            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes > user.BytesUsed ? user.DataLimitInBytes - user.BytesUsed : 0UL),-32}");
         }
         if (ssm.Count == 0)
             return 0;
@@ -111,24 +111,24 @@ internal static class TrafficCommand
 
     private static void PrintCounters(string label, TrafficCounters counters, ulong outlineBytes)
     {
-        Console.WriteLine($"{label,-16}{InteractionHelper.HumanReadableDataString1024(counters.TotalBytes),-32}");
-        Console.WriteLine($"{"Download",-16}{InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes),-32}");
-        Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes),-32}");
-        Console.WriteLine($"{"Downlink packets",-16}{counters.DownlinkPackets,-32}");
-        Console.WriteLine($"{"Uplink packets",-16}{counters.UplinkPackets,-32}");
-        Console.WriteLine($"{"TCP sessions",-16}{counters.TcpSessions,-32}");
-        Console.WriteLine($"{"UDP sessions",-16}{counters.UdpSessions,-32}");
+        Console.WriteLine($"{label,-18}{InteractionHelper.HumanReadableDataString1024(counters.TotalBytes),-32}");
+        Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes),-32}");
+        Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes),-32}");
+        Console.WriteLine($"{"Downlink packets",-18}{counters.DownlinkPackets,-32}");
+        Console.WriteLine($"{"Uplink packets",-18}{counters.UplinkPackets,-32}");
+        Console.WriteLine($"{"TCP sessions",-18}{counters.TcpSessions,-32}");
+        Console.WriteLine($"{"UDP sessions",-18}{counters.UdpSessions,-32}");
         if (outlineBytes != 0UL)
-            Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(outlineBytes),-32}");
+            Console.WriteLine($"{"Outline current",-18}{InteractionHelper.HumanReadableDataString1024(outlineBytes),-32}");
     }
 
     private static string Bytes(ulong bytes) => InteractionHelper.HumanReadableDataString1024(bytes);
 
     private static bool TryParseRange(string? from, string? to, out TrafficRange range)
     {
-        if (TrafficRange.TryParseDateRange(from, to, out range))
+        if (TrafficRange.TryParseRange(from, to, out range))
             return true;
-        Console.WriteLine("Error: invalid date range. Use --from yyyy-MM-dd and --to yyyy-MM-dd; dates are UTC.");
+        Console.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
         return false;
     }
 }

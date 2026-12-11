@@ -150,8 +150,8 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
-        if (!TrafficRange.TryParseDateRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
-            return Results.BadRequest("Invalid date range. Use yyyy-MM-dd for from and to; dates are UTC.");
+        if (!TrafficRange.TryParseRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+            return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         try
         {
             if (await _database.GetGroupAsync(user!.Id, group, context.RequestAborted) is null)
@@ -182,8 +182,8 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
             return failure;
-        if (!TrafficRange.TryParseDateRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
-            return Results.BadRequest("Invalid date range. Use yyyy-MM-dd for from and to; dates are UTC.");
+        if (!TrafficRange.TryParseRange(context.Request.Query["from"], context.Request.Query["to"], out var range))
+            return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         if (range.From is null || range.ToExclusive is null)
             return Results.BadRequest("Both from and to are required.");
         try

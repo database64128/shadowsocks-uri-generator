@@ -313,6 +313,63 @@ public class TrafficDatabaseTests
         }
     }
 
+    [Test]
+    public async Task InstantRangesUseSecondPrecisionAndExcludeEnd()
+    {
+        await Assert.That(TrafficRange.TryParseRange("2026-01-05T11:59:59", "2026-01-05T12:00:00", out var exact)).IsTrue();
+        await Assert.That(exact.From!.Value).IsEqualTo(new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero));
+        await Assert.That(exact.ToExclusive!.Value).IsEqualTo(new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero));
+
+        await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00:00+08:00", null, out var offset)).IsTrue();
+        await Assert.That(offset.From!.Value.UtcDateTime).IsEqualTo(new DateTime(2026, 1, 5, 4, 0, 0, DateTimeKind.Utc));
+
+        await Assert.That(TrafficRange.TryParseRange(null, "2026-01-05T12:00:00Z", out var zulu)).IsTrue();
+        await Assert.That(zulu.ToExclusive!.Value.UtcDateTime).IsEqualTo(new DateTime(2026, 1, 5, 12, 0, 0, DateTimeKind.Utc));
+
+        await Assert.That(TrafficRange.TryParseRange("2026-01-05", "2026-01-05T12:00:00", out var mixed)).IsTrue();
+        await Assert.That(mixed.From!.Value).IsEqualTo(new DateTimeOffset(2026, 1, 5, 0, 0, 0, TimeSpan.Zero));
+
+        await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00:00", "2026-01-05T12:00:00", out _)).IsFalse();
+        await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00", null, out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task InstantRangeQueriesSelectExactSamples()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-seconds-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await store.WriteAsync(async db =>
+            {
+                db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
+                db.Groups.Add(new GroupRecord { Name = "alpha" });
+                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupName = "alpha" });
+                db.SsmTrafficSamples.AddRange(
+                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
+                    Sample("alpha", new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
+                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+            });
+            var trafficDb = new TrafficDatabase(store.Options);
+
+            await Assert.That(TrafficRange.TryParseRange("2026-01-05T11:59:59", "2026-01-05T12:00:00", out var before)).IsTrue();
+            var group = await trafficDb.GetSsmGroupAsync("alpha", before);
+            await Assert.That(group!.SampleCount).IsEqualTo(1);
+            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That((await trafficDb.GetSsmUserAsync(1, "alice", before)).Single().Counters.UplinkBytes).IsEqualTo(20UL);
+
+            await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00:00", "2026-01-05T12:00:01", out var after)).IsTrue();
+            group = await trafficDb.GetSsmGroupAsync("alpha", after);
+            await Assert.That(group!.SampleCount).IsEqualTo(1);
+            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(200UL);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static SsmTrafficSampleRecord Sample(
         string group,
         DateTimeOffset collectedAt,

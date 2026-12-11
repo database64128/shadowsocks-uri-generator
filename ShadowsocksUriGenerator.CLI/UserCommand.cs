@@ -247,9 +247,9 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> GetDataUsage(string username, SortBy? sortBy, string? from, string? to, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            if (!TrafficRange.TryParseDateRange(from, to, out var range))
+            if (!TrafficRange.TryParseRange(from, to, out var range))
             {
-                Console.WriteLine("Error: invalid date range. Use --from yyyy-MM-dd and --to yyyy-MM-dd; dates are UTC.");
+                Console.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
                 return -1;
             }
             var admin = new AdminDatabase(store.Options);
