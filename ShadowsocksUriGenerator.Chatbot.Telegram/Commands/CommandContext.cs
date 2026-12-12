@@ -52,7 +52,6 @@ public sealed class CommandContext(
             Message.Chat.Id,
             text,
             replyParameters: Message,
-            protectContent: true,
             cancellationToken: cancellationToken);
         return result;
     }

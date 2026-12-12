@@ -190,18 +190,21 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             return new(oldName, false, "invalid name");
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Users.AnyAsync(x => x.Name == oldName, cancellationToken))
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == oldName, cancellationToken);
+        if (user is null)
             return new(oldName, false, "user not found");
         if (await db.Users.AnyAsync(x => x.Name == newName, cancellationToken))
             return new(oldName, false, "name already exists");
 
         await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON;", cancellationToken);
-        await db.Users.Where(x => x.Name == oldName)
+        await db.Users.Where(x => x.Id == user.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await db.Memberships.Where(x => x.UserName == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.UserName, newName), cancellationToken);
-        await db.SsmUserTrafficSamples.Where(x => x.UserName == oldName)
+        await db.SsmUserTrafficSamples.Where(x => x.UserId == user.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.UserName, newName), cancellationToken);
+        await db.OutlineKeys.Where(x => x.Name == oldName)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(newName, true);

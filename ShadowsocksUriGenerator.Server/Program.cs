@@ -47,7 +47,8 @@ var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
 var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
     : Path.GetFullPath(configuredDatabasePath, contentRoot);
-var sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, contentRoot);
+var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
+var sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
 var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
@@ -68,6 +69,10 @@ builder.Services.AddOpenApi("v1", options =>
     options.AddOperationTransformer<ManagementParameterOperationTransformer>();
     options.AddSchemaTransformer<OnlineConfigSchemaTransformer>();
 });
+// AddOpenApi calls AddEndpointsApiExplorer internally. Its ApiDescriptionGroupCollectionProvider
+// still asks MVC for action descriptors even though this app only uses endpoint routing. An
+// explicit empty collection prevents the misleading "No action descriptors found" message;
+// it does not suppress any other logging.
 builder.Services.AddSingleton<Microsoft.AspNetCore.Mvc.Infrastructure.IActionDescriptorCollectionProvider, EmptyActionDescriptorCollectionProvider>();
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -75,10 +80,13 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.ForwardedHeaders = ForwardedHeaders.All;
     options.ForwardLimit = null;
     options.KnownProxies.Clear();
+    foreach (var proxy in managementCredentials.TrustedProxies)
+        options.KnownProxies.Add(proxy);
     options.KnownIPNetworks.Clear();
 });
 
 var app = builder.Build();
+app.Lifetime.ApplicationStopped.Register(sqliteStore.Dispose);
 
 app.MapOpenApi();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Shadowsocks URI Generator API Server v1"));
@@ -91,6 +99,12 @@ app.Use(async (context, next) =>
 });
 app.UseForwardedHeaders();
 app.UseRouting();
+app.Use(async (context, next) =>
+{
+    // API responses can contain delivery credentials and management data.
+    context.Response.Headers.CacheControl = "no-store";
+    await next(context);
+});
 app.Use(async (context, next) =>
 {
     var started = Stopwatch.GetTimestamp();

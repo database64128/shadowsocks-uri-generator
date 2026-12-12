@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Utils;
@@ -198,6 +199,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     public async Task<OwnedGroupDetails?> GetGroupMembersAsync(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var readTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
         var group = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Id == groupId, cancellationToken);
         if (group is null)
             return null;
@@ -226,7 +232,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             .FirstOrDefault(x => string.Equals(x.Group, group.Name, StringComparison.Ordinal));
         var usageByName = groupUsage?.Members.ToDictionary(x => x.UserName, StringComparer.Ordinal)
             ?? [with(StringComparer.Ordinal)];
-        return new(group.Name, group.IsPublic, [.. rows.Select(x =>
+        var result = new OwnedGroupDetails(group.Name, group.IsPublic, [.. rows.Select(x =>
         {
             var usage = usageByName.GetValueOrDefault(x.UserName);
             return new OwnedMemberInfo(
@@ -238,6 +244,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                 usage?.LifetimeBytesUsed ?? 0UL,
                 usage?.BytesRemaining ?? 0UL);
         })]);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
     /// <summary>
@@ -459,18 +467,26 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.Conflict;
 
         var distinct = userNames.Distinct(StringComparer.Ordinal).ToArray();
-        var existing = await db.Users.AsNoTracking()
-            .Where(x => distinct.Contains(x.Name))
-            .Select(x => x.Name)
-            .ToArrayAsync(cancellationToken);
-        if (existing.Length != distinct.Length)
+        var existingUsers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string[] chunk in distinct.Chunk(500))
+        {
+            existingUsers.UnionWith(await db.Users.AsNoTracking()
+                .Where(x => chunk.Contains(x.Name))
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken));
+        }
+        if (distinct.Any(x => !existingUsers.Contains(x)))
             return OwnedResourceResult.NotFound;
 
-        var members = await db.Memberships
-            .Where(x => x.GroupId == groupId && distinct.Contains(x.UserName))
-            .Select(x => x.UserName)
-            .ToArrayAsync(cancellationToken);
-        foreach (var userName in distinct.Except(members, StringComparer.Ordinal))
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string[] chunk in distinct.Chunk(500))
+        {
+            members.UnionWith(await db.Memberships.AsNoTracking()
+                .Where(x => x.GroupId == groupId && chunk.Contains(x.UserName))
+                .Select(x => x.UserName)
+                .ToArrayAsync(cancellationToken));
+        }
+        foreach (string userName in distinct.Where(x => !members.Contains(x)))
             db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = groupId });
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
@@ -499,11 +515,16 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.Conflict;
 
         var distinct = userNames.Distinct(StringComparer.Ordinal).ToArray();
-        int existing = await db.Users.AsNoTracking().CountAsync(x => distinct.Contains(x.Name), cancellationToken);
+        int existing = 0;
+        foreach (string[] chunk in distinct.Chunk(500))
+            existing += await db.Users.AsNoTracking().CountAsync(x => chunk.Contains(x.Name), cancellationToken);
         if (existing != distinct.Length)
             return OwnedResourceResult.NotFound;
-        await db.Memberships.Where(x => x.GroupId == groupId && distinct.Contains(x.UserName))
-            .ExecuteDeleteAsync(cancellationToken);
+        foreach (string[] chunk in distinct.Chunk(500))
+        {
+            await db.Memberships.Where(x => x.GroupId == groupId && chunk.Contains(x.UserName))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
@@ -783,14 +804,15 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
+        var ownedGroup = group!;
+        if (baseUri is null && ownedGroup.SsmBaseUri is null)
+            return OwnedResourceResult.InvalidInput;
+        if (serverMethod is null && ownedGroup.SsmServerMethod is null)
+            return OwnedResourceResult.InvalidInput;
         if (baseUri is not null)
-            group!.SsmBaseUri = uri!.ToString();
-        else if (group!.SsmBaseUri is null)
-            return OwnedResourceResult.InvalidInput;
+            ownedGroup.SsmBaseUri = uri!.ToString();
         if (serverMethod is not null)
-            group.SsmServerMethod = serverMethod;
-        else if (group.SsmServerMethod is null)
-            return OwnedResourceResult.InvalidInput;
+            ownedGroup.SsmServerMethod = serverMethod;
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -944,7 +966,9 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     }
 
     private static bool IsValidDetails(OwnedNodeDetails? details) => details is not null &&
-        !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512 && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&
+        !string.IsNullOrWhiteSpace(details.Host) && details.Host.Length <= 512
+        && !details.Host.Contains('[') && !details.Host.Contains(']')
+        && Uri.CheckHostName(details.Host) != UriHostNameType.Unknown &&
         details.Port is > 0 and <= 65535 &&
         (details.Plugin?.Length ?? 0) <= 512 && (details.PluginVersion?.Length ?? 0) <= 512 &&
         (details.PluginOptions?.Length ?? 0) <= 65536 && (details.PluginArguments?.Length ?? 0) <= 65536 &&

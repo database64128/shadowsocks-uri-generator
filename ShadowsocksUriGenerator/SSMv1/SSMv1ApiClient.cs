@@ -117,10 +117,11 @@ public sealed class SSMv1ApiClient
             {
                 error = await response.Content.ReadFromJsonAsync(SSMv1JsonSerializerContext.Default.SSMv1Error, cancellationToken);
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or NotSupportedException)
             {
             }
-            throw new SSMv1ApiException(error?.Error ?? $"SSMv1 request failed with HTTP {response.StatusCode}.");
+            throw new SSMv1ApiException(error?.Error
+                ?? $"SSMv1 request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase ?? response.StatusCode.ToString()}).");
         }
     }
 

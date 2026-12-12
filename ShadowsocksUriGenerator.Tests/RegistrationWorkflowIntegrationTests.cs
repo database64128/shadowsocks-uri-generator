@@ -132,11 +132,8 @@ public class RegistrationWorkflowIntegrationTests
 
                 await SendBotCommand(handler, 67890, $"/register bob {botIssue.Token}");
                 var registrationReply = botReplies.Texts[^1];
-                await Assert.That(registrationReply).Contains("Registration complete; your account is linked.");
-                const string managementMarker = "Management token (shown once): ";
-                var markerIndex = registrationReply.IndexOf(managementMarker, StringComparison.Ordinal);
-                await Assert.That(markerIndex >= 0).IsTrue();
-                botManagementToken = registrationReply.Split('\n')[0][(markerIndex + managementMarker.Length)..];
+                await Assert.That(registrationReply).Contains("Registration complete; your account is linked");
+                botManagementToken = ExtractMarkdownCodeBlock(registrationReply);
                 var bob = await store.FindUserAsync("bob", timeout.Token);
                 bobId = bob!.Id;
                 botInitialSecret = bob.DeliverySecret;
@@ -152,9 +149,8 @@ public class RegistrationWorkflowIntegrationTests
 
                 await SendBotCommand(handler, 67890, "/rotate_delivery");
                 var rotationReply = botReplies.Texts[^1];
-                const string deliveryMarker = "Your delivery secret is now ";
-                botRotatedSecret = rotationReply[deliveryMarker.Length..].Split('.')[0];
-                await Assert.That(rotationReply).Contains("Existing online config links no longer work.");
+                botRotatedSecret = ExtractMarkdownCodeBlock(rotationReply);
+                await Assert.That(rotationReply).Contains("Existing online config links no longer work");
                 await Assert.That(botRotatedSecret).IsNotEqualTo(botInitialSecret);
                 using (var invalidated = await client.GetAsync($"/sip008/{botInitialSecret}", timeout.Token))
                     await Assert.That(invalidated.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -291,6 +287,16 @@ public class RegistrationWorkflowIntegrationTests
         if (body is not null)
             request.Content = JsonContent.Create(body);
         return await client.SendAsync(request, cancellationToken);
+    }
+
+    private static string ExtractMarkdownCodeBlock(string text)
+    {
+        string firstLine = text.Split('\n')[0];
+        int end = firstLine.LastIndexOf('`');
+        int start = end > 0 ? firstLine.LastIndexOf('`', end - 1) : -1;
+        if (start < 0 || end <= start)
+            throw new InvalidOperationException("Expected a MarkdownV2 code span in the reply.");
+        return firstLine[(start + 1)..end];
     }
 
     private static async Task AssertNoStore(HttpResponseMessage response) =>

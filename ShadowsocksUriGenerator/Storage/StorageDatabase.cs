@@ -6,11 +6,14 @@ using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
-public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
+public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     public const int CurrentSchemaVersion = 9;
 
     public DbContextOptions<StorageContext> Options => options;
+
+    /// <summary>Releases pooled SQLite connections when the host shuts down.</summary>
+    public void Dispose() => SqliteConnection.ClearAllPools();
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {

@@ -10,12 +10,20 @@ public sealed class DatabaseBusyMiddleware(RequestDelegate next, ILogger<Databas
         {
             await next(context);
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6 && !context.Response.HasStarted)
+        catch (Exception ex) when (!context.Response.HasStarted && IsDatabaseBusy(ex))
         {
-            logger.LogWarning("SQLite database is busy; requesting a retry.");
+            logger.LogWarning(ex, "SQLite database is busy; requesting a retry.");
             context.Response.Clear();
+            context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.RetryAfter = "30";
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         }
     }
+
+    private static bool IsDatabaseBusy(Exception exception) => exception switch
+    {
+        SqliteException sqlite => sqlite.SqliteErrorCode is 5 or 6,
+        AggregateException aggregate => aggregate.InnerExceptions.Any(IsDatabaseBusy),
+        _ => exception.InnerException is not null && IsDatabaseBusy(exception.InnerException),
+    };
 }

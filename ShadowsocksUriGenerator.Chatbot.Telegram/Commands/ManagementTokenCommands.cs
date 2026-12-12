@@ -1,4 +1,5 @@
-﻿using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
@@ -33,7 +34,7 @@ public static class ManagementTokenCommands
         if (parts.Length != 2 || parts[1] != "confirm")
         {
             return await context.ReplyPlainAsync(
-                $"Server-side generation exposes the token to the server and Telegram; Telegram bot chats are not end-to-end encrypted. For better security generate a token locally and use {context.CommandInvocation} <name> <sha256>. To accept this risk use {context.CommandInvocation} <name> confirm.",
+                $"Server-side generation exposes the token to the server and Telegram; Telegram bot chats are not end-to-end encrypted. For better security generate a token locally and use /token_add <name> <sha256>. To accept this risk use {context.CommandInvocation} <name> confirm.",
                 cancellationToken,
                 "confirmation required");
         }
@@ -41,10 +42,12 @@ public static class ManagementTokenCommands
         var (token, hash) = ManagementToken.Generate();
         var status = await new ManagementTokenStore(context.DatabaseOptions)
             .CreateForTelegramAsync(context.TelegramUserId!.Value, parts[0], hash, cancellationToken);
-        var reply = status == ManagementTokenStatus.Success
-            ? $"Management token (shown once): {token}\nSave it securely. It was generated on the server and sent through Telegram; revoke it if exposed."
-            : Describe(status);
-        return await context.ReplyPlainAsync(reply, cancellationToken, "handled");
+        if (status != ManagementTokenStatus.Success)
+            return await context.ReplyPlainAsync(Describe(status), cancellationToken, "handled");
+        var reply = ChatHelper.EscapeMarkdownV2Plaintext("Management token (shown once): ")
+            + $"`{ChatHelper.EscapeMarkdownV2CodeBlock(token)}`\n"
+            + ChatHelper.EscapeMarkdownV2Plaintext("Save it securely. It was generated on the server and sent through Telegram; revoke it if exposed.");
+        return await context.ReplyAsync(reply, cancellationToken, "handled");
     }
 
     public static async Task<string> TokenRevokeAsync(CommandContext context, CancellationToken cancellationToken = default)
