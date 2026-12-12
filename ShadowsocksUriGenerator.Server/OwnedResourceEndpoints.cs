@@ -52,10 +52,8 @@ public sealed record SsmTrafficCountersView(
     ulong UplinkPackets,
     ulong UplinkBytes,
     ulong TcpSessions,
-    ulong UdpSessions)
-{
-    public ulong TotalBytes => DownlinkBytes + UplinkBytes;
-}
+    ulong UdpSessions,
+    ulong TotalBytes);
 public sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
 public sealed record GroupTrafficView(
     int GroupId,
@@ -142,6 +140,11 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         if (failure is not null)
             return failure;
         int userId = user!.Id;
+        if (request.Details is null)
+        {
+            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
+            return Results.BadRequest("Invalid node name or node details.");
+        }
         try
         {
             var (result, nodeId) = await _database.CreateNodeAsync(userId, groupId, request.Name, request.Details.ToDetails(), cancellationToken);
@@ -316,12 +319,14 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         Mutate(context, (db, userId, ct) => db.RemoveMemberCredentialAsync(userId, groupId, user, ct),
             cancellationToken, "Invalid group or user name.");
 
-    public Task<IResult> SetGroupType(HttpContext context, int groupId, GroupTypeRequest request, CancellationToken cancellationToken)
-    {
-        if (!TryParseGroupType(request.Type, out bool isPublic))
-            return Task.FromResult(Results.BadRequest("Group type must be \"public\" or \"private\"."));
-        return Mutate(context, (db, userId, ct) => db.SetVisibilityAsync(userId, groupId, isPublic, ct), cancellationToken);
-    }
+    public Task<IResult> SetGroupType(HttpContext context, int groupId, GroupTypeRequest request, CancellationToken cancellationToken) =>
+        Mutate(
+            context,
+            (db, userId, ct) => TryParseGroupType(request.Type, out bool isPublic)
+                ? db.SetVisibilityAsync(userId, groupId, isPublic, ct)
+                : Task.FromResult(OwnedResourceResult.InvalidInput),
+            cancellationToken,
+            "Group type must be \"public\" or \"private\".");
 
     public Task<IResult> PullGroups(HttpContext context, GroupSyncRequest? request, CancellationToken cancellationToken) =>
         SyncGroups(context, request?.Groups, pull: true, cancellationToken);
@@ -382,7 +387,8 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         counters.UplinkPackets,
         counters.UplinkBytes,
         counters.TcpSessions,
-        counters.UdpSessions);
+        counters.UdpSessions,
+        counters.TotalBytes);
 
     private static bool TryParseGroupType(string? value, out bool isPublic)
     {

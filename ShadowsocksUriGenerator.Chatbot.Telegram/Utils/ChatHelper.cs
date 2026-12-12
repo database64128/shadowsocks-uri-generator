@@ -131,7 +131,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Utils
                 cancellationToken);
         }
 
-        [GeneratedRegex("[_*[\\]()~`>#+\\-=|{}.!]")]
+        [GeneratedRegex("[\\\\_*[\\]()~`>#+\\-=|{}.!]")]
         private static partial Regex EscapeMarkdownV2PlaintextRegex();
 
         [GeneratedRegex("[`\\\\]")]

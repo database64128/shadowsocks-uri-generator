@@ -38,11 +38,9 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesAsync(db, cancellationToken))
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesAsync(db, cancellationToken)
+                && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
-                // Older v9 builds could persist lowercase or non-canonical GUID text. EF compares
-                // Guid values against its uppercase "D" format, so repair those databases in place.
-                await NormalizeGuidStorageAsync(db, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 return;
             }
@@ -114,6 +112,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
         }
         ValidateSchema(schemaVersion);
+        if (schemaVersion == CurrentSchemaVersion)
+        {
+            // Older v9 builds could persist lowercase or non-canonical GUID text. EF compares
+            // Guid values against its uppercase "D" format, so repair those databases under the writer lock.
+            await NormalizeGuidStorageAsync(db, cancellationToken);
+        }
         if (!hasBearerTableAfterLock)
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
         await writeTransaction.CommitAsync(cancellationToken);
@@ -750,6 +754,34 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
     private static async Task UpgradeV8ToV9Async(StorageContext db, CancellationToken cancellationToken)
     {
         await NormalizeGuidStorageAsync(db, cancellationToken);
+    }
+
+    private static async Task<bool> HasNonCanonicalGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        var groupServerIds = await ReadRowsAsync(
+            db,
+            "SELECT OutlineServerId FROM Groups WHERE OutlineServerId IS NOT NULL",
+            reader => reader.GetString(0),
+            cancellationToken);
+        foreach (string serverId in groupServerIds)
+        {
+            if (!Guid.TryParse(serverId, out var parsed) || parsed == Guid.Empty
+                || !string.Equals(serverId, ToStorageGuid(parsed), StringComparison.Ordinal))
+                return true;
+        }
+
+        var nodeUuids = await ReadRowsAsync(
+            db,
+            "SELECT Uuid FROM Nodes",
+            reader => reader.GetString(0),
+            cancellationToken);
+        foreach (string uuid in nodeUuids)
+        {
+            if (!Guid.TryParse(uuid, out var parsed) || parsed == Guid.Empty
+                || !string.Equals(uuid, ToStorageGuid(parsed), StringComparison.Ordinal))
+                return true;
+        }
+        return false;
     }
 
     private static async Task NormalizeGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)

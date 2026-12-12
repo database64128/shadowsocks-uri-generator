@@ -84,7 +84,7 @@ public static class DataCommands
         writer.WriteTableBorder(widths);
         builder.AppendLine("```");
         if (outlineBytes != 0UL)
-            builder.AppendLine("Outline usage is included only in total bytes because Outline reports a single cumulative counter.");
+            builder.AppendLine(@"Outline usage is included only in total bytes because Outline reports a single cumulative counter\.");
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
 
@@ -111,7 +111,7 @@ public static class DataCommands
         if (target.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
         if (target.PerGroupDataLimitInBytes != 0UL)
-            builder.AppendLine($"Per-group data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.PerGroupDataLimitInBytes))}*");
+            builder.AppendLine($"Per\\-group data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.PerGroupDataLimitInBytes))}*");
 
         if (customLimits.Length > 0)
         {
@@ -165,7 +165,7 @@ public static class DataCommands
             return await context.ReplyAsync(summary.ToString(), cancellationToken);
         }
 
-        string groupName = ChatHelper.NormalizeGroupArgument(requestedGroup);
+        string groupName = requestedGroup;
         var group = await context.Database.GetGroupAsync(groupName, cancellationToken);
         if (group is null)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
@@ -224,11 +224,11 @@ public static class DataCommands
         if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
         if (string.IsNullOrEmpty(requestedGroup))
-            return await context.ReplyAsync(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd; timestamps may append THH:mm:ss"), cancellationToken, "missing argument");
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd; timestamps may append THH:mm:ss")), cancellationToken, "missing argument");
         if (range.From is null || range.ToExclusive is null)
             return await context.ReplyAsync(@"Both from and to are required for deletion\.", cancellationToken, "missing time range");
 
-        string groupName = ChatHelper.NormalizeGroupArgument(requestedGroup);
+        string groupName = requestedGroup;
         try
         {
             if (await context.OwnedDatabase.GetGroupAsync(user.Id, groupName, cancellationToken) is null)
@@ -241,7 +241,7 @@ public static class DataCommands
 
         int removed = await new TrafficDatabase(context.DatabaseOptions).DeleteSsmGroupRangeAsync(groupName, range, cancellationToken);
         return await context.ReplyAsync(
-            $"Deleted {removed} traffic sample(s) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
+            $"Deleted {removed} traffic sample\\(s\\) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
             cancellationToken);
     }
 
@@ -271,7 +271,7 @@ public static class DataCommands
         if (limits.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.DataLimitInBytes))}*");
         if (limits.PerUserDataLimitInBytes != 0UL)
-            builder.AppendLine($"Per-user data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.PerUserDataLimitInBytes))}*");
+            builder.AppendLine($"Per\\-user data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.PerUserDataLimitInBytes))}*");
 
         if (limits.CustomLimits.Count > 0)
         {

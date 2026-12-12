@@ -160,6 +160,7 @@ public static class ReportCommand
         return writer.ToString();
     }
 
-    private static string Format(ulong bytes) =>
-        ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
+    private static string Format(ulong bytes) => bytes != 0UL
+        ? ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes))
+        : string.Empty;
 }

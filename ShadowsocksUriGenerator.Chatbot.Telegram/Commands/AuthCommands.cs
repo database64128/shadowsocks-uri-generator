@@ -1,4 +1,5 @@
-﻿using Telegram.Bot;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using Telegram.Bot;
 using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
@@ -7,7 +8,9 @@ public static class AuthCommands
 {
     public static async Task<string> StartAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        var serviceName = string.IsNullOrEmpty(context.Config.ServiceName) ? "with us" : context.Config.ServiceName;
+        var serviceName = string.IsNullOrEmpty(context.Config.ServiceName)
+            ? "with us"
+            : ChatHelper.EscapeMarkdownV2Plaintext(context.Config.ServiceName);
 
         var replyMarkdownV2 = $@"🧑‍✈️ Good evening\! Thank you for flying {serviceName}\.
 

@@ -160,7 +160,8 @@ app.MapPost("/registration/v1/users", registration.Register).WithTags("Registrat
 if (webhookAuthentication is not null)
 {
     app.MapPost(botWebhookOptions.RoutePattern, (HttpContext context, TelegramBotWebhookService botService, CancellationToken cancellationToken) =>
-        new TelegramWebhookEndpoint(webhookAuthentication, botService.UpdateWriter, app.Logger).HandleAsync(context, cancellationToken));
+        new TelegramWebhookEndpoint(webhookAuthentication, botService.UpdateWriter, app.Logger).HandleAsync(context, cancellationToken))
+        .ExcludeFromDescription();
 }
 
 app.Run();

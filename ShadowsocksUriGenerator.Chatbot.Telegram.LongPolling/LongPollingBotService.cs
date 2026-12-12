@@ -41,7 +41,7 @@ public sealed partial class LongPollingBotService(ILogger<LongPollingBotService>
         {
             try
             {
-                Update[] updates = await botClient.GetUpdates(offset, allowedUpdates: [UpdateType.Message], cancellationToken: cancellationToken);
+                Update[] updates = await botClient.GetUpdates(offset, timeout: 30, allowedUpdates: [UpdateType.Message], cancellationToken: cancellationToken);
 
                 if (updates.Length > 0)
                 {

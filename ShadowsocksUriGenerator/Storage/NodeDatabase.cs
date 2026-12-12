@@ -318,12 +318,18 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
                 db.NodeValues.RemoveRange(values);
             else
             {
-                foreach (string tag in remove)
-                    db.NodeValues.RemoveRange(values.Where(x => string.Equals(x.Value, tag, StringComparison.Ordinal)));
+                var removeTagSet = remove.ToHashSet(StringComparer.Ordinal);
+                db.NodeValues.RemoveRange(values.Where(x => removeTagSet.Contains(x.Value)));
+                var existingTags = values.Where(x => !removeTagSet.Contains(x.Value))
+                    .Select(x => x.Value)
+                    .ToHashSet(StringComparer.Ordinal);
                 int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
-                foreach (string tag in add)
-                    if (!values.Any(x => string.Equals(x.Value, tag, StringComparison.Ordinal)))
-                        db.NodeValues.Add(new NodeValueRecord { GroupId = node.GroupId, NodeName = node.Name, Position = position++, Value = tag });
+                foreach (string tag in add.Distinct(StringComparer.Ordinal))
+                {
+                    if (!existingTags.Add(tag))
+                        continue;
+                    db.NodeValues.Add(new NodeValueRecord { GroupId = node.GroupId, NodeName = node.Name, Position = position++, Value = tag });
+                }
             }
         }
         if (rows.Length != 0)

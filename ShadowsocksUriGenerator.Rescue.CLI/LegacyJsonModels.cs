@@ -11,7 +11,7 @@ namespace ShadowsocksUriGenerator.Rescue.CLI;
 
 internal sealed class LegacyUsersDocument
 {
-    public int Version { get; set; } = 4;
+    public int Version { get; set; }
     public int NextUserId { get; set; } = 1;
 
     [JsonPropertyName("Users")]
@@ -140,7 +140,7 @@ internal sealed class LegacyMemberDocument
 
 internal sealed class LegacyNodesDocument
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; }
     public Dictionary<string, LegacyGroupDocument> Groups { get; set; } = [];
 
     public void Update()
