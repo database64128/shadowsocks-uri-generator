@@ -83,21 +83,30 @@ public static class CredCommands
         string? group = context.Argument is null ? null : ChatHelper.NormalizeGroupArgument(context.Argument);
         var credentials = await context.Database.ListCredentialsAsync(user.Name, group, cancellationToken);
         var builder = new StringBuilder();
-        using var writer = new StringWriter(builder);
         builder.AppendLine("```");
         builder.AppendLine($"{"Credentials",-16}{credentials.Length}");
         if (credentials.Length > 0)
         {
-            var groupWidth = Math.Max(7, credentials.Max(x => x.Group.Length) + 2);
-            var methodWidth = Math.Max(8, credentials.Max(x => x.Method.Length) + 2);
-            var passwordWidth = Math.Max(10, credentials.Max(x => x.Password.Length) + 2);
+            int[] widths =
+            [
+                Math.Max(7, credentials.Max(x => x.Group.Length) + 2),
+                Math.Max(8, credentials.Max(x => x.Method.Length) + 2),
+                Math.Max(10, credentials.Max(x => x.Password.Length) + 2),
+            ];
+            bool[] rightAligned = [false, false, false];
             builder.AppendLine();
-            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
-            builder.AppendLine($"|{"Group".PadRight(groupWidth)}|{"Method".PadRight(methodWidth)}|{"Password".PadRight(passwordWidth)}|");
-            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
+            TableFormatting.WriteBorder(builder, widths);
+            TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Method", "Password"]);
+            TableFormatting.WriteBorder(builder, widths);
             foreach (var credential in credentials)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Group).PadRight(groupWidth)}|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Method).PadRight(methodWidth)}|{ChatHelper.EscapeMarkdownV2CodeBlock(credential.Password).PadRight(passwordWidth)}|");
-            writer.WriteTableBorder(groupWidth, methodWidth, passwordWidth);
+            {
+                TableFormatting.AppendRow(
+                    builder,
+                    widths,
+                    rightAligned,
+                    [ChatHelper.EscapeMarkdownV2CodeBlock(credential.Group), ChatHelper.EscapeMarkdownV2CodeBlock(credential.Method), ChatHelper.EscapeMarkdownV2CodeBlock(credential.Password)]);
+            }
+            TableFormatting.WriteBorder(builder, widths);
         }
         builder.AppendLine("```");
 

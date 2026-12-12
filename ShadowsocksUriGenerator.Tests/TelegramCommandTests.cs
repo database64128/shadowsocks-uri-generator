@@ -128,6 +128,47 @@ public class TelegramCommandTests
     }
 
     [Test]
+    public async Task QuotedGroupNameCanBeUsedForDataUsage()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(db =>
+        {
+            db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
+            db.Groups.Add(new GroupRecord { Id = 1, Name = "My Group", OwnerUserId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+            db.BotSettings.Add(new BotSettingsRecord
+            {
+                Id = 1,
+                UsersCanSeeAllUsers = true,
+                UsersCanSeeAllGroups = true,
+                UsersCanSeeGroupDataUsage = true,
+            });
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
+            return Task.CompletedTask;
+        });
+        await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var updates = Channel.CreateUnbounded<Update>();
+        updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = "/get_group_data_usage \"My Group\"" },
+        });
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(1);
+        await Assert.That(responses.Replies[0]).Contains("My Group");
+        await Assert.That(responses.Replies[0]).DoesNotContain("invalid arguments");
+    }
+
+    [Test]
     public async Task PrivateCommandsUseCurrentDatabaseAssociationsAndEnforceOwnership()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

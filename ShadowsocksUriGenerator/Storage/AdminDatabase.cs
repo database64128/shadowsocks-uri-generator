@@ -59,21 +59,6 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<(string Name, ulong BytesUsed, ulong BytesRemaining)>> ListUserDataUsageAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        var users = await db.Users.AsNoTracking()
-            .OrderBy(x => x.Name)
-            .Select(x => new { x.Name, x.DataLimitInBytes })
-            .ToArrayAsync(cancellationToken);
-        var usage = await UserUsageByNameAsync(cancellationToken);
-        return [.. users.Select(user =>
-        {
-            ulong bytesUsed = usage.GetValueOrDefault(user.Name);
-            return (user.Name, bytesUsed, user.DataLimitInBytes > bytesUsed ? user.DataLimitInBytes - bytesUsed : 0UL);
-        })];
-    }
-
     public async Task<IReadOnlyList<AdminUser>> ListUsersAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -167,6 +152,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var results = new List<AdminUserMutation>(userNames.Count);
+        var batchNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (string name in userNames)
         {
             if (!ResourceNames.IsValidName(name))
@@ -174,7 +160,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 results.Add(new(name, false, "invalid name"));
                 continue;
             }
-            if (await db.Users.AnyAsync(x => x.Name == name, cancellationToken))
+            if (!batchNames.Add(name) || await db.Users.AnyAsync(x => x.Name == name, cancellationToken))
             {
                 results.Add(new(name, false, "already exists"));
                 continue;

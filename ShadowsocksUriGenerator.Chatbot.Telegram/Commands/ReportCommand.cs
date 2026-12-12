@@ -127,35 +127,28 @@ public static class ReportCommand
         builder.AppendLine(title);
         builder.AppendLine("```");
         bool showRemaining = rows.Any(x => x.Remaining != 0UL);
-        if (!showRemaining)
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
-        else
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
-        builder.Append($"|{nameHeader.PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-        builder.AppendLine(showRemaining ? $"{"Remaining",16}|" : "");
-        if (!showRemaining)
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
-        else
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
+        int[] widths = showRemaining ? [nameFieldWidth, 13, 13, 13, 18] : [nameFieldWidth, 13, 13, 13];
+        bool[] rightAligned = showRemaining ? [false, true, true, true, true] : [false, true, true, true];
+        TableFormatting.WriteBorder(builder, widths);
+        TableFormatting.AppendRow(
+            builder,
+            widths,
+            rightAligned,
+            showRemaining ? [nameHeader, "Total", "Download", "Upload", "Remaining"] : [nameHeader, "Total", "Download", "Upload"]);
+        TableFormatting.WriteBorder(builder, widths);
         foreach (var (name, total, downlink, uplink, remaining) in rows)
         {
-            builder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(name).PadRight(nameFieldWidth)}|{Format(total),11}|{Format(downlink),11}|{Format(uplink),11}|");
-            builder.AppendLine(showRemaining ? $"{Format(remaining),16}|" : "");
+            TableFormatting.AppendRow(
+                builder,
+                widths,
+                rightAligned,
+                showRemaining
+                    ? [ChatHelper.EscapeMarkdownV2CodeBlock(name), Format(total), Format(downlink), Format(uplink), Format(remaining)]
+                    : [ChatHelper.EscapeMarkdownV2CodeBlock(name), Format(total), Format(downlink), Format(uplink)]);
         }
-        if (!showRemaining)
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11);
-        else
-            WriteBorder(builder, nameFieldWidth, 11, 11, 11, 16);
+        TableFormatting.WriteBorder(builder, widths);
         builder.AppendLine("```");
         return builder.ToString();
-    }
-
-    private static void WriteBorder(StringBuilder builder, params int[] widths)
-    {
-        builder.Append('|');
-        foreach (int width in widths)
-            builder.Append('-', width).Append('|');
-        builder.AppendLine();
     }
 
     private static string Format(ulong bytes) =>

@@ -4,17 +4,17 @@ namespace ShadowsocksUriGenerator.Rescue.CLI;
 
 internal sealed class LegacySettingsDocument
 {
-    public int Version { get; set; }
-    public SortBy UserDataUsageDefaultSortBy { get; set; }
-    public SortBy GroupDataUsageDefaultSortBy { get; set; }
-    public bool OutlineServerApplyDefaultUserOnAssociation { get; set; }
-    public bool OutlineServerApplyDataLimitOnAssociation { get; set; }
+    public int Version { get; set; } = 1;
+    public SortBy UserDataUsageDefaultSortBy { get; set; } = SortBy.DefaultAscending;
+    public SortBy GroupDataUsageDefaultSortBy { get; set; } = SortBy.DataUsedDescending;
+    public bool OutlineServerApplyDefaultUserOnAssociation { get; set; } = true;
+    public bool OutlineServerApplyDataLimitOnAssociation { get; set; } = true;
     public string OutlineServerGlobalDefaultUser { get; set; } = "";
-    public int ApiRequestConcurrency { get; set; }
+    public int ApiRequestConcurrency { get; set; } = 32;
     public string ApiServerBaseUrl { get; set; } = "";
     public string ApiServerSecretPath { get; set; } = "";
-    public int ServiceRunIntervalSecs { get; set; }
-    public bool ServicePullFromServers { get; set; }
+    public int ServiceRunIntervalSecs { get; set; } = 900;
+    public bool ServicePullFromServers { get; set; } = true;
     public bool ServiceDeployToServers { get; set; }
 
     public void Update()

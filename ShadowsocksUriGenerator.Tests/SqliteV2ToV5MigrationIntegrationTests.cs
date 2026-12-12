@@ -34,6 +34,10 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         await Assert.That(migratedNode!.OwnerUserId).IsEqualTo(2);
         await Assert.That(migratedNode.Uuid.Version).IsEqualTo(7);
         await Assert.That((await store.FindNodeAsync("alpha", "empty-node"))!.Uuid.Version).IsEqualTo(7);
+        var lowerNode = (await store.FindNodeAsync("alpha", "lower-node"))!;
+        var lowerUuid = Guid.Parse("00112233-4455-4677-8899-aabbccddeeff");
+        await Assert.That(lowerNode.Uuid).IsEqualTo(lowerUuid);
+        await Assert.That(await store.ReadAsync(db => db.Nodes.AsNoTracking().AnyAsync(x => x.Uuid == lowerUuid))).IsTrue();
         await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 4242))).UserId).IsEqualTo(1);
 
         var management = new ManagementTokenStore(store.Options);
@@ -64,6 +68,26 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var stillLinked = await new TelegramStore(store.Options).GetLinkedUserAsync(4242);
         await Assert.That(stillLinked.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(stillLinked.Value!.DeliverySecret).IsEqualTo(rotated.DeliverySecret);
+    }
+
+    [Test]
+    public async Task ReopeningCurrentSchemaRepairsLowercaseGuidText()
+    {
+        await using var database = await V2Database.CreateAsync();
+        _ = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        var expected = Guid.Parse("00112233-4455-4677-8899-aabbccddeeff");
+        await using (var connection = new SqliteConnection($"Data Source={database.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Nodes SET Uuid = @uuid WHERE Name = 'lower-node'";
+            command.Parameters.AddWithValue("@uuid", expected.ToString());
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var reopened = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        await Assert.That(await reopened.ReadAsync(db => db.Nodes.AsNoTracking().AnyAsync(x => x.Uuid == expected))).IsTrue();
+        SqliteConnection.ClearAllPools();
     }
 
     [Test]
@@ -409,7 +433,8 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
                     '0001-01-01 00:00:00+00:00', NULL, NULL, 0, NULL, 0, 0, NULL, NULL, NULL, NULL);
                 INSERT INTO Nodes (GroupName, Name, Uuid, Host, Port, Plugin, PluginVersion, PluginOpts, PluginArguments, Deactivated, OwnerUuid)
                     VALUES ('alpha', 'node', 'legacy-node-id', 'legacy.example.test', 8388, NULL, NULL, NULL, NULL, 0, $bobSecret),
-                           ('alpha', 'empty-node', '', 'empty.example.test', 8389, NULL, NULL, NULL, NULL, 0, $bobSecret);
+                           ('alpha', 'empty-node', '', 'empty.example.test', 8389, NULL, NULL, NULL, NULL, 0, $bobSecret),
+                           ('alpha', 'lower-node', '00112233-4455-4677-8899-aabbccddeeff', 'lower.example.test', 8390, NULL, NULL, NULL, NULL, 0, $bobSecret);
                 INSERT INTO Settings (Id, UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy, OnlineConfigSortByName,
                     OnlineConfigDeliverByGroup, OnlineConfigCleanOnUserRemoval, OnlineConfigOutputDirectory,
                     OnlineConfigDeliveryRootUri, OutlineServerApplyDefaultUserOnAssociation,

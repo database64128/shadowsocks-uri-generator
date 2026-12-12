@@ -90,7 +90,7 @@ public static class ResourceCommands
         Func<List<string>, OwnedUser, OwnedResourceDatabase, CancellationToken, Task<(string Reply, string Result)>> action,
         CancellationToken cancellationToken)
     {
-        if (!TryTokenize(context.Argument, out var tokens, out var tokenError))
+        if (!CommandArguments.TryTokenize(context.Argument, out var tokens, out var tokenError))
             return await context.ReplyAsync(Plain(tokenError!), cancellationToken, "invalid arguments");
         var user = await context.OwnedDatabase.ResolveTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
         if (user is null)
@@ -455,7 +455,7 @@ public static class ResourceCommands
 
     private static async Task<string> SyncGroupsAsync(CommandContext context, bool pull, CancellationToken cancellationToken)
     {
-        if (!TryTokenize(context.Argument, out var tokens, out var tokenError))
+        if (!CommandArguments.TryTokenize(context.Argument, out var tokens, out var tokenError))
             return await context.ReplyAsync(Plain(tokenError!), cancellationToken, "invalid arguments");
 
         var user = await context.Database.ResolveTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
@@ -573,50 +573,6 @@ public static class ResourceCommands
 
     private static string Bold(string value) => $"*{ChatHelper.EscapeMarkdownV2Plaintext(value)}*";
     private static string Plain(string value) => ChatHelper.EscapeMarkdownV2Plaintext(value);
-
-    private static bool TryTokenize(string? argument, out List<string> tokens, out string? error)
-    {
-        tokens = [];
-        error = null;
-        if (string.IsNullOrWhiteSpace(argument))
-            return true;
-
-        var current = new StringBuilder();
-        bool quoted = false;
-        for (int i = 0; i < argument.Length; i++)
-        {
-            char c = argument[i];
-            if (c == '"')
-            {
-                if (quoted && i + 1 < argument.Length && argument[i + 1] == '"')
-                {
-                    current.Append('"');
-                    i++;
-                    continue;
-                }
-                quoted = !quoted;
-                continue;
-            }
-            if (!quoted && char.IsWhiteSpace(c))
-            {
-                if (current.Length > 0)
-                {
-                    tokens.Add(current.ToString());
-                    current.Clear();
-                }
-                continue;
-            }
-            current.Append(c);
-        }
-        if (quoted)
-        {
-            error = "Unbalanced quotes in command arguments.";
-            return false;
-        }
-        if (current.Length > 0)
-            tokens.Add(current.ToString());
-        return true;
-    }
 
     private static bool TryParseOptions(List<string> tokens, int startIndex, string[] allowedOptions, out Dictionary<string, string> options, out string? error)
     {

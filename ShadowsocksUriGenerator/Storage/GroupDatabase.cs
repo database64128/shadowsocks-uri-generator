@@ -45,12 +45,6 @@ public sealed record GroupDataUsage(
 
 public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
 {
-    public async Task<IReadOnlyList<(string Name, ulong BytesUsed, ulong BytesRemaining)>> ListDataUsageAsync(CancellationToken cancellationToken = default)
-    {
-        var usage = await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken);
-        return [.. usage.Select(x => (x.Group, x.CombinedBytes, x.BytesRemaining))];
-    }
-
     public async Task<IReadOnlyList<GroupSummary>> ListAsync(IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -119,10 +113,11 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 ownerId = user.Id;
         }
         var results = new List<(string, int)>(groups.Count);
+        var batchNames = new HashSet<string>(StringComparer.Ordinal);
         bool changed = false;
         foreach (string name in groups)
         {
-            if (await db.Groups.AnyAsync(x => x.Name == name, cancellationToken))
+            if (!batchNames.Add(name) || await db.Groups.AnyAsync(x => x.Name == name, cancellationToken))
             {
                 results.Add((name, 1));
                 continue;
@@ -406,7 +401,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 continue;
             }
             membership.Method = method;
-            membership.Password = generate ? GeneratePassword() : password;
+            membership.Password = generate ? CredentialGenerator.GeneratePassword(method) : password;
             changed = true;
         }
         if (changed)
@@ -520,8 +515,6 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         }
         return result;
     }
-
-    private static string GeneratePassword() => CredentialGenerator.GeneratePassword("");
 
     private static async Task<Dictionary<int, string>> GetOwnerNamesAsync(StorageContext db, IEnumerable<int?> ids, CancellationToken cancellationToken)
     {

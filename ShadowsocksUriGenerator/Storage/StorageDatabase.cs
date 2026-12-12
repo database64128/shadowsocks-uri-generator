@@ -40,6 +40,9 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
             if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesAsync(db, cancellationToken))
             {
+                // Older v9 builds could persist lowercase or non-canonical GUID text. EF compares
+                // Guid values against its uppercase "D" format, so repair those databases in place.
+                await NormalizeGuidStorageAsync(db, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 return;
             }
@@ -745,6 +748,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
 
     private static async Task UpgradeV8ToV9Async(StorageContext db, CancellationToken cancellationToken)
     {
+        await NormalizeGuidStorageAsync(db, cancellationToken);
+    }
+
+    private static async Task NormalizeGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)
+    {
         var groups = await ReadRowsAsync(
             db,
             "SELECT Id, OutlineServerId FROM Groups WHERE OutlineServerId IS NOT NULL",
@@ -752,11 +760,19 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             cancellationToken);
         foreach (var (groupId, serverId) in groups)
         {
-            if (Guid.TryParse(serverId, out var parsed) && parsed != Guid.Empty)
+            string? canonical = Guid.TryParse(serverId, out var parsed) && parsed != Guid.Empty
+                ? ToStorageGuid(parsed)
+                : null;
+            if (string.Equals(serverId, canonical, StringComparison.Ordinal))
                 continue;
-            await db.Database.ExecuteSqlAsync(
-                $"UPDATE Groups SET OutlineServerId = NULL WHERE Id = {groupId}",
-                cancellationToken);
+            if (canonical is null)
+                await db.Database.ExecuteSqlAsync(
+                    $"UPDATE Groups SET OutlineServerId = NULL WHERE Id = {groupId}",
+                    cancellationToken);
+            else
+                await db.Database.ExecuteSqlAsync(
+                    $"UPDATE Groups SET OutlineServerId = {canonical} WHERE Id = {groupId}",
+                    cancellationToken);
         }
 
         var nodes = await ReadRowsAsync(
@@ -766,14 +782,18 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             cancellationToken);
         foreach (var (groupId, name, uuid) in nodes)
         {
-            if (Guid.TryParse(uuid, out var parsed) && parsed != Guid.Empty)
+            string canonical = Guid.TryParse(uuid, out var parsed) && parsed != Guid.Empty
+                ? ToStorageGuid(parsed)
+                : ToStorageGuid(Guid.CreateVersion7());
+            if (string.Equals(uuid, canonical, StringComparison.Ordinal))
                 continue;
-            Guid replacement = Guid.CreateVersion7();
             await db.Database.ExecuteSqlAsync(
-                $"UPDATE Nodes SET Uuid = {replacement.ToString()} WHERE GroupId = {groupId} AND Name = {name}",
+                $"UPDATE Nodes SET Uuid = {canonical} WHERE GroupId = {groupId} AND Name = {name}",
                 cancellationToken);
         }
     }
+
+    private static string ToStorageGuid(Guid value) => value.ToString("D").ToUpperInvariant();
 
     private static async Task<List<T>> ReadRowsAsync<T>(StorageContext db, string sql, Func<DbDataReader, T> map, CancellationToken cancellationToken)
     {
