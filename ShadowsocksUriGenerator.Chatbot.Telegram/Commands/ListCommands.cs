@@ -155,6 +155,8 @@ public static class ListCommands
         var targetGroup = await context.Database.GetGroupAsync(group, cancellationToken);
         if (targetGroup is null)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken);
+        if (!await context.Database.CanSeeGroupAsync(user, group, context.Config.UsersCanSeeAllGroups, cancellationToken))
+            return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken);
 
         var members = await context.Database.ListGroupMembersAsync(group, cancellationToken);
         var builder = new StringBuilder();

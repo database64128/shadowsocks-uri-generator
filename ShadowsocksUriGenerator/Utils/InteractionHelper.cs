@@ -32,6 +32,8 @@ public static class InteractionHelper
         }
         else if (ulong.TryParse(dataLimit[0..^1], out var dataLimitBeforeMultiplication))
         {
+            if (dataLimitBeforeMultiplication > ulong.MaxValue / multiplier)
+                return false;
             dataLimitInBytes = dataLimitBeforeMultiplication * multiplier;
             return true;
         }

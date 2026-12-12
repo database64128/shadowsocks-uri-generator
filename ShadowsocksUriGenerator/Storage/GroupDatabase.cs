@@ -287,10 +287,12 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             .Where(x => x.GroupId == groupRecord.Id)
             .ToDictionaryAsync(x => x.KeyId, x => x.Bytes, cancellationToken);
         var outlineByName = keys
-            .Where(x => int.TryParse(x.Id, out _))
+            .Select(x => (x.Name, Parsed: int.TryParse(x.Id, out int keyId), KeyId: int.TryParse(x.Id, out int id) ? id : 0))
+            .Where(x => x.Parsed)
+            .GroupBy(x => x.Name, StringComparer.Ordinal)
             .ToDictionary(
-                x => x.Name,
-                x => usage.GetValueOrDefault(int.Parse(x.Id)),
+                x => x.Key,
+                x => x.Aggregate(0UL, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId)),
                 StringComparer.Ordinal);
         return [.. memberships.Select(membership =>
         {
@@ -319,7 +321,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return 0;
         var names = allUsers
             ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
-            : [.. users];
+            : [.. users.Distinct(StringComparer.Ordinal)];
         int result = 0;
         bool changed = false;
         foreach (string user in names)
@@ -377,7 +379,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return -2;
         var names = allUsers
             ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
-            : [.. users];
+            : [.. users.Distinct(StringComparer.Ordinal)];
         int result = 0;
         bool changed = false;
         foreach (string user in names)
