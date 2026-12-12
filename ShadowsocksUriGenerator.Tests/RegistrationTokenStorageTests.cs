@@ -30,6 +30,23 @@ public class RegistrationTokenStorageTests
     }
 
     [Test]
+    public async Task IssuingNewTokensRemovesExpiredBearerRows()
+    {
+        await using var db = new Database();
+        await db.InitializeAsync();
+        var clock = new Clock();
+        var tokens = new RegistrationTokenStore(db.Store.Options, clock);
+        var expired = await tokens.IssueRegistrationAsync(TimeSpan.FromSeconds(1));
+        clock.Now = expired.ExpiresAt;
+        _ = await tokens.IssueRegistrationAsync(TimeSpan.FromHours(1));
+        await using var connection = new SqliteConnection($"Data Source={Path.Combine(db.DirectoryPath, ApplicationDatabase.DefaultFileName)};Pooling=False");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM bearer_tokens";
+        await Assert.That((long)(await command.ExecuteScalarAsync())!).IsEqualTo(1L);
+    }
+
+    [Test]
     public async Task RegistrationIsSingleUseAndCreatesAuthorizedManagementAndBotAssociation()
     {
         await using var db = new Database();

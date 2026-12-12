@@ -19,6 +19,8 @@ public sealed class ManagementCredentials
         }
     }
 
+    public IReadOnlySet<IPAddress> TrustedProxies => _trustedProxies;
+
     public bool IsSecure(HttpContext context)
     {
         var transport = context.Features.Get<OriginalTransport>();

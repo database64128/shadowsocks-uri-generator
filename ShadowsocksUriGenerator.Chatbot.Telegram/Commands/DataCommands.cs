@@ -49,11 +49,11 @@ public static class DataCommands
         }
 
         var records = groups
-            .OrderByDescending(x => x.TotalBytes)
+            .OrderByDescending(x => x.CombinedBytes)
             .Select(x =>
             {
                 var counters = ssmByGroup.GetValueOrDefault(x.Group);
-                return (x.Group, counters, x.OutlineBytes, Total: counters.TotalBytes);
+                return (x.Group, counters, Total: x.CombinedBytes);
             })
             .ToArray();
         if (records.Length == 0)
@@ -61,7 +61,7 @@ public static class DataCommands
 
         var rows = records.Select(record =>
         {
-            var (group, counters, _, total) = record;
+            var (group, counters, total) = record;
             return (
                 Name: ChatHelper.EscapeMarkdownV2CodeBlock(group),
                 Total: FormatBytes(total),

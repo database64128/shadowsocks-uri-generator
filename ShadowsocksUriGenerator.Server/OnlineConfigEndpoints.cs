@@ -28,6 +28,7 @@ public sealed partial class OnlineConfigEndpoints(
         bool sortByName,
         CancellationToken cancellationToken)
     {
+        httpContext.Response.Headers.CacheControl = "no-store";
         tag ??= [];
         group ??= [];
         groupOwner ??= [];

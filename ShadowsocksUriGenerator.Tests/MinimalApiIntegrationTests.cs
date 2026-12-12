@@ -181,6 +181,8 @@ public class MinimalApiIntegrationTests
             await Assert.That(explicitDefaultsGo.RootElement.ToString()).IsEqualTo(go.RootElement.ToString());
             using var emptyGo = await client.GetAsync($"/shadowsocks-go/clients/{alice!.DeliverySecret}?noDirect=", timeout.Token);
             await Assert.That(emptyGo.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            using var credentialResponse = await client.GetAsync($"/sip008/{alice.DeliverySecret}", timeout.Token);
+            await Assert.That(credentialResponse.Headers.CacheControl?.NoStore).IsTrue();
 
             using var defaultSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{alice!.DeliverySecret}", timeout.Token));
             using var explicitDefaultsSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{alice!.DeliverySecret}?noSelector=false&uot=false&multiplex=false&multiplexMaxConnections=0&multiplexMinStreams=0&multiplexMaxStreams=0&routingMark=0&reuseAddr=false&tcpFastOpen=false&udpFragment=false", timeout.Token));

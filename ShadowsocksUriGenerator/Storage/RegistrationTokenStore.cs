@@ -62,13 +62,16 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         if (hash is null)
             return new(RegistrationTokenStatus.InvalidToken);
         await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var userId = await (from token in db.ManagementTokens.AsNoTracking()
                             join user in db.Users.AsNoTracking() on token.UserId equals user.Id
                             where token.Hash == hash
                             select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
-        return userId is null
-            ? new(RegistrationTokenStatus.InvalidToken)
-            : new(RegistrationTokenStatus.Success, await IssueCoreAsync(db, BotLink, userId.Value, BotLinkLifetime, cancellationToken));
+        if (userId is null)
+            return new(RegistrationTokenStatus.InvalidToken);
+        var issued = await IssueCoreAsync(db, BotLink, userId.Value, BotLinkLifetime, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(RegistrationTokenStatus.Success, issued);
     }
 
     /// <summary>Rotates the delivery secret after authenticating the management bearer within the write transaction.</summary>
@@ -206,11 +209,15 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
 
     private async Task<IssuedRegistrationToken> IssueCoreAsync(StorageContext db, string purpose, int? ownerId, TimeSpan duration, CancellationToken ct)
     {
+        await DeleteExpiredAsync(db, ct);
         var (token, hash) = ManagementToken.Generate();
         var expires = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().Add(duration).ToUnixTimeMilliseconds());
         await db.Database.ExecuteSqlAsync($"INSERT INTO bearer_tokens (token_hash, purpose, owner_user_id, expires_at) VALUES ({Convert.FromHexString(hash)}, {purpose}, {ownerId}, {expires.ToUnixTimeMilliseconds()})", ct);
         return new IssuedRegistrationToken(token, expires);
     }
+
+    private Task<int> DeleteExpiredAsync(StorageContext db, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"DELETE FROM bearer_tokens WHERE expires_at <= {clock.GetUtcNow().ToUnixTimeMilliseconds()}", ct);
 
     private async Task<(RegistrationTokenStatus Status, byte[]? Hash, int? OwnerId)> FindAsync(StorageContext db, string? token, string purpose, CancellationToken ct)
     {

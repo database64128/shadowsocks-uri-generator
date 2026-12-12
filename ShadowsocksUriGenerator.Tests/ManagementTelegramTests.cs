@@ -60,8 +60,9 @@ public class ManagementTelegramTests
                   (2, ChatType.Private, "/token_revoke shared"),
                   (1, ChatType.Private, "/token_list"));
         await Assert.That(replies.Texts[3]).Contains("not end-to-end encrypted");
+        await Assert.That(replies.Texts[3]).Contains("/token_add <name> <sha256>");
         await Assert.That(replies.Texts[4]).IsEqualTo("Done.");
-        var generated = replies.Texts[5].Split('\n')[0]["Management token (shown once): ".Length..];
+        var generated = ExtractMarkdownCodeBlock(replies.Texts[5]);
         var generatedHash = ManagementToken.HashBearer(generated);
         await Assert.That(generatedHash).IsNotNull();
         await Assert.That((await tokens.ReadAuthorizedAsync(generatedHash!)).Value).IsEqualTo("alice");
@@ -90,15 +91,25 @@ public class ManagementTelegramTests
         {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             var text = json.RootElement.GetProperty("text").GetString()!;
-            if (FailTokenDelivery && text.StartsWith("Management token (shown once): ", StringComparison.Ordinal))
+            if (FailTokenDelivery && text.Contains("Management token", StringComparison.Ordinal))
             {
                 FailTokenDelivery = false;
-                FailedToken = text.Split('\n')[0]["Management token (shown once): ".Length..];
+                FailedToken = ExtractMarkdownCodeBlock(text);
                 throw new InvalidOperationException("Delivery failed: " + FailedToken);
             }
             Texts.Add(text);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"ok\":true,\"result\":{\"message_id\":1,\"date\":0,\"chat\":{\"id\":1,\"type\":\"private\"}}}", Encoding.UTF8, "application/json") };
         }
+    }
+
+    private static string ExtractMarkdownCodeBlock(string text)
+    {
+        string firstLine = text.Split('\n')[0];
+        int end = firstLine.LastIndexOf('`');
+        int start = end > 0 ? firstLine.LastIndexOf('`', end - 1) : -1;
+        if (start < 0 || end <= start)
+            throw new InvalidOperationException("Expected a MarkdownV2 code span in the reply.");
+        return firstLine[(start + 1)..end];
     }
 
     private sealed class RecordingLogger : ILogger

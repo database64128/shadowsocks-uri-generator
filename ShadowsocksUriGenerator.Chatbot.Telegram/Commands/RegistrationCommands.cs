@@ -1,4 +1,5 @@
-﻿using ShadowsocksUriGenerator.Storage;
+﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
@@ -12,10 +13,14 @@ public static class RegistrationCommands
 
         var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RedeemRegistrationAsync(parts[1], parts[0], context.TelegramUserId!.Value, cancellationToken);
-        var reply = result.Status == RegistrationTokenStatus.Success
-            ? $"Registration complete; your account is linked. User ID: {result.UserId}. Management token (shown once): {result.ManagementToken}\nKeep it secure. The token was generated on the server and sent through Telegram, whose bot chats are not end-to-end encrypted."
-            : Describe(result.Status);
-        return await context.ReplyPlainAsync(reply, cancellationToken, "handled");
+        if (result.Status != RegistrationTokenStatus.Success)
+            return await context.ReplyPlainAsync(Describe(result.Status), cancellationToken, "handled");
+        var reply = ChatHelper.EscapeMarkdownV2Plaintext("Registration complete; your account is linked. User ID: ")
+            + $"`{result.UserId}`"
+            + ChatHelper.EscapeMarkdownV2Plaintext(". Management token (shown once): ")
+            + $"`{ChatHelper.EscapeMarkdownV2CodeBlock(result.ManagementToken!)}`\n"
+            + ChatHelper.EscapeMarkdownV2Plaintext("Keep it secure. The token was generated on the server and sent through Telegram, whose bot chats are not end-to-end encrypted.");
+        return await context.ReplyAsync(reply, cancellationToken, "handled");
     }
 
     public static async Task<string> LinkAsync(CommandContext context, CancellationToken cancellationToken = default)
@@ -34,10 +39,12 @@ public static class RegistrationCommands
     {
         var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RotateDeliverySecretForTelegramAsync(context.TelegramUserId!.Value, cancellationToken);
-        var reply = result.Status == RegistrationTokenStatus.Success
-            ? $"Your delivery secret is now {result.DeliverySecret}. Existing online config links no longer work. Use /get_online_config_links for replacement URLs."
-            : Describe(result.Status);
-        return await context.ReplyPlainAsync(reply, cancellationToken, "handled");
+        if (result.Status != RegistrationTokenStatus.Success)
+            return await context.ReplyPlainAsync(Describe(result.Status), cancellationToken, "handled");
+        var reply = ChatHelper.EscapeMarkdownV2Plaintext("Your delivery secret is now ")
+            + $"`{ChatHelper.EscapeMarkdownV2CodeBlock(result.DeliverySecret!)}`"
+            + ChatHelper.EscapeMarkdownV2Plaintext(". Existing online config links no longer work. Use /get_online_config_links for replacement URLs.");
+        return await context.ReplyAsync(reply, cancellationToken, "handled");
     }
 
     private static string[] Split(string? argument) =>
