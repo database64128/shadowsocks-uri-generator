@@ -107,17 +107,15 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         }
         if (schemaVersion == 8)
         {
-            await UpgradeV8ToV9Async(db, cancellationToken);
+            // The v8 to v9 step only canonicalizes GUID text, which the normalization below performs.
             schemaVersion = 9;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
         }
         ValidateSchema(schemaVersion);
-        if (schemaVersion == CurrentSchemaVersion)
-        {
-            // Older v9 builds could persist lowercase or non-canonical GUID text. EF compares
-            // Guid values against its uppercase "D" format, so repair those databases under the writer lock.
-            await NormalizeGuidStorageAsync(db, cancellationToken);
-        }
+        // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
+        // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
+        // uppercase "D" format.
+        await NormalizeGuidStorageAsync(db, cancellationToken);
         if (!hasBearerTableAfterLock)
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
         await writeTransaction.CommitAsync(cancellationToken);
@@ -749,11 +747,6 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
             WHERE Id = 1 AND NextGroupId <= (SELECT COALESCE(MAX(Id), 0) FROM Groups);
             """, cancellationToken);
         return result;
-    }
-
-    private static async Task UpgradeV8ToV9Async(StorageContext db, CancellationToken cancellationToken)
-    {
-        await NormalizeGuidStorageAsync(db, cancellationToken);
     }
 
     private static async Task<bool> HasNonCanonicalGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)
