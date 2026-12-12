@@ -73,6 +73,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(report.Groups, [.. report.FailedGroups, .. missing], errors);
     }
 
+    private static readonly HttpClient s_httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
+
     private async Task<GroupSyncReport> SyncTargetsAsync(IReadOnlyList<GroupRecord> groups, bool pull, CancellationToken cancellationToken)
     {
         if (groups.Count == 0)
@@ -89,7 +91,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         GroupRecord[] targets = [.. groups.DistinctBy(x => x.Id)];
         var failures = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-        using var httpClient = new HttpClient();
+        var httpClient = s_httpClient;
         await Parallel.ForEachAsync(
             targets,
             new ParallelOptions
@@ -154,7 +156,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         group.OutlineApiUrl = key.ApiUrl.OriginalString;
         group.OutlineCertSha256 = key.CertSha256;
-        using var httpClient = new HttpClient();
+        var httpClient = s_httpClient;
         try
         {
             await PullOutlineAsync(db, group, httpClient, cancellationToken);
@@ -217,7 +219,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var group = await db.Groups.SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
         if (group?.OutlineApiUrl is null)
             return null;
-        using var httpClient = new HttpClient();
+        var httpClient = s_httpClient;
         using var api = CreateOutlineClient(httpClient, group);
         if (!string.IsNullOrEmpty(name))
             await EnsureSuccessAsync(await api.SetServerNameAsync(name, cancellationToken), cancellationToken);
@@ -311,7 +313,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         }
 
         Dictionary<string, string> failures = [with(StringComparer.Ordinal)];
-        using var httpClient = new HttpClient();
+        var httpClient = s_httpClient;
         foreach (string groupName in targetGroups.Distinct(StringComparer.Ordinal))
         {
             try

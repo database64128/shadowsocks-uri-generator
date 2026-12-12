@@ -294,10 +294,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options)
         {
             if (!sampleIds.TryGetValue((row.GroupName, row.Position), out long sampleId))
                 continue;
+            int? userId = userIdsByName.TryGetValue(row.UserName, out int id) ? id : null;
             await db.Database.ExecuteSqlAsync(
                 $"""
                 INSERT INTO SsmUserTrafficSamples (SampleId, UserName, UserId, DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions)
-                VALUES ({sampleId}, {row.UserName}, {userIdsByName.GetValueOrDefault(row.UserName)},
+                VALUES ({sampleId}, {row.UserName}, {userId},
                         {row.DownlinkPackets.ToString(CultureInfo.InvariantCulture)}, {row.DownlinkBytes.ToString(CultureInfo.InvariantCulture)},
                         {row.UplinkPackets.ToString(CultureInfo.InvariantCulture)}, {row.UplinkBytes.ToString(CultureInfo.InvariantCulture)},
                         {row.TcpSessions.ToString(CultureInfo.InvariantCulture)}, {row.UdpSessions.ToString(CultureInfo.InvariantCulture)})

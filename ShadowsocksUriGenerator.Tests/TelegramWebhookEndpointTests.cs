@@ -43,6 +43,12 @@ public class TelegramWebhookEndpointTests
         var full = await endpoint.HandleAsync(fullRequest, CancellationToken.None);
         await Assert.That(((IStatusCodeHttpResult)full).StatusCode).IsEqualTo(503);
         await Assert.That(fullRequest.Response.Headers.RetryAfter.ToString()).IsEqualTo("30");
+        var malformedRequest = new DefaultHttpContext { RequestServices = provider };
+        malformedRequest.Request.ContentType = "application/json";
+        malformedRequest.Request.Headers["X-Telegram-Bot-Api-Secret-Token"] = secret;
+        malformedRequest.Request.Body = new MemoryStream("{"u8.ToArray());
+        var malformed = await endpoint.HandleAsync(malformedRequest, CancellationToken.None);
+        await Assert.That(((IStatusCodeHttpResult)malformed).StatusCode).IsEqualTo(400);
         var update = await queue.Reader.ReadAsync();
         await Assert.That(update.Id).IsEqualTo(42);
         await Assert.That(update.Message!.Id).IsEqualTo(17);

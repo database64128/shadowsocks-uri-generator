@@ -11,18 +11,19 @@ public static class ConfigCommand
 
     private static int Print(BotConfig botConfig)
     {
-        Console.Out.WriteTableBorder(28, 50);
-        Console.WriteLine($"|{"Key",-28}|{"Value",50}|");
-        Console.Out.WriteTableBorder(28, 50);
-        Console.WriteLine($"|{"Version",-28}|{botConfig.Version,50}|");
-        Console.WriteLine($"|{"BotToken",-28}|{botConfig.BotToken,50}|");
-        Console.WriteLine($"|{"ServiceName",-28}|{botConfig.ServiceName,50}|");
-        Console.WriteLine($"|{"UsersCanSeeAllUsers",-28}|{botConfig.UsersCanSeeAllUsers,50}|");
-        Console.WriteLine($"|{"UsersCanSeeAllGroups",-28}|{botConfig.UsersCanSeeAllGroups,50}|");
-        Console.WriteLine($"|{"UsersCanSeeGroupDataUsage",-28}|{botConfig.UsersCanSeeGroupDataUsage,50}|");
-        Console.WriteLine($"|{"UsersCanSeeGroupDataLimit",-28}|{botConfig.UsersCanSeeGroupDataLimit,50}|");
-        Console.WriteLine($"|{"AllowChatAssociation",-28}|{botConfig.AllowChatAssociation,50}|");
-        Console.Out.WriteTableBorder(28, 50);
+        int[] widths = [30, 52];
+        Console.Out.WriteTableBorder(widths);
+        Console.Out.WriteTableRow(widths, ["Key", "Value"]);
+        Console.Out.WriteTableBorder(widths);
+        Console.Out.WriteTableRow(widths, ["Version", botConfig.Version.ToString()]);
+        Console.Out.WriteTableRow(widths, ["BotToken", botConfig.BotToken]);
+        Console.Out.WriteTableRow(widths, ["ServiceName", botConfig.ServiceName]);
+        Console.Out.WriteTableRow(widths, ["UsersCanSeeAllUsers", botConfig.UsersCanSeeAllUsers.ToString()]);
+        Console.Out.WriteTableRow(widths, ["UsersCanSeeAllGroups", botConfig.UsersCanSeeAllGroups.ToString()]);
+        Console.Out.WriteTableRow(widths, ["UsersCanSeeGroupDataUsage", botConfig.UsersCanSeeGroupDataUsage.ToString()]);
+        Console.Out.WriteTableRow(widths, ["UsersCanSeeGroupDataLimit", botConfig.UsersCanSeeGroupDataLimit.ToString()]);
+        Console.Out.WriteTableRow(widths, ["AllowChatAssociation", botConfig.AllowChatAssociation.ToString()]);
+        Console.Out.WriteTableBorder(widths);
         return 0;
     }
 

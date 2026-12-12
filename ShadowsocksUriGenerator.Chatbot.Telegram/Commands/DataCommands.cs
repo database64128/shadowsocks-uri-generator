@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
@@ -59,22 +59,29 @@ public static class DataCommands
         if (records.Length == 0)
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
-        int nameWidth = Math.Max(7, records.Max(x => x.Group.Length) + 2);
-        int[] widths = [nameWidth, 13, 13, 13];
-        bool[] rightAligned = [false, true, true, true];
-        builder.AppendLine("```");
-        TableFormatting.WriteBorder(builder, widths);
-        TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Total", "Download", "Upload"]);
-        TableFormatting.WriteBorder(builder, widths);
-        foreach (var (group, counters, _, total) in records)
+        var rows = records.Select(record =>
         {
-            TableFormatting.AppendRow(
-                builder,
-                widths,
-                rightAligned,
-                [ChatHelper.EscapeMarkdownV2CodeBlock(group), FormatBytes(total), FormatBytes(counters.DownlinkBytes), FormatBytes(counters.UplinkBytes)]);
-        }
-        TableFormatting.WriteBorder(builder, widths);
+            var (group, counters, _, total) = record;
+            return (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(group),
+                Total: FormatBytes(total),
+                Download: FormatBytes(counters.DownlinkBytes),
+                Upload: FormatBytes(counters.UplinkBytes));
+        }).ToArray();
+        int[] widths = [
+            ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Name)),
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+        ];
+        builder.AppendLine("```");
+        using var writer = new StringWriter(builder);
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["Group", "Total", "Download", "Upload"]);
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Download, Upload) in rows)
+            writer.WriteTableRow(widths, [Name, Total, Download, Upload]);
+        writer.WriteTableBorder(widths);
         builder.AppendLine("```");
         if (outlineBytes != 0UL)
             builder.AppendLine("Outline usage is included only in total bytes because Outline reports a single cumulative counter.");
@@ -108,22 +115,21 @@ public static class DataCommands
 
         if (customLimits.Length > 0)
         {
-            var nameFieldWidth = Math.Max(7, customLimits.Max(x => x.Name.Length) + 2);
-            int[] widths = [nameFieldWidth, 19];
-            bool[] rightAligned = [false, true];
+            var rows = customLimits.Select(limit => (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name),
+                Limit: InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
             builder.AppendLine("```");
-            TableFormatting.WriteBorder(builder, widths);
-            TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Custom Data Limit"]);
-            TableFormatting.WriteBorder(builder, widths);
-            foreach (var limit in customLimits)
-            {
-                TableFormatting.AppendRow(
-                    builder,
-                    widths,
-                    rightAligned,
-                    [ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name), InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes)]);
-            }
-            TableFormatting.WriteBorder(builder, widths);
+            using var writer = new StringWriter(builder);
+            writer.WriteTableBorder(widths);
+            writer.WriteTableRow(widths, ["Group", "Custom Data Limit"]);
+            writer.WriteTableBorder(widths);
+            foreach (var (Name, Limit) in rows)
+                writer.WriteTableRow(widths, [Name, Limit]);
+            writer.WriteTableBorder(widths);
             builder.AppendLine("```");
         }
 
@@ -186,22 +192,25 @@ public static class DataCommands
         if (ssmGroup.Users.Count == 0)
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
-        int nameWidth = Math.Max(6, ssmGroup.Users.Max(x => x.UserName.Length) + 2);
-        int[] widths = [nameWidth, 13, 13, 13];
-        bool[] rightAligned = [false, true, true, true];
+        var rows = ssmGroup.Users.Select(record => (
+            Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName),
+            Total: FormatBytes(record.Counters.TotalBytes),
+            Download: FormatBytes(record.Counters.DownlinkBytes),
+            Upload: FormatBytes(record.Counters.UplinkBytes))).ToArray();
+        int[] widths = [
+            ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.Name)),
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+        ];
         builder.AppendLine("```");
-        TableFormatting.WriteBorder(builder, widths);
-        TableFormatting.AppendRow(builder, widths, rightAligned, ["User", "Total", "Download", "Upload"]);
-        TableFormatting.WriteBorder(builder, widths);
-        foreach (var record in ssmGroup.Users)
-        {
-            TableFormatting.AppendRow(
-                builder,
-                widths,
-                rightAligned,
-                [ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName), FormatBytes(record.Counters.TotalBytes), FormatBytes(record.Counters.DownlinkBytes), FormatBytes(record.Counters.UplinkBytes)]);
-        }
-        TableFormatting.WriteBorder(builder, widths);
+        using var writer = new StringWriter(builder);
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["User", "Total", "Download", "Upload"]);
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Download, Upload) in rows)
+            writer.WriteTableRow(widths, [Name, Total, Download, Upload]);
+        writer.WriteTableBorder(widths);
         builder.AppendLine("```");
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
@@ -266,22 +275,21 @@ public static class DataCommands
 
         if (limits.CustomLimits.Count > 0)
         {
-            var nameFieldWidth = Math.Max(6, limits.CustomLimits.Max(x => x.Name.Length) + 2);
-            int[] widths = [nameFieldWidth, 19];
-            bool[] rightAligned = [false, true];
+            var rows = limits.CustomLimits.Select(limit => (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name),
+                Limit: InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
             builder.AppendLine("```");
-            TableFormatting.WriteBorder(builder, widths);
-            TableFormatting.AppendRow(builder, widths, rightAligned, ["User", "Custom Data Limit"]);
-            TableFormatting.WriteBorder(builder, widths);
-            foreach (var limit in limits.CustomLimits)
-            {
-                TableFormatting.AppendRow(
-                    builder,
-                    widths,
-                    rightAligned,
-                    [ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name), InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes)]);
-            }
-            TableFormatting.WriteBorder(builder, widths);
+            using var writer = new StringWriter(builder);
+            writer.WriteTableBorder(widths);
+            writer.WriteTableRow(widths, ["User", "Custom Data Limit"]);
+            writer.WriteTableBorder(widths);
+            foreach (var (Name, Limit) in rows)
+                writer.WriteTableRow(widths, [Name, Limit]);
+            writer.WriteTableBorder(widths);
             builder.AppendLine("```");
         }
 

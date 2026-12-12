@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -18,7 +18,7 @@ public class RegistrationTokenStorageTests
 
         public ValueTask DisposeAsync()
         {
-            if (Directory.Exists(DirectoryPath)) Directory.Delete(DirectoryPath, true);
+            if (Directory.Exists(DirectoryPath)) TestDirectory.Delete(DirectoryPath, true);
             return ValueTask.CompletedTask;
         }
     }

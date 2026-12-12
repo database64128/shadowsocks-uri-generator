@@ -1,12 +1,12 @@
 ﻿using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
-using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -15,13 +15,9 @@ using System.Text.Json.Serialization;
 var builder = WebApplication.CreateBuilder(args);
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-// The server uses minimal APIs; MVC's action descriptor provider logs an informational
-// "No action descriptors found" message during Swagger setup even though routing is healthy.
-builder.Logging.AddFilter("Microsoft.AspNetCore.Mvc.Infrastructure.DefaultActionDescriptorCollectionProvider", LogLevel.Warning);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
 var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
 builder.Services.AddHttpClient();
-builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<JsonOptions>(options =>
 {
     options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
@@ -46,7 +42,12 @@ botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
 
-var sqliteStore = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory);
+var contentRoot = builder.Environment.ContentRootPath;
+var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
+var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
+    ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
+    : Path.GetFullPath(configuredDatabasePath, contentRoot);
+var sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, contentRoot);
 var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
@@ -61,29 +62,13 @@ if (enableBotWebhook)
     builder.Services.AddHostedService(p => p.GetRequiredService<TelegramBotWebhookService>());
 }
 
-builder.Services.AddSingleton<ISerializerDataContractResolver, OnlineConfigDataContractResolver>();
-var xmlPath = $"{AppContext.BaseDirectory}{Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0])}.xml";
-bool hasXmlComments = File.Exists(xmlPath);
-builder.Services.AddSwaggerGen(c =>
+builder.Services.AddOpenApi("v1", options =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo
-    {
-        Title = "Shadowsocks URI Generator API Server",
-        Description = "Shadowsocks URI Generator API Specifications",
-        Version = "v1",
-    });
-    c.AddSecurityDefinition("ManagementBearer", new OpenApiSecurityScheme
-    {
-        Type = SecuritySchemeType.Http,
-        Scheme = "bearer",
-        Description = "Owner-management token; distinct from the user ID and delivery links.",
-    });
-    c.DocumentFilter<ManagementSecurityDocumentFilter>();
-    c.OperationFilter<ManagementParameterOperationFilter>();
-
-    if (hasXmlComments)
-        c.IncludeXmlComments(xmlPath);
+    options.AddDocumentTransformer<ManagementSecurityDocumentTransformer>();
+    options.AddOperationTransformer<ManagementParameterOperationTransformer>();
+    options.AddSchemaTransformer<OnlineConfigSchemaTransformer>();
 });
+builder.Services.AddSingleton<Microsoft.AspNetCore.Mvc.Infrastructure.IActionDescriptorCollectionProvider, EmptyActionDescriptorCollectionProvider>();
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -95,13 +80,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 
 var app = builder.Build();
 
-if (!hasXmlComments)
-    app.Logger.LogWarning("XML comment file not found at {XmlPath}.", xmlPath);
-
-app.UseSwagger();
-app.UseSwaggerUI();
-
-app.UseReDoc();
+app.MapOpenApi();
+app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Shadowsocks URI Generator API Server v1"));
+app.UseReDoc(options => options.SpecUrl = "/openapi/v1.json");
 
 app.Use(async (context, next) =>
 {

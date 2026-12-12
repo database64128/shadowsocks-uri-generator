@@ -18,16 +18,19 @@ public static class NewDatabase
         await using (new FileStream(temporary, fileOptions)) { }
         try
         {
-            var connectionString = new SqliteConnectionStringBuilder { DataSource = temporary, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, Pooling = false }.ToString();
+            var connectionString = new SqliteConnectionStringBuilder { DataSource = temporary, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true }.ToString();
             var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);
             await store.InitializeAsync(cancellationToken);
             await populate(store, cancellationToken);
             await DatabaseJournal.EnableWalAsync(connectionString, checkpoint: true, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            // Closing the pooled handle is required before publishing the staged file.
+            SqliteConnection.ClearAllPools();
             File.Move(temporary, destination);
         }
         finally
         {
+            SqliteConnection.ClearAllPools();
             File.Delete(temporary);
         }
     }

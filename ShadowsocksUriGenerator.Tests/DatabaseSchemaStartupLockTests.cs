@@ -178,7 +178,7 @@ public class DatabaseSchemaStartupLockTests
             await Assert.That(completed).IsTrue();
             await Assert.That(await opened.GetRevisionAsync()).IsEqualTo(0);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -211,7 +211,7 @@ public class DatabaseSchemaStartupLockTests
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -250,7 +250,7 @@ public class DatabaseSchemaStartupLockTests
             var reopened = await ApplicationDatabase.OpenAsync(root);
             await Assert.That((await reopened.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://example.test");
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -280,7 +280,7 @@ public class DatabaseSchemaStartupLockTests
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(version == 2 ? 0 : 1);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -301,7 +301,7 @@ public class DatabaseSchemaStartupLockTests
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -328,7 +328,7 @@ public class DatabaseSchemaStartupLockTests
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE name='bearer_tokens'";
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -359,7 +359,7 @@ public class DatabaseSchemaStartupLockTests
             if (sql.Contains("999"))
                 await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 
     [Test]
@@ -380,6 +380,6 @@ public class DatabaseSchemaStartupLockTests
                 await Assert.That(await store.GetRevisionAsync()).IsEqualTo(0);
             await Assert.That(Directory.GetFiles(root, "*.tmp").Length).IsEqualTo(0);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { TestDirectory.Delete(root, recursive: true); }
     }
 }

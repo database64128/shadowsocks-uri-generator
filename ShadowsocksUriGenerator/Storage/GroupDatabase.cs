@@ -180,6 +180,11 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 result -= 2;
                 continue;
             }
+            if (ssmv1ServerMethod is not null && ssmv1BaseUri is null && (unsetSsmv1BaseUri || g.SsmBaseUri is null))
+            {
+                result--;
+                continue;
+            }
             if (ownerId is not null)
                 g.OwnerUserId = ownerId;
             if (isPublic is bool value)
@@ -202,14 +207,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             if (ssmv1BaseUri is not null)
                 g.SsmBaseUri = ssmv1BaseUri.OriginalString;
             if (ssmv1ServerMethod is not null)
-            {
-                if (g.SsmBaseUri is null)
-                {
-                    result--;
-                    continue;
-                }
                 g.SsmServerMethod = ssmv1ServerMethod;
-            }
             if (unsetSsmv1BaseUri)
             {
                 g.SsmBaseUri = null;

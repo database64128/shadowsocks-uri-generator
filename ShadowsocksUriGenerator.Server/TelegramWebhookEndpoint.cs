@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using System.Text.Json;
 using System.Threading.Channels;
 using Telegram.Bot.Types;
 
@@ -14,7 +15,15 @@ public sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication
             return Results.Unauthorized();
         }
         var jsonOptions = context.RequestServices.GetRequiredService<IOptions<TelegramWebhookJsonOptions>>().Value;
-        var update = await context.Request.ReadFromJsonAsync<Update>(jsonOptions.SerializerOptions, cancellationToken);
+        Update? update;
+        try
+        {
+            update = await context.Request.ReadFromJsonAsync<Update>(jsonOptions.SerializerOptions, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest();
+        }
         if (update is null)
             return Results.BadRequest();
         if (!writer.TryWrite(update))

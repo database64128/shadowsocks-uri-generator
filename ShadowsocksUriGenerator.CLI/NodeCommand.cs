@@ -172,27 +172,45 @@ namespace ShadowsocksUriGenerator.CLI
             bool hasPlugin = nodes.Any(x => x.Plugin is not null || x.PluginVersion is not null || x.PluginArguments is not null || x.PluginOptions is not null);
             if (!hasPlugin)
             {
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
-                Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|");
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                int[] widths = [8, nameWidth, groupWidth, 38, hostWidth, 7];
+                Console.Out.WriteTableBorder(widths);
+                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port"]);
+                Console.Out.WriteTableBorder(widths);
                 foreach (var node in nodes)
-                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|");
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5);
+                    Console.Out.WriteTableRow(widths, [
+                        node.Deactivated ? "🛑" : "✅",
+                        node.Name,
+                        node.Group,
+                        node.Uuid.ToString(),
+                        node.Host,
+                        node.Port.ToString(),
+                    ]);
+                Console.Out.WriteTableBorder(widths);
             }
             else
             {
                 int pluginInfoLength = nodes.Max(x => (x.Plugin?.Length ?? 0) + (x.PluginVersion?.Length ?? 0) + (x.PluginArguments?.Length ?? 0));
                 int pluginWidth = pluginInfoLength > 6 ? pluginInfoLength + 2 : 8;
                 int pluginOptionsWidth = nodes.Max(x => x.PluginOptions?.Length ?? 0) > 14 ? nodes.Max(x => x.PluginOptions?.Length ?? 0) + 2 : 16;
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
-                Console.WriteLine($"|Status|{"Node".PadRight(nameWidth)}|{"Group".PadRight(groupWidth)}|{"UUID",36}|{"Host".PadLeft(hostWidth)}|{"Port",5}|{"Plugin".PadLeft(pluginWidth)}|{"Plugin Options".PadLeft(pluginOptionsWidth)}|");
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                int[] widths = [8, nameWidth, groupWidth, 38, hostWidth, 7, pluginWidth, pluginOptionsWidth];
+                Console.Out.WriteTableBorder(widths);
+                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "Plugin", "Plugin Options"]);
+                Console.Out.WriteTableBorder(widths);
                 foreach (var node in nodes)
                 {
                     string plugin = $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}";
-                    Console.WriteLine($"|{(node.Deactivated ? "    🛑" : "    ✅")}|{node.Name.PadRight(nameWidth)}|{node.Group.PadRight(groupWidth)}|{node.Uuid,36}|{node.Host.PadLeft(hostWidth)}|{node.Port,5}|{plugin.PadLeft(pluginWidth)}|{(node.PluginOptions ?? "").PadLeft(pluginOptionsWidth)}|");
+                    Console.Out.WriteTableRow(widths, [
+                        node.Deactivated ? "🛑" : "✅",
+                        node.Name,
+                        node.Group,
+                        node.Uuid.ToString(),
+                        node.Host,
+                        node.Port.ToString(),
+                        plugin,
+                        node.PluginOptions ?? "",
+                    ]);
                 }
-                Console.Out.WriteTableBorder(6, nameWidth, groupWidth, 36, hostWidth, 5, pluginWidth, pluginOptionsWidth);
+                Console.Out.WriteTableBorder(widths);
             }
             return 0;
         }

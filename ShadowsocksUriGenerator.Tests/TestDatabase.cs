@@ -1,6 +1,18 @@
 using ShadowsocksUriGenerator.Storage;
+using Microsoft.Data.Sqlite;
 
 namespace ShadowsocksUriGenerator.Tests;
+
+/// <summary>Clears SQLite connection pools before removing temporary test directories.</summary>
+internal static class TestDirectory
+{
+    public static void Delete(string path, bool recursive = false)
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive);
+    }
+}
 
 /// <summary>Small direct-EF inspection helpers for integration tests.</summary>
 internal static class TestDatabase

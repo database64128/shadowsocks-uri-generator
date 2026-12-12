@@ -23,7 +23,7 @@ public class ManagementTokenStorageTests
         public async ValueTask DisposeAsync()
         {
             await Task.CompletedTask;
-            if (Directory.Exists(DirectoryPath)) Directory.Delete(DirectoryPath, true);
+            if (Directory.Exists(DirectoryPath)) TestDirectory.Delete(DirectoryPath, true);
         }
     }
 

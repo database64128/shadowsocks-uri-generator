@@ -64,7 +64,7 @@ public class DeliveryIntegrationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -94,7 +94,7 @@ public class DeliveryIntegrationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -141,7 +141,7 @@ public class DeliveryIntegrationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -173,7 +173,7 @@ public class DeliveryIntegrationTests
                 throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr.WaitAsync(cancellationToken)}");
             try
             {
-                using var response = await client.GetAsync("/swagger/v1/swagger.json", cancellationToken);
+                using var response = await client.GetAsync("/openapi/v1.json", cancellationToken);
                 response.EnsureSuccessStatusCode();
                 return;
             }

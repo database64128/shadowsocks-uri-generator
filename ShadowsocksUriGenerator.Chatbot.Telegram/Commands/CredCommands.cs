@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
@@ -87,26 +87,24 @@ public static class CredCommands
         builder.AppendLine($"{"Credentials",-16}{credentials.Length}");
         if (credentials.Length > 0)
         {
+            var rows = credentials.Select(credential => (
+                Group: ChatHelper.EscapeMarkdownV2CodeBlock(credential.Group),
+                Method: ChatHelper.EscapeMarkdownV2CodeBlock(credential.Method),
+                Password: ChatHelper.EscapeMarkdownV2CodeBlock(credential.Password))).ToArray();
             int[] widths =
             [
-                Math.Max(7, credentials.Max(x => x.Group.Length) + 2),
-                Math.Max(8, credentials.Max(x => x.Method.Length) + 2),
-                Math.Max(10, credentials.Max(x => x.Password.Length) + 2),
+                ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Group)),
+                ConsoleHelper.MeasureTableColumn("Method", rows.Select(x => x.Method)),
+                ConsoleHelper.MeasureTableColumn("Password", rows.Select(x => x.Password)),
             ];
-            bool[] rightAligned = [false, false, false];
             builder.AppendLine();
-            TableFormatting.WriteBorder(builder, widths);
-            TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Method", "Password"]);
-            TableFormatting.WriteBorder(builder, widths);
-            foreach (var credential in credentials)
-            {
-                TableFormatting.AppendRow(
-                    builder,
-                    widths,
-                    rightAligned,
-                    [ChatHelper.EscapeMarkdownV2CodeBlock(credential.Group), ChatHelper.EscapeMarkdownV2CodeBlock(credential.Method), ChatHelper.EscapeMarkdownV2CodeBlock(credential.Password)]);
-            }
-            TableFormatting.WriteBorder(builder, widths);
+            using var writer = new StringWriter(builder);
+            writer.WriteTableBorder(widths);
+            writer.WriteTableRow(widths, ["Group", "Method", "Password"]);
+            writer.WriteTableBorder(widths);
+            foreach (var (Group, Method, Password) in rows)
+                writer.WriteTableRow(widths, [Group, Method, Password]);
+            writer.WriteTableBorder(widths);
         }
         builder.AppendLine("```");
 

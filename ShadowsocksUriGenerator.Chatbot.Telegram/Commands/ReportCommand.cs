@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
@@ -48,9 +48,6 @@ public static class ReportCommand
             .Select(x => (x.Group, Total: x.TotalBytes + x.OutlineBytes, x.Traffic.DownlinkBytes, x.Traffic.UplinkBytes, x.BytesRemaining))
             .ToArray();
 
-        var groupNameFieldWidth = Math.Max(7, groups.Select(x => x.Group.Length).DefaultIfEmpty().Max() + 2);
-        var usernameFieldWidth = Math.Max(6, byUser.Select(x => x.Name.Length).DefaultIfEmpty().Max() + 2);
-
         var replyBuilder = new StringBuilder();
         replyBuilder.AppendLine(@"In the last 30 days \(UTC\):");
         replyBuilder.AppendLine();
@@ -85,8 +82,8 @@ public static class ReportCommand
             return "success";
         }
 
-        var byGroup = BuildTable("*Data usage by group*", "Group", groups, groupNameFieldWidth);
-        var byUserTable = BuildTable("*Data usage by user*", "User", byUser, usernameFieldWidth);
+        var byGroup = BuildTable("*Data usage by group*", "Group", groups);
+        var byUserTable = BuildTable("*Data usage by user*", "User", byUser);
 
         if (replyBuilder.Length + Environment.NewLine.Length + byGroup.Length + Environment.NewLine.Length + byUserTable.Length <= 4096)
         {
@@ -119,36 +116,48 @@ public static class ReportCommand
     private static string BuildTable(
         string title,
         string nameHeader,
-        IEnumerable<(string Name, ulong Total, ulong Downlink, ulong Uplink, ulong Remaining)> records,
-        int nameFieldWidth)
+        IEnumerable<(string Name, ulong Total, ulong Downlink, ulong Uplink, ulong Remaining)> records)
     {
-        var rows = records.ToArray();
-        var builder = new StringBuilder();
-        builder.AppendLine(title);
-        builder.AppendLine("```");
-        bool showRemaining = rows.Any(x => x.Remaining != 0UL);
-        int[] widths = showRemaining ? [nameFieldWidth, 13, 13, 13, 18] : [nameFieldWidth, 13, 13, 13];
-        bool[] rightAligned = showRemaining ? [false, true, true, true, true] : [false, true, true, true];
-        TableFormatting.WriteBorder(builder, widths);
-        TableFormatting.AppendRow(
-            builder,
+        var rows = records.Select(record => (
+            Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.Name),
+            Total: Format(record.Total),
+            Downlink: Format(record.Downlink),
+            Uplink: Format(record.Uplink),
+            Remaining: Format(record.Remaining))).ToArray();
+        using var writer = new StringWriter();
+        writer.WriteLine(title);
+        writer.WriteLine("```");
+        bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
+        int[] widths = showRemaining
+            ? [
+                ConsoleHelper.MeasureTableColumn(nameHeader, rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Downlink)),
+                ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Uplink)),
+                ConsoleHelper.MeasureTableColumn("Remaining", rows.Select(x => x.Remaining)),
+            ]
+            : [
+                ConsoleHelper.MeasureTableColumn(nameHeader, rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Downlink)),
+                ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Uplink)),
+            ];
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(
             widths,
-            rightAligned,
             showRemaining ? [nameHeader, "Total", "Download", "Upload", "Remaining"] : [nameHeader, "Total", "Download", "Upload"]);
-        TableFormatting.WriteBorder(builder, widths);
-        foreach (var (name, total, downlink, uplink, remaining) in rows)
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Downlink, Uplink, Remaining) in rows)
         {
-            TableFormatting.AppendRow(
-                builder,
+            writer.WriteTableRow(
                 widths,
-                rightAligned,
                 showRemaining
-                    ? [ChatHelper.EscapeMarkdownV2CodeBlock(name), Format(total), Format(downlink), Format(uplink), Format(remaining)]
-                    : [ChatHelper.EscapeMarkdownV2CodeBlock(name), Format(total), Format(downlink), Format(uplink)]);
+                    ? [Name, Total, Downlink, Uplink, Remaining]
+                    : [Name, Total, Downlink, Uplink]);
         }
-        TableFormatting.WriteBorder(builder, widths);
-        builder.AppendLine("```");
-        return builder.ToString();
+        writer.WriteTableBorder(widths);
+        writer.WriteLine("```");
+        return writer.ToString();
     }
 
     private static string Format(ulong bytes) =>

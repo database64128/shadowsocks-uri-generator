@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -236,7 +236,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         public ValueTask DisposeAsync()
         {
             if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
+                TestDirectory.Delete(DirectoryPath, recursive: true);
             return ValueTask.CompletedTask;
         }
 

@@ -16,13 +16,15 @@ public sealed class ScheduledTaskService(DbContextOptions<StorageContext> databa
             var delay = FailureRetryDelay;
             try
             {
-                var settings = await settingsDatabase.GetAsync(CancellationToken.None);
+                var settings = await settingsDatabase.GetAsync(stoppingToken);
                 var interval = settings.ServiceRunIntervalSecs;
                 if (interval <= 0)
                     throw new InvalidOperationException("Scheduled worker settings are invalid.");
                 delay = TimeSpan.FromSeconds(interval);
 
-                await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, logger, stoppingToken);
+                bool success = await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, logger, stoppingToken);
+                if (!success)
+                    delay = FailureRetryDelay;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
