@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible>false</IsAotCompatible>
     <AssemblyName>ss-uri-gen</AssemblyName>
     <ApplicationIcon>ss-uri-gen.ico</ApplicationIcon>
     <PackageId>ShadowsocksUriGenerator.CLI</PackageId>

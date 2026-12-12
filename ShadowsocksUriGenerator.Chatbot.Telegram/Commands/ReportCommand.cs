@@ -1,247 +1,166 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
 using Telegram.Bot;
-using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class ReportCommand
 {
-    public static async Task<string> GenerateReportAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static Task<string> ReportAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => GenerateReportAsync(context, context.Argument, cancellationToken);
+
+    public static Task<string> ReportCsvAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => GenerateReportAsync(context, "csv", cancellationToken);
+
+    private static async Task<string> GenerateReportAsync(
+        CommandContext context,
+        string? argument,
+        CancellationToken cancellationToken)
     {
-        string replyMarkdownV2, result;
+        if (!context.Config.UsersCanSeeAllUsers || !context.Config.UsersCanSeeAllGroups || !context.Config.UsersCanSeeGroupDataUsage)
+            return await context.ReplyAsync(@"You are not authorized to view the report\.", cancellationToken, "permission denied");
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is null)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
-        if (!config.UsersCanSeeAllUsers || !config.UsersCanSeeAllGroups || !config.UsersCanSeeGroupDataUsage)
+        var range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
+        var groupRecords = await new TrafficDatabase(context.DatabaseOptions).ListGroupUsageAsync(range, cancellationToken);
+        var userRecords = await context.Database.ListUsersAsync(cancellationToken);
+        var members = groupRecords.SelectMany(x => x.Members).ToArray();
+        var byUser = userRecords.Select(user =>
         {
-            replyMarkdownV2 = @"You are not authorized to view the report\.";
-            result = "permission denied";
+            var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
+            var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
+            ulong outlineBytes = rows.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
+            ulong lifetime = rows.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
+            ulong remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0UL;
+            return (user.Name, Total: traffic.TotalBytes + outlineBytes, traffic.DownlinkBytes, traffic.UplinkBytes, Remaining: remaining);
+        }).OrderByDescending(x => x.Total).ToArray();
+
+        ulong totalBytesUsed = groupRecords.Aggregate(0UL, (total, x) => total + x.TotalBytes + x.OutlineBytes);
+        ulong totalBytesRemaining = groupRecords.Where(x => x.DataLimitInBytes != 0UL).Aggregate(0UL, (total, x) => total + x.BytesRemaining);
+        var groups = groupRecords
+            .OrderByDescending(x => x.TotalBytes + x.OutlineBytes)
+            .Select(x => (x.Group, Total: x.TotalBytes + x.OutlineBytes, x.Traffic.DownlinkBytes, x.Traffic.UplinkBytes, x.BytesRemaining))
+            .ToArray();
+
+        var replyBuilder = new StringBuilder();
+        replyBuilder.AppendLine(@"In the last 30 days \(UTC\):");
+        replyBuilder.AppendLine();
+        if (totalBytesUsed != 0UL)
+            replyBuilder.AppendLine($"Total data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesUsed))}*");
+        if (totalBytesRemaining != 0UL)
+            replyBuilder.AppendLine($"Total data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesRemaining))}*");
+
+        if (string.Equals(argument, "csv", StringComparison.Ordinal))
+        {
+            var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV(
+                [.. groups.Select(x => (x.Group, x.Total, x.BytesRemaining))],
+                [.. byUser.Select(x => (x.Name, x.Total, x.Remaining))]);
+            Task sendSummary = context.BotClient.SendMessage(
+                context.Message.Chat.Id,
+                replyBuilder.ToString(),
+                parseMode: ParseMode.MarkdownV2,
+                cancellationToken: cancellationToken);
+            Task sendGroup = context.BotClient.SendTextFileFromStringAsync(
+                context.Message.Chat.Id,
+                "data-usage-by-group.csv",
+                dataUsageByGroup,
+                caption: "Data usage by group",
+                cancellationToken: cancellationToken);
+            Task sendUser = context.BotClient.SendTextFileFromStringAsync(
+                context.Message.Chat.Id,
+                "data-usage-by-user.csv",
+                dataUsageByUser,
+                caption: "Data usage by user",
+                cancellationToken: cancellationToken);
+            await Task.WhenAll(sendSummary, sendGroup, sendUser);
+            return "success";
         }
-        else if (message.From is null)
+
+        var byGroup = BuildTable("*Data usage by group*", "Group", groups);
+        var byUserTable = BuildTable("*Data usage by user*", "User", byUser);
+
+        if (replyBuilder.Length + Environment.NewLine.Length + byGroup.Length + Environment.NewLine.Length + byUserTable.Length <= 4096)
         {
-            replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
-            result = "missing message sender";
-        }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out _))
-        {
-            var users = dataService.UsersData;
-            var nodes = dataService.NodesData;
-
-            // collect data
-            var totalBytesUsed = nodes.Groups.Select(x => x.Value.BytesUsed).Aggregate(0UL, (x, y) => x + y);
-            var totalBytesRemaining = nodes.Groups.All(x => x.Value.DataLimitInBytes > 0UL)
-                ? nodes.Groups.Select(x => x.Value.BytesRemaining).Aggregate(0UL, (x, y) => x + y)
-                : 0UL;
-
-            var recordsByGroup = nodes.GetDataUsageByGroup();
-            var recordsByUser = users.GetDataUsageByUser();
-
-            // calculate column width
-            var maxGroupNameLength = recordsByGroup.Select(x => x.group.Length)
-                                                   .DefaultIfEmpty()
-                                                   .Max();
-            var groupNameFieldWidth = maxGroupNameLength > 5 ? maxGroupNameLength + 2 : 7;
-            var maxUsernameLength = recordsByUser.Select(x => x.username.Length)
-                                                 .DefaultIfEmpty()
-                                                 .Max();
-            var usernameFieldWidth = maxUsernameLength > 4 ? maxUsernameLength + 2 : 6;
-
-            // sort records
-            recordsByGroup = recordsByGroup.OrderByDescending(x => x.bytesUsed);
-            recordsByUser = recordsByUser.OrderByDescending(x => x.bytesUsed);
-
-            // total
-            var replyBuilder = new StringBuilder();
-
-            replyBuilder.AppendLine("In the last 30 days:");
             replyBuilder.AppendLine();
-
-            if (totalBytesUsed != 0UL)
-                replyBuilder.AppendLine($"Total data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesUsed))}*");
-
-            if (totalBytesRemaining != 0UL)
-                replyBuilder.AppendLine($"Total data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesRemaining))}*");
-
-            // CSV
-            if (string.Equals(argument, "csv", StringComparison.OrdinalIgnoreCase))
-            {
-                replyMarkdownV2 = replyBuilder.ToString();
-                var (dataUsageByGroup, dataUsageByUser) = ReportHelper.GenerateDataUsageCSV(recordsByGroup, recordsByUser);
-
-                Task sendSummaryTask = botClient.SendMessage(
-                    message.Chat.Id,
-                    replyMarkdownV2,
-                    parseMode: ParseMode.MarkdownV2,
-                    cancellationToken: cancellationToken);
-
-                Task sendDataUsageByGroup = botClient.SendTextFileFromStringAsync(
-                    message.Chat.Id,
-                    "data-usage-by-group.csv",
-                    dataUsageByGroup,
-                    caption: "Data usage by group",
-                    cancellationToken: cancellationToken);
-
-                Task sendDataUsageByUser = botClient.SendTextFileFromStringAsync(
-                    message.Chat.Id,
-                    "data-usage-by-user.csv",
-                    dataUsageByUser,
-                    caption: "Data usage by user",
-                    cancellationToken: cancellationToken);
-
-                await Task.WhenAll(sendSummaryTask, sendDataUsageByGroup, sendDataUsageByUser);
-                return "success";
-            }
-
-            // by group
-            var byGroupSB = new StringBuilder();
-
-            byGroupSB.AppendLine("*Data usage by group*");
-            byGroupSB.AppendLine("```");
-
-            if (recordsByGroup.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-            {
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11);
-                byGroupSB.AppendLine($"|{"Group".PadRight(groupNameFieldWidth)}|{"Data Used",11}|");
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11);
-
-                foreach (var (group, bytesUsed, _) in recordsByGroup)
-                {
-                    byGroupSB.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(groupNameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        byGroupSB.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        byGroupSB.AppendLine($"{string.Empty,11}|");
-                }
-
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11);
-            }
-            else
-            {
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11, 16);
-                byGroupSB.AppendLine($"|{"Group".PadRight(groupNameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11, 16);
-
-                foreach (var (group, bytesUsed, bytesRemaining) in recordsByGroup)
-                {
-                    byGroupSB.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(groupNameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        byGroupSB.Append($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        byGroupSB.Append($"{string.Empty,11}|");
-
-                    if (bytesRemaining != 0UL)
-                        byGroupSB.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                    else
-                        byGroupSB.AppendLine($"{string.Empty,16}|");
-                }
-
-                byGroupSB.AppendTableBorder(groupNameFieldWidth, 11, 16);
-            }
-
-            byGroupSB.AppendLine("```");
-
-            // by user
-            var byUserSB = new StringBuilder();
-
-            byUserSB.AppendLine("*Data usage by user*");
-            byUserSB.AppendLine("```");
-
-            if (recordsByUser.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-            {
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11);
-                byUserSB.AppendLine($"|{"User".PadRight(usernameFieldWidth)}|{"Data Used",11}|");
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11);
-
-                foreach (var (username, bytesUsed, _) in recordsByUser)
-                {
-                    byUserSB.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(username).PadRight(usernameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        byUserSB.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        byUserSB.AppendLine($"{string.Empty,11}|");
-                }
-
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11);
-            }
-            else
-            {
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11, 16);
-                byUserSB.AppendLine($"|{"User".PadRight(usernameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11, 16);
-
-                foreach (var (username, bytesUsed, bytesRemaining) in recordsByUser)
-                {
-                    byUserSB.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(username).PadRight(usernameFieldWidth)}|");
-
-                    if (bytesUsed != 0UL)
-                        byUserSB.Append($"{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    else
-                        byUserSB.Append($"{string.Empty,11}|");
-
-                    if (bytesRemaining != 0UL)
-                        byUserSB.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                    else
-                        byUserSB.AppendLine($"{string.Empty,16}|");
-                }
-
-                byUserSB.AppendTableBorder(usernameFieldWidth, 11, 16);
-            }
-
-            byUserSB.AppendLine("```");
-
-            if (replyBuilder.Length + Environment.NewLine.Length + byGroupSB.Length + Environment.NewLine.Length + byUserSB.Length <= 4096)
-            {
-                replyBuilder.AppendLine();
-                replyBuilder.Append(byGroupSB);
-                replyBuilder.AppendLine();
-                replyBuilder.Append(byUserSB);
-                replyMarkdownV2 = replyBuilder.ToString();
-                result = "success";
-            }
-            else
-            {
-                replyMarkdownV2 = replyBuilder.ToString();
-
-                _ = await botClient.SendMessage(
-                    message.Chat.Id,
-                    replyMarkdownV2,
-                    parseMode: ParseMode.MarkdownV2,
-                    replyParameters: message,
-                    cancellationToken: cancellationToken);
-
-                _ = await botClient.SendPossiblyLongTextMessageAsync(
-                    message.Chat.Id,
-                    byGroupSB.ToString(),
-                    parseMode: ParseMode.MarkdownV2,
-                    cancellationToken: cancellationToken);
-
-                _ = await botClient.SendPossiblyLongTextMessageAsync(
-                    message.Chat.Id,
-                    byUserSB.ToString(),
-                    parseMode: ParseMode.MarkdownV2,
-                    cancellationToken: cancellationToken);
-
-                return "success";
-            }
-        }
-        else
-        {
-            replyMarkdownV2 = @"You must link your Telegram account to your user first\.";
-            result = "user not linked";
+            replyBuilder.Append(byGroup);
+            replyBuilder.AppendLine();
+            replyBuilder.Append(byUserTable);
+            return await context.ReplyAsync(replyBuilder.ToString(), cancellationToken);
         }
 
-        _ = await botClient.SendMessage(
-            message.Chat.Id,
-            replyMarkdownV2,
+        _ = await context.BotClient.SendMessage(
+            context.Message.Chat.Id,
+            replyBuilder.ToString(),
             parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
+            replyParameters: context.Message,
             cancellationToken: cancellationToken);
-
-        return result;
+        _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
+            context.Message.Chat.Id,
+            byGroup,
+            parseMode: ParseMode.MarkdownV2,
+            cancellationToken: cancellationToken);
+        _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
+            context.Message.Chat.Id,
+            byUserTable,
+            parseMode: ParseMode.MarkdownV2,
+            cancellationToken: cancellationToken);
+        return "success";
     }
+
+    private static string BuildTable(
+        string title,
+        string nameHeader,
+        IEnumerable<(string Name, ulong Total, ulong Downlink, ulong Uplink, ulong Remaining)> records)
+    {
+        var rows = records.Select(record => (
+            Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.Name),
+            Total: Format(record.Total),
+            Downlink: Format(record.Downlink),
+            Uplink: Format(record.Uplink),
+            Remaining: Format(record.Remaining))).ToArray();
+        using var writer = new StringWriter();
+        writer.WriteLine(title);
+        writer.WriteLine("```");
+        bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
+        int[] widths = showRemaining
+            ? [
+                ConsoleHelper.MeasureTableColumn(nameHeader, rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Downlink)),
+                ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Uplink)),
+                ConsoleHelper.MeasureTableColumn("Remaining", rows.Select(x => x.Remaining)),
+            ]
+            : [
+                ConsoleHelper.MeasureTableColumn(nameHeader, rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Downlink)),
+                ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Uplink)),
+            ];
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(
+            widths,
+            showRemaining ? [nameHeader, "Total", "Download", "Upload", "Remaining"] : [nameHeader, "Total", "Download", "Upload"]);
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Downlink, Uplink, Remaining) in rows)
+        {
+            writer.WriteTableRow(
+                widths,
+                showRemaining
+                    ? [Name, Total, Downlink, Uplink, Remaining]
+                    : [Name, Total, Downlink, Uplink]);
+        }
+        writer.WriteTableBorder(widths);
+        writer.WriteLine("```");
+        return writer.ToString();
+    }
+
+    private static string Format(ulong bytes) => bytes != 0UL
+        ? ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes))
+        : string.Empty;
 }

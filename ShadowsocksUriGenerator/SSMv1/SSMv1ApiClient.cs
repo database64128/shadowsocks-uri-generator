@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+﻿using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.SSMv1;
 
@@ -106,14 +106,22 @@ public sealed class SSMv1ApiClient
         await ThrowIfNotSuccessAsync(response, cancellationToken);
     }
 
-    private Uri GetUserUri(string username) => new(_usersSlashUri, username);
+    private Uri GetUserUri(string username) => new(_usersSlashUri, Uri.EscapeDataString(username));
 
     private static async Task ThrowIfNotSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         if (!response.IsSuccessStatusCode)
         {
-            SSMv1Error? error = await response.Content.ReadFromJsonAsync(SSMv1JsonSerializerContext.Default.SSMv1Error, cancellationToken);
-            throw new SSMv1ApiException(error);
+            SSMv1Error? error = null;
+            try
+            {
+                error = await response.Content.ReadFromJsonAsync(SSMv1JsonSerializerContext.Default.SSMv1Error, cancellationToken);
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException)
+            {
+            }
+            throw new SSMv1ApiException(error?.Error
+                ?? $"SSMv1 request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase ?? response.StatusCode.ToString()}).");
         }
     }
 

@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Data;
+using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.CommandLine.Parsing;
 
@@ -6,106 +6,60 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OutlineServerCommand
     {
-        public static async Task<int> Add(string group, string apiKey, CancellationToken cancellationToken = default)
+        public static async Task<int> Add(string group, string apiKey, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
             try
             {
-                var errMsg = await nodes.AssociateOutlineServerWithGroup(
+                var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
+                string? defaultUser = settings.OutlineServerApplyDefaultUserOnAssociation
+                    ? settings.OutlineServerGlobalDefaultUser
+                    : null;
+                var error = await new GroupSyncDatabase(store.Options).AssociateOutlineServerAsync(
                     group,
                     apiKey,
-                    users,
-                    settings.OutlineServerApplyDefaultUserOnAssociation ? settings.OutlineServerGlobalDefaultUser : null,
+                    applyDefaultUser: defaultUser is not null,
+                    defaultUser,
                     settings.OutlineServerApplyDataLimitOnAssociation,
                     cancellationToken);
-
-                if (errMsg is not null)
+                if (error is not null)
                 {
-                    Console.WriteLine(errMsg);
+                    Console.WriteLine(error);
                     return -1;
                 }
-
                 Console.WriteLine($"Successfully associated the Outline server with {group}");
+                return 0;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 Console.WriteLine(ex);
                 return -1;
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return 0;
         }
 
-        public static async Task<int> Get(string group, CancellationToken cancellationToken = default)
+        public static async Task<int> Get(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var outlineApiKeyString = nodes.GetOutlineApiKeyStringFromGroup(group);
-            var outlineServerInfo = nodes.GetOutlineServerInfoFromGroup(group);
-            var outlineDefaultUser = nodes.GetOutlineDefaultUserFromGroup(group);
-
-            if (outlineApiKeyString is not null && outlineServerInfo is not null)
-            {
-                Console.WriteLine($"{"Name",-32}{outlineServerInfo.Name,-36}");
-                Console.WriteLine($"{"ID",-32}{outlineServerInfo.ServerId,-36}");
-                Console.WriteLine($"{"API key",-32}{outlineApiKeyString,-36}");
-                Console.WriteLine($"{"Date created",-32}{outlineServerInfo.CreatedTimestampMs,-36}");
-                Console.WriteLine($"{"Version",-32}{outlineServerInfo.Version,-36}");
-                Console.WriteLine($"{"Hostname",-32}{outlineServerInfo.HostnameForAccessKeys,-36}");
-                Console.WriteLine($"{"Port for new keys",-32}{outlineServerInfo.PortForNewAccessKeys,-36}");
-                Console.WriteLine($"{"Telemetry enabled",-32}{outlineServerInfo.MetricsEnabled,-36}");
-
-                if (outlineDefaultUser is not null)
-                    Console.WriteLine($"{"Admin key username",-32}{outlineDefaultUser,-36}");
-
-                return 0;
-            }
-            else
+            var details = await new GroupSyncDatabase(store.Options).GetOutlineServerAsync(group, cancellationToken);
+            if (details is null)
             {
                 Console.WriteLine("The group is not linked to any Outline server.");
                 return 1;
             }
+            var info = details.Info;
+            Console.WriteLine($"{"Name",-32}{info.Name,-36}");
+            Console.WriteLine($"{"ID",-32}{info.ServerId,-36}");
+            Console.WriteLine($"{"API key",-32}{details.ApiKey,-36}");
+            Console.WriteLine($"{"Date created",-32}{info.CreatedTimestampMs,-36}");
+            Console.WriteLine($"{"Version",-32}{info.Version,-36}");
+            Console.WriteLine($"{"Hostname",-32}{info.HostnameForAccessKeys,-36}");
+            Console.WriteLine($"{"Port for new keys",-32}{info.PortForNewAccessKeys,-36}");
+            Console.WriteLine($"{"Telemetry enabled",-32}{info.MetricsEnabled,-36}");
+            if (details.DefaultUser is not null)
+                Console.WriteLine($"{"Admin key username",-32}{details.DefaultUser,-36}");
+            return 0;
         }
 
         public static async Task<int> Set(
@@ -115,93 +69,32 @@ namespace ShadowsocksUriGenerator.CLI
             int? port,
             bool? metrics,
             string? defaultUser,
+            StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
+            var info = await new GroupSyncDatabase(store.Options).SetOutlineServerAsync(group, name, hostname, port, metrics, defaultUser, cancellationToken);
+            if (info is null)
             {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
+                Console.WriteLine($"Error: Group {group} is not linked to any Outline server.");
+                return -2;
             }
-            using var nodes = loadedNodes;
-
-            var errMsg = await nodes.SetOutlineServerInGroup(group, name, hostname, port, metrics, defaultUser, cancellationToken);
-            if (errMsg is not null)
-            {
-                Console.WriteLine(errMsg);
-                commandResult = -2;
-            }
-            else
-            {
-                Console.WriteLine($"Successfully applied new settings to {group}.");
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return commandResult;
+            Console.WriteLine($"Successfully applied new settings to {group}.");
+            return 0;
         }
 
-        public static async Task<int> Remove(string[] groups, bool removeCreds, CancellationToken cancellationToken = default)
+        public static async Task<int> Remove(string[] groups, bool removeCreds, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var db = new GroupSyncDatabase(store.Options);
+            int result = 0;
+            foreach (string group in groups)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            foreach (var group in groups)
-            {
-                var result = nodes.RemoveOutlineServerFromGroup(group, users);
-                switch (result)
+                if (!await db.RemoveOutlineServerAsync(group, removeCreds, cancellationToken))
                 {
-                    case 0:
-                        break;
-                    case -1:
-                        Console.WriteLine($"Error: Group {group} doesn't exist.");
-                        commandResult -= 2;
-                        break;
-                    default:
-                        Console.WriteLine($"Unknown error.");
-                        break;
+                    Console.WriteLine($"Error: Group {group} doesn't exist.");
+                    result -= 2;
                 }
             }
-
-            if (removeCreds)
-                users.RemoveCredentialsFromAllUsers(groups);
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return commandResult;
+            return result;
         }
 
         public static Action<CommandResult> ValidateRotatePassword(
@@ -213,131 +106,37 @@ namespace ShadowsocksUriGenerator.CLI
             bool hasUsernames = commandResult.GetResult(usernamesOption) is not null;
             bool hasGroups = commandResult.GetResult(groupsOption) is not null;
             bool hasAll = commandResult.GetValue(allGroupsOption);
-
             if (hasAll && (hasUsernames || hasGroups))
                 commandResult.AddError("You are already targeting all groups and users with '--all'. Drop '--all' if you want to target specific users or groups.");
-
             if (!hasUsernames && !hasGroups && !hasAll)
                 commandResult.AddError("Target specific users with '--usernames', groups with '--groups'. You can also combine both, or target all groups and users with '--all'.");
         };
 
-        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var report = await new GroupSyncDatabase(store.Options).RotatePasswordsAsync(allGroups, groups, usernames, cancellationToken);
+            int result = 0;
+            foreach (string user in report.MissingUsers)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
+                Console.WriteLine($"User {user} not found.");
+                result--;
             }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
+            foreach (string group in report.MissingGroups)
             {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
+                Console.WriteLine($"Group {group} not found.");
+                result--;
             }
-            using var nodes = loadedNodes;
-
-            int capacity = allGroups ? nodes.Groups.Count : groups.Length;
-            List<IAsyncEnumerable<Task>> tasks = new(capacity);
-
-            if (allGroups)
+            foreach (string group in report.NonOutlineGroups)
             {
-                foreach (KeyValuePair<string, Group> groupEntry in nodes.Groups)
-                {
-                    tasks.Add(nodes.RotateGroupPassword(groupEntry.Key, groupEntry.Value, users, cancellationToken, usernames));
-                }
+                Console.WriteLine($"Warning: Group {group} does not support automatic password rotation, because it is not linked to any Outline server.");
+                result--;
             }
-            else if (groups.Length > 0)
+            foreach (var (group, message) in report.Failures)
             {
-                // Rotate for specified or all users in these groups.
-                foreach (string groupName in groups)
-                {
-                    if (nodes.Groups.TryGetValue(groupName, out Group? group))
-                    {
-                        tasks.Add(nodes.RotateGroupPassword(groupName, group, users, cancellationToken, usernames));
-                    }
-                    else
-                    {
-                        Console.WriteLine($"Group {groupName} not found.");
-                        commandResult--;
-                    }
-                }
+                Console.WriteLine($"Error rotating {group}: {message}");
+                result--;
             }
-            else if (usernames.Length > 0)
-            {
-                // Find the groups these users are in and rotate for them in these groups.
-                foreach (string username in usernames)
-                {
-                    if (users.UserDict.TryGetValue(username, out User? user))
-                    {
-                        foreach (string groupName in user.Memberships.Keys)
-                        {
-                            if (nodes.Groups.TryGetValue(groupName, out var group))
-                            {
-                                tasks.Add(nodes.RotateGroupPassword(groupName, group, users, cancellationToken, usernames));
-                            }
-                            else
-                            {
-                                Console.WriteLine($"Group {groupName} not found.");
-                                commandResult--;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        Console.WriteLine($"User {username} not found.");
-                        commandResult--;
-                    }
-                }
-            }
-            else
-            {
-                Console.WriteLine("Please provide either a username or a group, or both.");
-                return -3;
-            }
-
-            await Task.WhenAll(tasks.Select(async tasks =>
-            {
-                try
-                {
-                    await foreach (Task task in tasks)
-                    {
-                        try
-                        {
-                            await task;
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine(ex);
-                            commandResult--;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine(ex);
-                    commandResult--;
-                }
-            }));
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-            if (saveNodesErrMsg is not null)
-            {
-                Console.WriteLine(saveNodesErrMsg);
-                return 1;
-            }
-
-            return commandResult;
+            return result;
         }
     }
 }

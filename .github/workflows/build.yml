@@ -3,7 +3,8 @@ name: Build
 on:
   push:
     branches:
-      - '**'
+      - 'master'
+      - 'renovate/**'
     paths-ignore:
       - 'README.md'
       - 'LICENSE'
@@ -13,6 +14,13 @@ on:
       - 'README.md'
       - 'LICENSE'
       - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -45,13 +53,14 @@ jobs:
 
       # Publish
       - name: Define MSBuild properties
-        run: echo "MSBUILD_PROPS=-p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebuggerSupport=false -p:EnableUnsafeBinaryFormatterSerialization=false -p:EnableUnsafeUTF7Encoding=false -p:InvariantGlobalization=true" >> $GITHUB_ENV
+        run: echo "MSBUILD_PROPS=-p:PublishSingleFile=true -p:PublishTrimmed=false -p:DebuggerSupport=false -p:EnableUnsafeBinaryFormatterSerialization=false -p:EnableUnsafeUTF7Encoding=false -p:InvariantGlobalization=true" >> $GITHUB_ENV
 
       - name: Publish framework-dependent
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release --no-restore
           dotnet publish ShadowsocksUriGenerator.Server -c Release --no-restore
           dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release --no-restore
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release --no-restore
           dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release --no-restore
 
       - name: Publish self-contained for Linux ARM64
@@ -59,48 +68,54 @@ jobs:
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-arm64 --self-contained
 
       - name: Publish self-contained for Linux x64
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r linux-x64 --self-contained
 
       - name: Publish self-contained for Windows ARM64
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-arm64 --self-contained
 
       - name: Publish self-contained for Windows x64
         if: matrix.os == 'windows-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r win-x64 --self-contained
 
       - name: Publish self-contained for macOS ARM64
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-arm64 --self-contained
 
       - name: Publish self-contained for macOS x64
         if: matrix.os == 'macos-latest'
         run: |
           dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
           dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.CLI -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
+          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -p:PublishTrimmed=false -r osx-x64 --self-contained
 
       # Upload ShadowsocksUriGenerator.CLI
       - name: Upload ShadowsocksUriGenerator.CLI artifacts for Linux ARM64
@@ -293,6 +308,13 @@ jobs:
         with:
           name: ss-uri-gen-rescue-${{ github.sha }}-macos
           path: artifacts/publish/ShadowsocksUriGenerator.Rescue.CLI/release/
+
+      # Upload all configuration CLI variants produced on this platform.
+      - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.CLI artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ss-uri-gen-chatbot-telegram-${{ github.sha }}-${{ runner.os }}
+          path: artifacts/publish/ShadowsocksUriGenerator.Chatbot.Telegram.CLI/
 
       # Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling
       - name: Upload ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling artifacts for Linux ARM64

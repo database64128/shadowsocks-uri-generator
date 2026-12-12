@@ -1,9 +1,33 @@
-﻿using ShadowsocksUriGenerator.Utils;
+using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public sealed class BotConfig
 {
+    public static BotConfig FromRecord(BotSettingsRecord? record) => record is null
+        ? new()
+        : new()
+        {
+            BotToken = record.BotToken,
+            ServiceName = record.ServiceName,
+            UsersCanSeeAllUsers = record.UsersCanSeeAllUsers,
+            UsersCanSeeAllGroups = record.UsersCanSeeAllGroups,
+            UsersCanSeeGroupDataUsage = record.UsersCanSeeGroupDataUsage,
+            UsersCanSeeGroupDataLimit = record.UsersCanSeeGroupDataLimit,
+            AllowChatAssociation = record.AllowChatAssociation,
+        };
+
+    public void UpdateDatabase(BotData data)
+    {
+        data.BotToken = BotToken;
+        data.ServiceName = ServiceName;
+        data.UsersCanSeeAllUsers = UsersCanSeeAllUsers;
+        data.UsersCanSeeAllGroups = UsersCanSeeAllGroups;
+        data.UsersCanSeeGroupDataUsage = UsersCanSeeGroupDataUsage;
+        data.UsersCanSeeGroupDataLimit = UsersCanSeeGroupDataLimit;
+        data.AllowChatAssociation = AllowChatAssociation;
+    }
+
     /// Gets the default bot config version
     /// used by this version of the app.
     /// </summary>
@@ -56,73 +80,17 @@ public sealed class BotConfig
     public bool UsersCanSeeGroupDataLimit { get; set; }
 
     /// <summary>
-    /// Gets or sets whether to allow users to associate with
-    /// their Telegram account. Authentication is done using
-    /// user's UUID.
+    /// Gets or sets whether users may create or remove a Telegram association.
+    /// Linking requires a one-time registration or bot-link token.
     /// Defaults to true.
     /// </summary>
     public bool AllowChatAssociation { get; set; } = true;
 
     /// <summary>
     /// Gets or sets the dictionary to store chat association data.
-    /// Key is Telegram user ID.
-    /// Value is user UUID.
+    /// Key is Telegram user ID. Values are legacy delivery secrets; the database stores numeric user IDs.
     /// </summary>
     public Dictionary<long, string> ChatAssociations { get; set; } = [];
-
-    /// <summary>
-    /// Loads bot config from TelegramBotConfig.json.
-    /// </summary>
-    /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
-    /// <returns>The <see cref="BotConfig"/> object.</returns>
-    public static async Task<BotConfig> LoadAsync(CancellationToken cancellationToken = default)
-    {
-        var config = await FileHelper.LoadFromJsonFileAsync("TelegramBotConfig.json", BotConfigJsonSerializerContext.Default.BotConfig, cancellationToken);
-        if (config.Version != DefaultVersion)
-        {
-            config.UpdateBotConfig();
-            await config.SaveAsync(cancellationToken);
-        }
-        return config;
-    }
-
-    /// <summary>
-    /// Saves bot config to TelegramBotConfig.json.
-    /// </summary>
-    /// <param name="cancellationToken">A token that may be used to cancel the write operation.</param>
-    /// <returns>A task that represents the asynchronous write operation.</returns>
-    public Task SaveAsync(CancellationToken cancellationToken = default)
-        => FileHelper.SaveToJsonFileAsync("TelegramBotConfig.json", this, BotConfigJsonSerializerContext.Default.BotConfig, cancellationToken);
-
-    /// <summary>
-    /// Loads bot config from TelegramBotConfig.json.
-    /// </summary>
-    /// <param name="cancellationToken">A token that may be used to cancel the read operation.</param>
-    /// <returns>
-    /// A ValueTuple containing a <see cref="BotConfig"/> object and an optional error message.
-    /// </returns>
-    public static async Task<(BotConfig botConfig, string? errMsg)> LoadBotConfigAsync(CancellationToken cancellationToken = default)
-    {
-        var (botConfig, errMsg) = await FileHelper.LoadJsonAsync("TelegramBotConfig.json", BotConfigJsonSerializerContext.Default.BotConfig, cancellationToken);
-        if (errMsg is null && botConfig.Version != DefaultVersion)
-        {
-            botConfig.UpdateBotConfig();
-            errMsg = await SaveBotConfigAsync(botConfig, cancellationToken);
-        }
-        return (botConfig, errMsg);
-    }
-
-    /// <summary>
-    /// Saves bot config to TelegramBotConfig.json.
-    /// </summary>
-    /// <param name="botConfig">The <see cref="BotConfig"/> object to save.</param>
-    /// <param name="cancellationToken">A token that may be used to cancel the write operation.</param>
-    /// <returns>
-    /// An optional error message.
-    /// Null if no errors occurred.
-    /// </returns>
-    public static Task<string?> SaveBotConfigAsync(BotConfig botConfig, CancellationToken cancellationToken = default)
-        => FileHelper.SaveJsonAsync("TelegramBotConfig.json", botConfig, BotConfigJsonSerializerContext.Default.BotConfig, false, false, cancellationToken);
 
     /// <summary>
     /// Updates the current object to the latest version.

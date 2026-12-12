@@ -1,5 +1,4 @@
-﻿using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.OnlineConfig;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
 using System.CommandLine.Parsing;
@@ -8,295 +7,130 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class UserCommand
     {
-        public static async Task<int> Add(string[] usernames, CancellationToken cancellationToken = default)
+        public static async Task<int> Add(string[] usernames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var results = await new AdminDatabase(store.Options).AddUsersAsync(usernames, cancellationToken);
+            int commandResult = 0;
+            foreach (var result in results)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            foreach (var username in usernames)
-            {
-                var result = users.AddUser(username);
-                commandResult += result;
-                if (result == 0)
-                    Console.WriteLine($"Added {username}.");
-                else
-                    Console.WriteLine($"{username} already exists.");
-            }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            return commandResult;
-        }
-
-        public static async Task<int> Rename(string oldName, string newName, CancellationToken cancellationToken = default)
-        {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var result = await users.RenameUser(oldName, newName, nodes, cancellationToken);
-            if (result is null)
-            {
-                Console.WriteLine($"Successfully renamed {oldName} to {newName}.");
-            }
-            else
-            {
-                Console.WriteLine(result);
-                commandResult--;
-            }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            return commandResult;
-        }
-
-        public static async Task<int> Remove(string[] usernames, CancellationToken cancellationToken = default)
-        {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
-            // Removing online config requires reading user entry.
-            if (settings.OnlineConfigCleanOnUserRemoval)
-                SIP008StaticGen.Remove(users, settings, usernames);
-
-            // Remove user entry.
-            foreach (var username in usernames)
-            {
-                if (users.UserDict.TryGetValue(username, out var user))
-                {
-                    // Clear group and node ownership.
-                    var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerUuid == user.Uuid);
-                    var ownedNodeEntries = nodes.Groups.SelectMany(x => x.Value.NodeDict)
-                                                       .Where(x => x.Value.OwnerUuid == user.Uuid);
-
-                    foreach (var groupEntry in ownedGroupEntries)
-                    {
-                        groupEntry.Value.OwnerUuid = null;
-                        Console.WriteLine($"{username}: Disowned group {groupEntry.Key}.");
-                    }
-
-                    foreach (var nodeEntry in ownedNodeEntries)
-                    {
-                        nodeEntry.Value.OwnerUuid = null;
-                        Console.WriteLine($"{username}: Disowned node {nodeEntry.Key}.");
-                    }
-
-                    _ = users.RemoveUser(username);
-                    Console.WriteLine($"Removed user {username}.");
-                }
+                if (result.Changed)
+                    Console.WriteLine($"Added {result.Name}.");
                 else
                 {
-                    commandResult--;
-                    Console.WriteLine($"Error: User {username} doesn't exist.");
+                    Console.WriteLine(result.Error == "already exists" ? $"{result.Name} already exists." : $"Error: invalid username {result.Name}.");
+                    commandResult++;
                 }
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
-        public static async Task<int> List(bool namesOnly, bool onePerLine, CancellationToken cancellationToken = default)
+        public static async Task<int> Rename(string oldName, string newName, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var result = await new AdminDatabase(store.Options).RenameUserAsync(oldName, newName, cancellationToken);
+            if (!result.Changed)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
+                Console.WriteLine($"Error: {result.Error}.");
+                return -1;
             }
-
-            Console.WriteLine($"Users: {users.UserDict.Count}");
-
-            if (users.UserDict.Count == 0)
-            {
-                return 0;
-            }
-
-            if (namesOnly)
-            {
-                ConsoleHelper.PrintNameList(users.UserDict.Keys, onePerLine);
-                return 0;
-            }
-
-            var maxNameLength = users.UserDict.Max(x => x.Key.Length);
-            var nameFieldWidth = maxNameLength > 4 ? maxNameLength + 2 : 6;
-
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
-            Console.WriteLine($"|{"User".PadRight(nameFieldWidth)}|{"UUID",36}|{"Associated Groups",18}|");
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
-
-            foreach (var user in users.UserDict)
-            {
-                Console.WriteLine($"|{user.Key.PadRight(nameFieldWidth)}|{user.Value.Uuid,36}|{user.Value.Memberships.Count,18}|");
-            }
-
-            ConsoleHelper.PrintTableBorder(nameFieldWidth, 36, 18);
-
+            Console.WriteLine($"Successfully renamed {oldName} to {newName}.");
             return 0;
         }
 
-        public static async Task<int> JoinGroups(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> Remove(string[] usernames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var results = await new AdminDatabase(store.Options).RemoveUsersAsync(usernames, cancellationToken);
+            int commandResult = 0;
+            foreach (var result in results)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            if (allGroups)
-                groups = [.. nodes.Groups.Keys];
-
-            foreach (var group in groups)
-            {
-                if (!allGroups && !nodes.Groups.ContainsKey(group)) // check group existence when group is specified by user.
+                if (!result.Changed)
                 {
-                    Console.WriteLine($"Group not found: {group}");
-                    commandResult -= 2;
+                    Console.WriteLine($"Error: User {result.Name} doesn't exist.");
+                    commandResult--;
                     continue;
                 }
-
-                var result = users.AddUserToGroup(username, group);
-
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Successfully added {username} to {group}.");
-                        break;
-                    case 1:
-                        Console.WriteLine($"The user is already in group {group}.");
-                        break;
-                    case -1:
-                        Console.WriteLine("User not found.");
-                        commandResult--;
-                        break;
-                    default:
-                        Console.WriteLine($"Unknown error: {result}.");
-                        commandResult += result;
-                        break;
-                }
+                if (result.Error is not null)
+                    Console.WriteLine($"{result.Name}: {result.Error}.");
+                Console.WriteLine($"Removed user {result.Name}.");
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
-        public static async Task<int> LeaveGroups(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> List(bool namesOnly, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var users = await new AdminDatabase(store.Options).ListUsersAsync(cancellationToken);
+            Console.WriteLine($"Users: {users.Count}");
+            if (users.Count == 0)
+                return 0;
+            if (namesOnly)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
+                Console.Out.WriteNameList(users.Select(x => x.Name), onePerLine);
+                return 0;
             }
 
+            int nameFieldWidth = users.Max(x => x.Name.Length) is int maxNameLength && maxNameLength > 4 ? maxNameLength + 2 : 6;
+            int[] widths = [nameFieldWidth, 10, 46, 20];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "ID", "Delivery Secret", "Associated Groups"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var user in users)
+                Console.Out.WriteTableRow(widths, [user.Name, user.Id.ToString(), user.DeliverySecret, user.MembershipCount.ToString()]);
+            Console.Out.WriteTableBorder(widths);
+            return 0;
+        }
+
+        public static async Task<int> JoinGroups(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
+        {
+            var admin = new AdminDatabase(store.Options);
             if (allGroups)
+                groups = [.. await admin.ListGroupNamesAsync(cancellationToken)];
+            int commandResult = 0;
+            foreach (string group in groups)
             {
-                var result = users.RemoveUserFromAllGroups(username);
-
-                if (result == -2)
+                var result = await admin.JoinGroupAsync(username, group, cancellationToken);
+                switch (result.Status)
                 {
-                    Console.WriteLine($"User not found: {username}");
-                    commandResult += result;
+                    case AdminMutationStatus.Success:
+                        Console.WriteLine($"Successfully added {username} to {group}.");
+                        break;
+                    case AdminMutationStatus.Conflict:
+                        Console.WriteLine($"The user is already in group {group}.");
+                        break;
+                    case AdminMutationStatus.NotFound:
+                        Console.WriteLine($"Group not found: {group}");
+                        commandResult -= 2;
+                        break;
                 }
             }
+            return commandResult;
+        }
 
-            foreach (var group in groups)
+        public static async Task<int> LeaveGroups(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
+        {
+            var admin = new AdminDatabase(store.Options);
+            var results = await admin.LeaveGroupsAsync(username, groups, allGroups, cancellationToken);
+            int commandResult = 0;
+            foreach (var result in results)
             {
-                var result = users.RemoveUserFromGroup(username, group);
-
-                if (result == 1)
+                switch (result.Status)
                 {
-                    Console.WriteLine($"User {username} is not in group {group}.");
-                    commandResult--;
-                }
-                else if (result == -2)
-                {
-                    Console.WriteLine($"User not found: {username}");
-                    commandResult -= 2;
+                    case AdminMutationStatus.Success:
+                        if (result.Changed)
+                            Console.WriteLine($"Successfully removed {username} from {result.GroupName}.");
+                        break;
+                    case AdminMutationStatus.PublicGroup:
+                        Console.WriteLine($"Error: Group {result.GroupName} is public; users cannot leave it. Switch it to private first.");
+                        commandResult--;
+                        break;
+                    case AdminMutationStatus.NotFound:
+                        Console.WriteLine($"User not found: {username}");
+                        commandResult -= 2;
+                        break;
+                    case AdminMutationStatus.NotMember:
+                        Console.WriteLine($"User {username} is not in group {result.GroupName}.");
+                        commandResult--;
+                        break;
                 }
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
@@ -306,375 +140,232 @@ namespace ShadowsocksUriGenerator.CLI
             string password,
             string[] groups,
             bool allGroups,
+            StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
+            var admin = new AdminDatabase(store.Options);
             if (allGroups)
-                groups = [.. nodes.Groups.Keys];
-
-            foreach (var group in groups)
+                groups = [.. await admin.ListGroupNamesAsync(cancellationToken)];
+            var knownGroups = (await admin.ListGroupNamesAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
+            string? missingGroup = groups.FirstOrDefault(x => !knownGroups.Contains(x));
+            if (missingGroup is not null)
             {
-                if (!nodes.Groups.ContainsKey(group))
+                Console.WriteLine($"Error: Group {missingGroup} doesn't exist.");
+                return -1;
+            }
+            if (await admin.GetUserAsync(username, cancellationToken) is null)
+            {
+                Console.WriteLine($"Error: user {username} doesn't exist.");
+                return -1;
+            }
+            int commandResult = 0;
+            foreach (string group in groups)
+            {
+                var result = await admin.SetCredentialAsync(username, group, method, password, cancellationToken);
+                switch (result.Status)
                 {
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    return -1;
-                }
-
-                var result = users.AddCredentialToUser(username, group, method, password);
-                switch (result)
-                {
-                    case 0:
+                    case AdminMutationStatus.Success:
                         Console.WriteLine($"Added {username} => {group}");
                         break;
-                    case 1:
-                        Console.WriteLine($"The user is already in the group.");
-                        break;
-                    case 2:
+                    case AdminMutationStatus.Conflict:
                         Console.WriteLine("The user already has a credential for the group.");
                         break;
-                    case -1:
-                        Console.WriteLine($"Error: user {username} doesn't exist.");
-                        commandResult += result;
+                    case AdminMutationStatus.NotMember:
+                        Console.WriteLine($"Error: user {username} doesn't exist or is not in group {group}.");
+                        commandResult--;
                         break;
-                    case -2:
+                    case AdminMutationStatus.NotFound:
+                        Console.WriteLine($"Error: Group {group} doesn't exist.");
+                        commandResult--;
+                        break;
+                    case AdminMutationStatus.InvalidInput:
                         Console.WriteLine("Error: The provided credential is invalid.");
-                        commandResult += result;
-                        break;
-                    default:
-                        Console.WriteLine($"Unknown error: {result}.");
-                        commandResult += result;
+                        commandResult--;
                         break;
                 }
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
-        public static async Task<int> RemoveCredentials(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
+        public static async Task<int> RemoveCredentials(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var results = await new AdminDatabase(store.Options).RemoveCredentialsAsync(username, groups, allGroups, cancellationToken);
+            int commandResult = 0;
+            foreach (var result in results)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
+                switch (result.Status)
+                {
+                    case AdminMutationStatus.Success when result.Changed:
+                        Console.WriteLine($"Removed credential of {result.GroupName} from {username}.");
+                        break;
+                    case AdminMutationStatus.NoCredential:
+                        Console.WriteLine($"Warning: user {username} is in group {result.GroupName} but has no associated credential.");
+                        break;
+                    case AdminMutationStatus.NotFound:
+                        Console.WriteLine($"Error: user {username} doesn't exist.");
+                        commandResult--;
+                        break;
+                }
             }
+            return commandResult;
+        }
 
-            if (allGroups)
+        public static async Task<int> ListCredentials(string[] usernames, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
+        {
+            var credentials = await new AdminDatabase(store.Options).ListCredentialsAsync(usernames, groups, cancellationToken);
+            Console.WriteLine($"Credentials: {credentials.Count}");
+            if (credentials.Count == 0)
+                return 0;
+            int usernameFieldWidth = credentials.Max(x => x.UserName.Length) is int maxUser && maxUser > 4 ? maxUser + 2 : 6;
+            int groupFieldWidth = credentials.Max(x => x.GroupName.Length) is int maxGroup && maxGroup > 5 ? maxGroup + 2 : 7;
+            int methodFieldWidth = credentials.Max(x => x.Method.Length) is int maxMethod && maxMethod > 6 ? maxMethod + 2 : 8;
+            int passwordFieldWidth = credentials.Max(x => x.Password.Length) is int maxPassword && maxPassword > 8 ? maxPassword + 2 : 10;
+            int[] widths = [usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "Group", "Method", "Password"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var credential in credentials)
+                Console.Out.WriteTableRow(widths, [credential.UserName, credential.GroupName, credential.Method, credential.Password]);
+            Console.Out.WriteTableBorder(widths);
+            return 0;
+        }
+
+        public static async Task<int> GetSSLinks(string username, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
+        {
+            var servers = await new AdminDatabase(store.Options).GetUserServersAsync(username, groups, cancellationToken);
+            if (servers.Count == 0)
             {
-                var result = users.RemoveAllCredentialsFromUser(username);
-                if (result == -2)
+                var user = await new AdminDatabase(store.Options).GetUserAsync(username, cancellationToken);
+                if (user is null)
                 {
                     Console.WriteLine($"Error: user {username} doesn't exist.");
-                    commandResult += result;
+                    return -2;
                 }
             }
-
-            foreach (var group in groups)
-            {
-                var result = users.RemoveCredentialFromUser(username, group);
-                switch (result)
-                {
-                    case 0:
-                        Console.WriteLine($"Removed credential of {group} from {username}.");
-                        break;
-                    case 1:
-                        Console.WriteLine($"Warning: user {username} is in group {group} but has no associated credential.");
-                        break;
-                    case -1:
-                        Console.WriteLine($"Error: User {username} is not in group {group}.");
-                        commandResult += result;
-                        break;
-                    case -2:
-                        Console.WriteLine($"Error: user {username} doesn't exist.");
-                        commandResult += result;
-                        break;
-                }
-            }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
-            return commandResult;
-        }
-
-        public static async Task<int> ListCredentials(string[] usernames, string[] groups, CancellationToken cancellationToken = default)
-        {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            List<(string username, string group, string method, string password)> filteredCreds = [];
-
-            foreach (var user in users.UserDict)
-            {
-                if (usernames.Length > 0 && !usernames.Contains(user.Key))
-                    continue;
-
-                foreach (var membership in user.Value.Memberships)
-                {
-                    if (groups.Length > 0 && !groups.Contains(membership.Key))
-                        continue;
-
-                    filteredCreds.Add((user.Key, membership.Key, membership.Value.Method, membership.Value.Password));
-                }
-            }
-
-            Console.WriteLine($"Credentials: {filteredCreds.Count}");
-
-            if (filteredCreds.Count == 0)
-            {
-                return 0;
-            }
-
-            var maxUsernameLength = filteredCreds.Max(x => x.username.Length);
-            var maxGroupNameLength = filteredCreds.Max(x => x.group.Length);
-            var maxMethodLength = filteredCreds.Max(x => x.method.Length);
-            var maxPasswordLength = filteredCreds.Max(x => x.password.Length);
-
-            var usernameFieldWidth = maxUsernameLength > 4 ? maxUsernameLength + 2 : 6;
-            var groupNameFieldWidth = maxGroupNameLength > 5 ? maxGroupNameLength + 2 : 7;
-            var methodFieldWidth = maxMethodLength > 6 ? maxMethodLength + 2 : 8;
-            var passwordFieldWidth = maxPasswordLength > 8 ? maxPasswordLength + 2 : 10;
-
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupNameFieldWidth, methodFieldWidth, passwordFieldWidth);
-            Console.WriteLine($"|{"User".PadRight(usernameFieldWidth)}|{"Group".PadRight(groupNameFieldWidth)}|{"Method".PadRight(methodFieldWidth)}|{"Password".PadRight(passwordFieldWidth)}|");
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupNameFieldWidth, methodFieldWidth, passwordFieldWidth);
-
-            foreach (var (username, group, method, password) in filteredCreds)
-            {
-                Console.WriteLine($"|{username.PadRight(usernameFieldWidth)}|{group.PadRight(groupNameFieldWidth)}|{method.PadRight(methodFieldWidth)}|{password.PadRight(passwordFieldWidth)}|");
-            }
-
-            ConsoleHelper.PrintTableBorder(usernameFieldWidth, groupNameFieldWidth, methodFieldWidth, passwordFieldWidth);
-
+            foreach (var server in servers)
+                Console.WriteLine(server.ToUri().AbsoluteUri);
             return 0;
         }
 
-        public static async Task<int> GetSSLinks(string username, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, string? from, string? to, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            if (!TrafficRange.TryParseRange(from, to, out var range))
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
+                Console.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
+                return -1;
             }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var uris = users.GetUserSSUris(username, nodes, groups);
-            if (uris is not null)
-            {
-                foreach (var uri in uris)
-                    Console.WriteLine($"{uri.AbsoluteUri}");
-            }
-            else
-            {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                commandResult = -2;
-            }
-
-            return commandResult;
-        }
-
-        public static async Task<int> GetDataUsage(string username, SortBy? sortBy, CancellationToken cancellationToken = default)
-        {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            var (settings, loadSettingsErrMsg) = await Settings.LoadSettingsAsync(cancellationToken);
-            if (loadSettingsErrMsg is not null)
-            {
-                Console.WriteLine(loadSettingsErrMsg);
-                return 1;
-            }
-
-            var records = users.GetUserDataUsage(username, nodes);
-            if (records is null)
+            var admin = new AdminDatabase(store.Options);
+            var user = await admin.GetUserAsync(username, cancellationToken);
+            if (user is null)
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
                 return -2;
             }
-
-            var maxNameLength = records.Select(x => x.group.Length)
-                                       .DefaultIfEmpty()
-                                       .Max();
-            var nameFieldWidth = maxNameLength > 5 ? maxNameLength + 2 : 7;
-
-            var sortByInEffect = settings.UserDataUsageDefaultSortBy;
-            if (sortBy is SortBy currentRunSortBy)
-                sortByInEffect = currentRunSortBy;
-            switch (sortByInEffect)
+            var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, user.Name, range, cancellationToken)).ToList();
+            var settings = await admin.GetSettingsAsync(cancellationToken);
+            SortBy sortByInEffect = sortBy ?? settings.UserDataUsageDefaultSortBy;
+            records = sortByInEffect switch
             {
-                case SortBy.DefaultAscending:
-                    break;
-                case SortBy.DefaultDescending:
-                    records.Reverse();
-                    break;
-                case SortBy.NameAscending:
-                    records = [.. records.OrderBy(x => x.group)];
-                    break;
-                case SortBy.NameDescending:
-                    records = [.. records.OrderByDescending(x => x.group)];
-                    break;
-                case SortBy.DataUsedAscending:
-                    records = [.. records.OrderBy(x => x.bytesUsed)];
-                    break;
-                case SortBy.DataUsedDescending:
-                    records = [.. records.OrderByDescending(x => x.bytesUsed)];
-                    break;
-                case SortBy.DataRemainingAscending:
-                    records = [.. records.OrderBy(x => x.bytesRemaining)];
-                    break;
-                case SortBy.DataRemainingDescending:
-                    records = [.. records.OrderByDescending(x => x.bytesRemaining)];
-                    break;
-            }
+                SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],
+                SortBy.NameAscending => [.. records.OrderBy(x => x.Group)],
+                SortBy.NameDescending => [.. records.OrderByDescending(x => x.Group)],
+                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.TotalBytes)],
+                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.TotalBytes)],
+                SortBy.DataRemainingAscending => [.. records.OrderBy(x => x.BytesRemaining)],
+                SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
+                _ => records,
+            };
 
+            ulong rangeTotal = records.Aggregate(0UL, (total, record) => total + record.TotalBytes);
+            ulong rangeDownload = records.Aggregate(0UL, (total, record) => total + record.Traffic.DownlinkBytes);
+            ulong rangeUpload = records.Aggregate(0UL, (total, record) => total + record.Traffic.UplinkBytes);
+            ulong outlineBytes = records.Aggregate(0UL, (total, record) => total + record.OutlineBytes);
+            int nameFieldWidth = records.Select(x => x.Group.Length).DefaultIfEmpty().Max() is int maxName && maxName > 5 ? maxName + 2 : 7;
             Console.WriteLine($"{"User",-16}{username,-32}");
+            Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
+            Console.WriteLine($"{"Total",-16}{InteractionHelper.HumanReadableDataString1024(rangeTotal),-32}");
+            Console.WriteLine($"{"Download",-16}{InteractionHelper.HumanReadableDataString1024(rangeDownload),-32}");
+            Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(rangeUpload),-32}");
+            if (outlineBytes != 0UL)
+                Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(outlineBytes),-32}");
+            Console.WriteLine($"{"Lifetime used",-16}{InteractionHelper.HumanReadableDataString1024(user.BytesUsed),-32}");
+            if (user.DataLimitInBytes > user.BytesUsed)
+                Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes - user.BytesUsed),-32}");
+            if (user.DataLimitInBytes != 0UL)
+                Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
 
-            if (users.UserDict.TryGetValue(username, out var user))
+            if (records.Count == 0)
+                return 0;
+            var rows = records.Select(record => (
+                record.Group,
+                Total: InteractionHelper.HumanReadableDataString1024(record.TotalBytes),
+                Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
+                Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
+                Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
+            bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
+            int[] widths = showRemaining
+                ? [
+                    nameFieldWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                    ConsoleHelper.MeasureTableColumn("Data Remaining", rows.Select(x => x.Remaining)),
+                ]
+                : [
+                    nameFieldWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(
+                widths,
+                showRemaining ? ["Group", "Total", "Download", "Upload", "Data Remaining"] : ["Group", "Total", "Download", "Upload"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (Group, Total, Download, Upload, Remaining) in rows)
             {
-                Console.WriteLine($"{"Data used",-16}{InteractionHelper.HumanReadableDataString1024(user.BytesUsed),-32}");
-                if (user.BytesRemaining != 0UL)
-                    Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(user.BytesRemaining),-32}");
-                if (user.DataLimitInBytes != 0UL)
-                    Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
+                Console.Out.WriteTableRow(
+                    widths,
+                    showRemaining
+                        ? [Group, Total, Download, Upload, Remaining]
+                        : [Group, Total, Download, Upload]);
             }
-
-            if (records.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-            {
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
-
-                foreach (var (group, bytesUsed, _) in records)
-                {
-                    Console.WriteLine($"|{group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11);
-            }
-            else
-            {
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
-
-                foreach (var (group, bytesUsed, bytesRemaining) in records)
-                {
-                    Console.Write($"|{group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-
-                    if (bytesRemaining != 0UL)
-                        Console.WriteLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                    else
-                        Console.WriteLine($"{string.Empty,16}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 11, 16);
-            }
-
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
-        public static async Task<int> GetDataLimit(string username, CancellationToken cancellationToken = default)
+        public static async Task<int> GetDataLimit(string username, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            if (users.UserDict.TryGetValue(username, out var user))
-            {
-                Console.WriteLine($"{"User",-24}{username,-32}");
-                if (user.DataLimitInBytes != 0UL)
-                    Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
-                if (user.PerGroupDataLimitInBytes != 0UL)
-                    Console.WriteLine($"{"Per-group data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.PerGroupDataLimitInBytes),-32}");
-
-                var customLimits = user.Memberships.Where(x => x.Value.DataLimitInBytes > 0UL).Select(x => (x.Key, x.Value.DataLimitInBytes));
-
-                if (!customLimits.Any())
-                {
-                    return 0;
-                }
-
-                var maxNameLength = customLimits.Select(x => x.Key.Length)
-                                                .DefaultIfEmpty()
-                                                .Max();
-                var nameFieldWidth = maxNameLength > 5 ? maxNameLength + 2 : 7;
-
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
-
-                foreach ((var group, var dataLimitInBytes) in customLimits)
-                {
-                    Console.WriteLine($"|{group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(dataLimitInBytes),19}|");
-                }
-
-                ConsoleHelper.PrintTableBorder(nameFieldWidth, 19);
-
-                return 0;
-            }
-            else
+            var admin = new AdminDatabase(store.Options);
+            var user = await admin.GetUserAsync(username, cancellationToken);
+            if (user is null)
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
                 return -2;
             }
+            Console.WriteLine($"{"User",-24}{username,-32}");
+            if (user.DataLimitInBytes != 0UL)
+                Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
+            if (user.PerGroupDataLimitInBytes != 0UL)
+                Console.WriteLine($"{"Per-group data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.PerGroupDataLimitInBytes),-32}");
+            var customLimits = (await admin.ListMembershipsAsync(username, null, cancellationToken)).Where(x => x.DataLimitInBytes > 0UL).ToArray();
+            if (customLimits.Length == 0)
+                return 0;
+            int nameFieldWidth = customLimits.Max(x => x.GroupName.Length) is int maxName && maxName > 5 ? maxName + 2 : 7;
+            var rows = customLimits.Select(membership => (
+                membership.GroupName,
+                Limit: InteractionHelper.HumanReadableDataString1024(membership.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                nameFieldWidth,
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["Group", "Custom Data Limit"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (GroupName, Limit) in rows)
+                Console.Out.WriteTableRow(widths, [GroupName, Limit]);
+            Console.Out.WriteTableBorder(widths);
+            return 0;
         }
 
         public static Action<CommandResult> ValidateSetDataLimit(
@@ -686,352 +377,100 @@ namespace ShadowsocksUriGenerator.CLI
             bool hasGlobal = commandResult.GetResult(globalDataLimitOption) is not null;
             bool hasPerGroup = commandResult.GetResult(perGroupDataLimitOption) is not null;
             bool hasGroups = commandResult.GetResult(groupsOption) is not null;
-
             if (!hasGlobal && !hasPerGroup)
                 commandResult.AddError("Please specify either a global data limit with `--global`, or a per-group data limit with `--per-group`.");
-
             if (!hasPerGroup && hasGroups)
                 commandResult.AddError("Custom group targets must be used with per-group limits.");
         };
 
-        public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var commandResult = 0;
-
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
+            var admin = new AdminDatabase(store.Options);
+            int commandResult = 0;
+            foreach (string username in usernames)
             {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            if (global is ulong globalDataLimit)
-            {
-                foreach (var username in usernames)
+                var user = await admin.SetUserDataLimitAsync(username, global, perGroup, groups, cancellationToken);
+                if (user is null)
                 {
-                    var result = users.SetUserGlobalDataLimit(username, globalDataLimit);
-                    switch (result)
-                    {
-                        case 0:
-                            Console.WriteLine($"Global data limit set on {username}.");
-                            break;
-                        case -1:
-                            Console.WriteLine($"Error: user {username} doesn't exist.");
-                            break;
-                        default:
-                            Console.WriteLine($"Unknown error.");
-                            break;
-                    }
-                    commandResult += result;
+                    Console.WriteLine($"Error: user {username} doesn't exist.");
+                    commandResult--;
+                    continue;
                 }
-            }
-
-            if (perGroup is ulong perGroupDataLimit)
-            {
-                foreach (var username in usernames)
+                if (global is not null)
+                    Console.WriteLine($"Global data limit set on {username}.");
+                if (perGroup is not null)
                 {
                     if (groups.Length == 0)
-                    {
-                        var result = users.SetUserPerGroupDataLimit(username, perGroupDataLimit);
-                        switch (result)
-                        {
-                            case 0:
-                                Console.WriteLine($"Per-group data limit set on {username}.");
-                                break;
-                            case -1:
-                                Console.WriteLine($"Error: user {username} doesn't exist.");
-                                break;
-                            default:
-                                Console.WriteLine($"Unknown error.");
-                                break;
-                        }
-                        commandResult += result;
-                    }
+                        Console.WriteLine($"Per-group data limit set on {username}.");
                     else
-                    {
-                        foreach (var group in groups)
-                        {
-                            var result = users.SetUserDataLimitInGroup(username, group, perGroupDataLimit);
-                            switch (result)
-                            {
-                                case 0:
-                                    Console.WriteLine($"Custom data limit set on {username} in {group}.");
-                                    break;
-                                case -1:
-                                    Console.WriteLine($"Error: user {username} doesn't exist.");
-                                    break;
-                                case -2:
-                                    Console.WriteLine($"Error: user {username} is not in group {group}.");
-                                    break;
-                                default:
-                                    Console.WriteLine($"Unknown error.");
-                                    break;
-                            }
-                            commandResult += result;
-                        }
-                    }
+                        foreach (string group in groups)
+                            Console.WriteLine($"Custom data limit set on {username} in {group}.");
                 }
             }
-
-            var saveUsersErrMsg = await Users.SaveUsersAsync(users, cancellationToken);
-            if (saveUsersErrMsg is not null)
-            {
-                Console.WriteLine(saveUsersErrMsg);
-                return 1;
-            }
-
             return commandResult;
         }
 
-        public static Task<int> OwnGroups(string username, string[] groups, bool allGroups, bool force, CancellationToken cancellationToken = default)
-            => ManageGroupOwnership(username, true, groups, allGroups, force, cancellationToken);
+        public static Task<int> OwnGroups(string username, string[] groups, bool allGroups, bool force, StorageDatabase store, CancellationToken cancellationToken = default) =>
+            ManageGroupOwnership(username, own: true, groups, allGroups, force, store, cancellationToken);
 
-        public static Task<int> DisownGroups(string username, string[] groups, bool allGroups, CancellationToken cancellationToken = default)
-            => ManageGroupOwnership(username, false, groups, allGroups, false, cancellationToken);
+        public static Task<int> DisownGroups(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default) =>
+            ManageGroupOwnership(username, own: false, groups, allGroups, force: false, store, cancellationToken);
 
-        public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force = false, CancellationToken cancellationToken = default)
+        public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            if (users.UserDict.TryGetValue(username, out var user))
-            {
-                foreach (var groupEntry in nodes.Groups)
-                {
-                    if (!allGroups && !groups.Contains(groupEntry.Key))
-                        continue;
-
-                    if (own)
-                    {
-                        if (force || groupEntry.Value.OwnerUuid is null || !users.TryGetUserById(groupEntry.Value.OwnerUuid, out var ownerEntry))
-                        {
-                            groupEntry.Value.OwnerUuid = user.Uuid;
-                            Console.WriteLine($"Set user {username} as owner of group {groupEntry.Key}.");
-                        }
-                        else if (groupEntry.Value.OwnerUuid == user.Uuid)
-                        {
-                            Console.WriteLine($"User {username} already is the owner of group {groupEntry.Key}.");
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Group {groupEntry.Key} already has owner {ownerEntry.Key}. Disown it first or use `--force` to overwrite.");
-                        }
-                    }
-                    else
-                    {
-                        if (groupEntry.Value.OwnerUuid == user.Uuid)
-                        {
-                            groupEntry.Value.OwnerUuid = null;
-                            Console.WriteLine($"Disowned group {groupEntry.Key}.");
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Warning: Group {groupEntry.Key} is not owned by user {username}. Skipping.");
-                        }
-                    }
-                }
-
-                var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-                if (saveNodesErrMsg is not null)
-                {
-                    Console.WriteLine(saveNodesErrMsg);
-                    return 1;
-                }
-            }
-            else
-            {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
-            }
-
+            var messages = await new AdminDatabase(store.Options).SetGroupOwnershipAsync(username, own, groups, allGroups, force, cancellationToken);
+            foreach (string message in messages)
+                Console.WriteLine(message);
             return 0;
         }
 
-        public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, CancellationToken cancellationToken = default)
-            => ManageNodeOwnership(username, true, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+        public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default) =>
+            ManageNodeOwnership(username, own: true, groups, allGroups, nodenames, allNodes, force, store, cancellationToken);
 
-        public static Task<int> DisownNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, CancellationToken cancellationToken = default)
-            => ManageNodeOwnership(username, false, groups, allGroups, nodenames, allNodes, false, cancellationToken);
+        public static Task<int> DisownNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default) =>
+            ManageNodeOwnership(username, own: false, groups, allGroups, nodenames, allNodes, force: false, store, cancellationToken);
 
-        public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force = false, CancellationToken cancellationToken = default)
+        public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            if (users.UserDict.TryGetValue(username, out var user))
-            {
-                foreach (var groupEntry in nodes.Groups)
-                {
-                    if (!allGroups && !groups.Contains(groupEntry.Key))
-                        continue;
-
-                    foreach (var nodeEntry in groupEntry.Value.NodeDict)
-                    {
-                        if (!allNodes && !nodenames.Contains(nodeEntry.Key))
-                            continue;
-
-                        var nodename = nodeEntry.Key;
-                        var node = nodeEntry.Value;
-
-                        if (own)
-                        {
-                            if (force || node.OwnerUuid is null || !users.TryGetUserById(node.OwnerUuid, out var ownerEntry))
-                            {
-                                node.OwnerUuid = user.Uuid;
-                                Console.WriteLine($"Set user {username} as owner of node {nodename} in group {groupEntry.Key}.");
-                            }
-                            else if (node.OwnerUuid == user.Uuid)
-                            {
-                                Console.WriteLine($"User {username} already is the owner of node {nodename} in group {groupEntry.Key}.");
-                            }
-                            else
-                            {
-                                Console.WriteLine($"Node {nodename} in group {groupEntry.Key} already has owner {ownerEntry.Key}. Disown it first or use `--force` to overwrite.");
-                            }
-                        }
-                        else
-                        {
-                            if (node.OwnerUuid == user.Uuid)
-                            {
-                                node.OwnerUuid = null;
-                                Console.WriteLine($"Disowned node {nodename} in group {groupEntry.Key}.");
-                            }
-                            else
-                            {
-                                Console.WriteLine($"Warning: Node {nodename} in group {groupEntry.Key} is not owned by user {username}. Skipping.");
-                            }
-                        }
-                    }
-                }
-
-                var saveNodesErrMsg = await Nodes.SaveNodesAsync(nodes, cancellationToken);
-                if (saveNodesErrMsg is not null)
-                {
-                    Console.WriteLine(saveNodesErrMsg);
-                    return 1;
-                }
-            }
-            else
-            {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
-            }
-
+            var messages = await new AdminDatabase(store.Options).SetNodeOwnershipAsync(username, own, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+            foreach (string message in messages)
+                Console.WriteLine(message);
             return 0;
         }
 
-        public static async Task<int> ListOwnedGroups(string username, CancellationToken cancellationToken = default)
+        public static async Task<int> ListOwnedGroups(string username, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            if (users.UserDict.TryGetValue(username, out var user))
-            {
-                var ownedGroupEntries = nodes.Groups.Where(x => x.Value.OwnerUuid == user.Uuid);
-
-                Console.WriteLine($"Owned Groups: {ownedGroupEntries.Count()}");
-
-                foreach (var groupEntry in ownedGroupEntries)
-                {
-                    Console.WriteLine(groupEntry.Key);
-                }
-            }
-            else
+            var admin = new AdminDatabase(store.Options);
+            var user = await admin.GetUserAsync(username, cancellationToken);
+            if (user is null)
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
                 return -2;
             }
-
+            var groups = await admin.GetOwnedGroupsAsync(username, cancellationToken);
+            Console.WriteLine($"Owned groups: {groups.Count}");
+            foreach (string group in groups)
+                Console.WriteLine(group);
             return 0;
         }
 
-        public static async Task<int> ListOwnedNodes(string username, string[] groups, CancellationToken cancellationToken = default)
+        public static async Task<int> ListOwnedNodes(string username, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (users, loadUsersErrMsg) = await Users.LoadUsersAsync(cancellationToken);
-            if (loadUsersErrMsg is not null)
-            {
-                Console.WriteLine(loadUsersErrMsg);
-                return 1;
-            }
-
-            var (loadedNodes, loadNodesErrMsg) = await Nodes.LoadNodesAsync(cancellationToken);
-            if (loadNodesErrMsg is not null)
-            {
-                Console.WriteLine(loadNodesErrMsg);
-                return 1;
-            }
-            using var nodes = loadedNodes;
-
-            if (users.UserDict.TryGetValue(username, out var user))
-            {
-                var totalCount = 0;
-
-                foreach (var groupEntry in nodes.Groups)
-                {
-                    if (groups.Length > 0 && !groups.Contains(groupEntry.Key))
-                        continue;
-
-                    var ownedNodeEntries = groupEntry.Value.NodeDict.Where(x => x.Value.OwnerUuid == user.Uuid);
-
-                    if (ownedNodeEntries.Any())
-                    {
-                        totalCount += ownedNodeEntries.Count();
-
-                        Console.WriteLine($"From group {groupEntry.Key}: {ownedNodeEntries.Count()}");
-
-                        foreach (var nodeEntry in ownedNodeEntries)
-                        {
-                            Console.WriteLine(nodeEntry.Key);
-                        }
-
-                        Console.WriteLine();
-                    }
-                }
-
-                Console.WriteLine($"Total owned nodes: {totalCount}");
-            }
-            else
+            var admin = new AdminDatabase(store.Options);
+            var user = await admin.GetUserAsync(username, cancellationToken);
+            if (user is null)
             {
                 Console.WriteLine($"Error: user {username} doesn't exist.");
                 return -2;
             }
-
+            var nodes = await admin.GetOwnedNodesAsync(username, groups, cancellationToken);
+            Console.WriteLine($"Owned nodes: {nodes.Count}");
+            foreach (var group in nodes.GroupBy(x => x.Group).OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                Console.WriteLine($"Group: {group.Key}");
+                foreach (var (_, node) in group.OrderBy(x => x.Node, StringComparer.Ordinal))
+                    Console.WriteLine($"  {node}");
+            }
             return 0;
         }
     }

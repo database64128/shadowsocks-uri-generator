@@ -1,4 +1,5 @@
-﻿using ShadowsocksUriGenerator.Utils;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using ShadowsocksUriGenerator.Utils;
 using System.CommandLine.Parsing;
 
 namespace ShadowsocksUriGenerator.CLI
@@ -38,6 +39,20 @@ namespace ShadowsocksUriGenerator.CLI
         }
 
         /// <summary>
+        /// Parses a group visibility value.
+        /// </summary>
+        /// <param name="argumentResult">The argument result.</param>
+        /// <returns>The group visibility value.</returns>
+        public static string ParseGroupType(ArgumentResult argumentResult)
+        {
+            var groupType = argumentResult.Tokens.Single().Value;
+            if (groupType is "public" or "private")
+                return groupType;
+            argumentResult.AddError("Group type must be public or private.");
+            return string.Empty;
+        }
+
+        /// <summary>
         /// Parses the Shadowsocks AEAD method string
         /// into the unified form.
         /// </summary>
@@ -47,20 +62,11 @@ namespace ShadowsocksUriGenerator.CLI
         {
             var method = argumentResult.Tokens.Single().Value;
 
-            switch (method)
-            {
-                case "AEAD_AES_128_GCM" or "aes-128-gcm":
-                    return "aes-128-gcm";
-                case "AEAD_AES_256_GCM" or "aes-256-gcm":
-                    return "aes-256-gcm";
-                case "AEAD_CHACHA20_POLY1305" or "chacha20-poly1305" or "chacha20-ietf-poly1305":
-                    return "chacha20-ietf-poly1305";
-                case "2022-blake3-aes-128-gcm" or "2022-blake3-aes-256-gcm" or "2022-blake3-chacha8-poly1305" or "2022-blake3-chacha12-poly1305" or "2022-blake3-chacha20-poly1305":
-                    return method;
-                default:
-                    argumentResult.AddError($"Invalid Shadowsocks AEAD or 2022 method: {method}");
-                    return string.Empty;
-            }
+            if (ShadowsocksMethods.TryNormalize(method, out var normalized))
+                return normalized;
+
+            argumentResult.AddError($"Invalid Shadowsocks AEAD or 2022 method: {method}");
+            return string.Empty;
         }
 
         /// <summary>
@@ -71,14 +77,12 @@ namespace ShadowsocksUriGenerator.CLI
         public static string ParseShadowsocks2022Method(ArgumentResult argumentResult)
         {
             var method = argumentResult.Tokens.Single().Value;
-            switch (method)
-            {
-                case "2022-blake3-aes-128-gcm" or "2022-blake3-aes-256-gcm" or "2022-blake3-chacha8-poly1305" or "2022-blake3-chacha12-poly1305" or "2022-blake3-chacha20-poly1305":
-                    return method;
-                default:
-                    argumentResult.AddError($"Invalid Shadowsocks 2022 method: {method}");
-                    return string.Empty;
-            }
+
+            if (ShadowsocksMethods.TryNormalize(method, out var normalized) && ShadowsocksMethods.Is2022(normalized))
+                return normalized;
+
+            argumentResult.AddError($"Invalid Shadowsocks 2022 method: {method}");
+            return string.Empty;
         }
 
         /// <summary>

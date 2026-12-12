@@ -21,7 +21,7 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 - Manage data usage limit on users and groups. Enforce data limit on Outline servers.
 - Generate [SIP002](https://shadowsocks.org/en/spec/SIP002-URI-Scheme.html) `ss://` URLs for users.
 - Support for [SIP003](https://shadowsocks.org/en/spec/Plugin.html) plugins.
-- Online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), and V2Ray outbound files.
+- Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), and V2Ray outbound files.
 - Run as a service to execute scheduled tasks.
 - Easy user interactions via [Telegram bots](https://core.telegram.org/bots).
 
@@ -39,7 +39,7 @@ $ dotnet publish ShadowsocksUriGenerator.CLI -c Release
 $ # Publish as self-contained for Linux x64
 $ dotnet publish ShadowsocksUriGenerator.CLI -c Release \
     -p:PublishSingleFile=true \
-    -p:PublishTrimmed=true \
+    -p:PublishTrimmed=false \
     -p:DebuggerSupport=false \
     -p:EnableUnsafeBinaryFormatterSerialization=false \
     -p:EnableUnsafeUTF7Encoding=false \
@@ -61,9 +61,44 @@ $ ss-uri-gen-server
 $ systemctl --user enable --now ss-uri-gen-server.service
 ```
 
-Some `appsettings.json` samples are included in the project directory. `appsettings.systemd.json` is configured to use the systemd logging format.
+The shipped `appsettings.json` starts with scheduled tasks disabled, no trusted
+management proxies, and the Telegram webhook disabled (empty URL). Set these
+options for your deployment as described below. `appsettings.systemd.json`
+selects the systemd logging format. The SQLite database path is configured by
+`Storage:DatabasePath` (default: `data.db`); relative paths resolve against the
+server content root. The server creates the database when the file does not
+exist and no legacy JSON files are present beside it.
 
-To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`:
+API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
+(ReDoc); the OpenAPI document is at `/openapi/v1.json`. When using a
+reverse-proxy prefix, expose these routes under that prefix too.
+
+To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
+server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
+The task interval and operations are configured through the existing CLI settings.
+The worker is disabled by default to avoid running it twice during an upgrade:
+stop and disable the old `ss-uri-gen.service` before enabling it in the server.
+For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
+`ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
+Enable the worker on only one server instance; multiple workers can repeat the
+same remote operations even when they share a database. The worker holds a SQLite
+write transaction during remote operations, so slow servers can delay other
+writers or cause them to time out; management requests return 503 on lock
+contention. Failed worker iterations are logged and retried after 30 seconds
+without stopping the HTTP server.
+A database transaction cannot undo remote calls or generated files; in particular,
+SSMv1 statistics cleared remotely can be lost if a request or database commit
+fails. Monitor worker errors and maintain independent backups.
+
+To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`.
+The secret path is a **URL-generation setting**, not an access-control rule in the
+server. Configure a reverse proxy to accept that prefix and strip it before
+forwarding requests to the server's root routes, and restrict direct access to the
+server. Delivery URLs grant access to user configurations, so a secret path alone is
+not a substitute for authentication or transport security. Delivery URLs contain a
+secret, not the user ID. Never expose them in proxy access logs, telemetry or error
+reports; configure the reverse proxy and ASP.NET Core logging accordingly. Protect
+existing logs and backups because they may already contain delivery credentials.
 
 ```console
 $ # Set ApiServerBaseUrl and ApiServerSecretPath.
@@ -85,14 +120,24 @@ $ ss-uri-gen --help
 $ # Enter interactive mode (REPL).
 $ ss-uri-gen interactive
 
-$ # Run as a service to execute scheduled tasks.
-$ ss-uri-gen service --interval 3600 --pull-outline-server --generate-online-config
+$ # Configure the scheduled worker; enable it in the server configuration.
+$ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-servers true
 
 $ # Add users.
 $ ss-uri-gen user add MyUserA MyUserB
 
-$ # Add groups.
+$ # Add groups. Groups are private by default.
 $ ss-uri-gen group add MyGroupA MyGroupB
+
+$ # Create a public group; every user is automatically a member.
+$ ss-uri-gen group add MyPublicGroup --type public
+
+$ # Change an existing group between public and private.
+$ ss-uri-gen group edit MyPublicGroup --type private
+
+$ # Pull server information or deploy local configuration for all groups.
+$ ss-uri-gen group pull
+$ ss-uri-gen group deploy
 
 $ # Add a new node.
 $ ss-uri-gen node add MyGroupA MyNodeA 1.1.1.1 853
@@ -124,10 +169,7 @@ $ ss-uri-gen user get-data-usage MyUserA
 $ # Get a group's data usage metrics.
 $ ss-uri-gen group get-data-usage MyGroupA
 
-$ # Generate Open Online Config (OOC) v1 files.
-$ ss-uri-gen online-config generate
-
-$ # Print all users' Open Online Config (OOC) v1 delivery URLs.
+$ # Print all users' online config API URLs and tokens.
 $ ss-uri-gen online-config get-links
 
 $ # Associate a group with an Outline server.
@@ -148,40 +190,318 @@ $ ss-uri-gen report --csv-outdir .
 $ # Set default user for Outline server's access key id 0.
 $ ss-uri-gen settings set --outline-server-global-default-user MyUserA
 
-$ # Settings: change the online configuration generation output directory to 'sip008'.
-$ ss-uri-gen settings set --online-config-output-directory sip008
-
-$ # Rescue tool: rebuild database from generated online config.
-$ ss-uri-gen-rescue --online-config-dir /path/to/online/config
 ```
+
+### SQLite migration
+
+Stop all old services and writers before migrating. The rescue tool can import legacy `Users.json`, `Nodes.json`, `Settings.json`, and
+`TelegramBotConfig.json` into a new SQLite database without modifying the source
+files. It refuses to overwrite an existing destination:
+
+```console
+$ ss-uri-gen-rescue migrate-json --source-dir /path/to/legacy/data --database /path/to/new/data.db
+```
+
+The migration command refuses to overwrite a database. Keep independent backups.
+Imported legacy names remain available for repair. Legacy groups become public
+during import only when at least one user exists and every user was already a
+member; all other groups become private. The SQLite schema upgrade applies the
+same rule. Review the inferred types with `ss-uri-gen group list` after migration.
+
+Static SIP008 file generation and reconstruction have been removed. Existing
+published static files and backups are not deleted automatically; remove or
+restrict access to them manually because they may contain credentials. Use the
+dynamic SIP008 endpoint for delivery instead.
+
+The database contains passwords and bot credentials; protect it like the JSON
+files. SQLite uses WAL mode; store the database on a local filesystem, and use
+SQLite's online backup API or stop all writers and close connections before copying
+it. A live `data.db` copy alone may omit committed changes in `data.db-wal`.
+WAL permits readers alongside a writer, but SQLite still serializes writers.
+The main CLI uses SQLite by default. The old CLI `service` command no longer
+runs scheduled work: stop any old CLI service before enabling
+`ScheduledTasks:Enabled` on the SQLite server.
+User removal clears database ownership and Telegram associations; user rename,
+group pull/deploy, and Outline operations may call remote servers, whose effects
+cannot be rolled back if the database transaction fails.
+
+The Telegram configuration CLI also uses SQLite by default; updates preserve
+chat associations. EF Core does not support Native AOT or trimming for these
+executables.
+
+Place the migrated `data.db` in the working directory shared by the server and
+CLIs, or point the server at it with `Storage:DatabasePath`. Check the working
+directory before starting any executable: an empty unrelated directory creates
+a separate empty database. The server, webhook bot,
+scheduled worker, and optional separate long-polling bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
+processes stopped to prevent divergent data. If legacy JSON exists without
+`data.db`, applications refuse to start rather than silently creating an empty
+database. Keep the original JSON and independent backups for rollback; changes
+made after migration are not written back to JSON.
+
+### Owner management API
+
+The `/manage/v1` API uses separate bearer tokens stored as SHA-256 hashes in
+SQLite; user IDs and delivery links are not management credentials. Users can
+manage their own tokens through the bot after securely linking their Telegram
+account, and administrators can manage tokens with the CLI. Multiple named
+tokens can be issued per user. Revocation takes effect without restarting the
+server. The API is always registered; with no tokens, all management requests
+are unauthorized. To restrict access further, apply network-level controls.
+
+Back up the database before upgrading; older executables cannot read the upgraded schema.
+Existing UUIDs remain valid as delivery secrets, while users receive stable numeric
+IDs. Delivery secrets are distinct from IDs and management credentials.
+
+To register, an administrator issues a single-use token from the shared database
+working directory and securely sends it to the intended user:
+
+```console
+$ ss-uri-gen registration issue
+$ ss-uri-gen registration issue --hours 48
+```
+
+Tokens expire after 24 hours by default; `--hours` accepts 1 through 168. An
+advanced user can POST `{ "username": "alice", "registrationToken": "..." }`
+to `/registration/v1/users` over HTTPS. The response includes the numeric
+`userId` and an `accessToken` shown once. The same registration token cannot be
+used again. To obtain a delivery secret without linking Telegram, authenticate
+with the access token and call `/manage/v1/delivery-secret/rotate`. Alternatively,
+in private Telegram chat use `/register alice <registration-token>`; this creates
+and links the account and shows the management token once. Do not send tokens in public chats. Telegram bot
+chats are not end-to-end encrypted. If a response is lost after registration,
+contact the administrator to issue a replacement management token via the CLI.
+
+To link an existing account, POST to `/manage/v1/bot-link` with its management
+bearer token, then send `/link <link-token>` to the bot in private. The link token
+expires after one hour and can be used once; it is not the management token.
+Unlink an existing association before changing users.
+
+For CLI administration, run these from the shared database working directory:
+
+```console
+$ ss-uri-gen management add MyUser laptop <sha256-hex>
+$ ss-uri-gen management generate MyUser phone
+$ ss-uri-gen management list MyUser
+$ ss-uri-gen management revoke MyUser phone
+$ ss-uri-gen management telegram list
+$ ss-uri-gen management telegram remove <telegram-user-id>
+```
+
+`management telegram list` prints each Telegram user ID with its linked user name.
+`management telegram remove` deletes the association directly; it is intended for
+operators and is not gated by the bot's self-service association switch.
+
+A token is the unpadded base64url encoding of 32 cryptographically random bytes;
+the submitted hash is the hexadecimal SHA-256 of those **bytes**, not the text
+encoding. `ss-uri-gen generate-management-token` can generate a token and its
+hash locally without saving it. The CLI `management generate` saves the hash
+and prints the token once; protect terminal output and transfer the token securely.
+The `add` command accepts uppercase or lowercase hexadecimal. Backups and exported
+hashes must remain protected.
+
+Protect tokens, database backups, proxy logs and telemetry; never put bearer
+tokens in URLs or logs. Server audit logs record mutation results, resource
+names, the socket peer and a hash of the user ID; protect those logs as
+potentially sensitive operational data.
+
+Example `appsettings.json` for a reverse proxy:
+
+```json
+{
+  "Management": {
+    "TrustedProxies": [ "127.0.0.1" ]
+  }
+}
+```
+
+Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
+For TLS termination at a reverse proxy, list each proxy's actual socket IP in
+`Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
+headers** and set its own `X-Forwarded-Proto` based on the client connection;
+restrict direct access to the server and trusted proxy ports. Forwarded HTTPS
+headers from unlisted peers do not authorize management requests. The server's
+existing general forwarded-header behavior trusts all proxies, so restricting
+network access remains essential for the rest of the application too. Configure
+the actual proxy address; IPv4 loopback and IPv6 loopback are distinct.
+
+Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
+and ReDoc):
+
+- `GET /manage/v1/groups` lists owned groups as `{ "id", "name", "isPublic" }`
+  records. `POST /manage/v1/groups` with `{ "name": "alpha" }` creates a private
+  group and returns 201 with `{ "id": 1 }`; use that numeric ID in all group
+  routes. `PATCH` and `DELETE /manage/v1/groups/{groupId}` rename and delete an
+  owned group. Renaming a group does not change its ID.
+- `GET /manage/v1/groups/{groupId}/members` lists members of an owned group. Public
+  groups list every user. Responses include each member's credential method and
+  password when one is configured. `POST /manage/v1/groups/{groupId}/members` with
+  `{ "users": ["alice", "bob"] }` adds users to a private group, and
+  `DELETE /manage/v1/groups/{groupId}/members/{user}` removes one. These member
+  changes return 409 for a public group because every user is already a member.
+  `PUT /manage/v1/groups/{groupId}/members/{user}/credential` with
+  `{ "method": "aes-256-gcm", "password": "..." }` sets or replaces a member's
+  credential, and `DELETE` on the same path clears it without removing the
+  membership. Setting a credential for a user who is not yet in a private group
+  adds the membership automatically. This lets owners of manually configured
+  servers provision the per-user passwords required outside the SSMv1 and
+  Outline deployment paths.
+- `PUT /manage/v1/groups/{groupId}/type` with `{ "type": "public" }` or
+  `{ "type": "private" }` changes visibility. New groups are private until this
+  request changes them. Switching to private keeps current members; switching to
+  public adds every current user.
+- `POST /manage/v1/pull` and `POST /manage/v1/deploy` pull server information or
+  deploy local configuration for owned groups. The optional body
+  `{ "groups": [1, 2] }` selects groups by numeric ID; an omitted or empty list
+  targets every group owned by the authenticated user. The response is
+  `{ "groups": [1], "failedGroups": [] }`. Unknown group IDs return 404 and groups
+  owned by another user return 403; per-group remote failures are reported in
+  `failedGroups` with HTTP 200.
+- `GET /manage/v1/nodes` lists owned nodes with their group name, node name, UUID,
+  and details. `POST /manage/v1/groups/{groupId}/nodes` with
+  `{ "name": "node", "details": { ... } }` creates a node and returns 201 with
+  `{ "id": "<UUIDv7>" }`. `PUT`, `PATCH`, and `DELETE /manage/v1/nodes/{nodeId}`
+  update, rename, and delete that node by UUID. Node UUIDs are stable across
+  renames.
+- `GET`, `PUT`, and `DELETE /manage/v1/groups/{groupId}/ssmv1` read, set, and
+  remove the SSMv1 server of an owned group. Set requests supply `baseUri` and/or
+  `serverMethod`. A changed `baseUri` points the group at the new server but keeps
+  the server method and stored traffic statistics; address-specific server info is
+  refreshed by the next pull.
+- `GET /manage/v1/groups/{groupId}/traffic` and `DELETE` on the same path query
+  and remove SSMv1 traffic samples for an owned group. Optional `from` and `to`
+  query values accept `yyyy-MM-dd` for whole UTC days (inclusive end) or
+  `yyyy-MM-ddTHH:mm:ss` for second-precision instants (exclusive end). Deletion
+  requires both values. GET also returns current Outline usage and per-user
+  counters.
+- `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
+- `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
+
+Refreshing the delivery secret invalidates old dynamic URLs. Refresh clients' URLs
+using `/get_online_config_links` or the CLI. The bot can refresh the secret with
+`/rotate_delivery` in private chat.
+
+Rename requests have JSON body `{ "name": "new-name" }`. Node create requests
+use `{ "name": "node", "details": { ... } }`; node update requests send the
+details object directly. Details supply `host`, `port`, optional `plugin`,
+`pluginVersion`, `pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and
+`identityPsks`; provide arrays for the last two fields. Host, plugin and version
+are limited to 512 characters; options and arguments to 65,536 characters; tags
+and identity PSKs to 64 entries of at most 512 characters each. A group owner can
+create nodes in their group; only the node owner can update or delete a node.
+Groups linked to Outline or an SSMv1 server accept the same node and group
+operations as unlinked groups; group rename/delete is rejected only if it would
+affect another owner's nodes. Note that nodes added to an externally managed group
+can collide with credentials synchronized from that server, so review such
+changes before relying on per-user traffic accounting. Successful creates return
+201 with the new ID; successful updates and deletes return 204; invalid input 400,
+unauthenticated requests 401, unauthorized ownership 403, missing resources 404,
+and conflicts 409. Keep older JSON-based writers stopped and maintain independent
+backups.
 
 ## Telegram Bot
 
-The Telegram bot can act as a client portal for your service. The user ID is used as the secret key for authentication.
+The Telegram bot can act as a client portal for your service. A user ID is not a
+secret and does not prove identity. Users can register with an administrator-issued,
+single-use registration token in a private chat, or link an existing account using
+a single-use linking token created through the authenticated API. Registration
+through Telegram automatically links the new account. Telegram bot chats are not
+end-to-end encrypted; use the API instead if exposing the token to Telegram is not
+acceptable. A linked association authorizes the account immediately; there is no
+separate administrator approval step, including for associations imported by the
+rescue CLI.
 
-Send your users their user ID, so they can use `/link <user_id>` to link their Telegram account to their registered user.
+In private chat, linked users can add a locally generated hash with
+`/token_add <name> <sha256>`, list their names with `/token_list`, and revoke a
+token with `/token_revoke <name>`. Bot token names cannot contain spaces. For
+convenience, `/token_generate <name> confirm` generates and stores a token and
+sends the plaintext once. This is less secure: the server and Telegram see it,
+and Telegram bot chats are not end-to-end encrypted. The command displays this
+warning without generating a token if `confirm` is omitted. If delivery fails,
+revoke the name before trying again. Never submit the plaintext to `/token_add`.
 
-See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandler.cs) for what the bot can do. Some commands can be disabled in the config.
+See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/Commands/CommandRegistry.cs) for what the bot can do. Some commands can be disabled in the config.
 
-To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. Then choose one of the following methods:
+`/list_users` lists account names only. `/list_groups` lists every public group
+plus the private groups you own or belong to; group owners are shown, and node
+counts are intentionally omitted because they are not meaningful for private
+groups.
 
-```console
-$ # Method 1: Set the bot token in the config.
-$ ss-uri-gen-chatbot-telegram config set --bot-token "1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
-$ # Start the bot.
-$ ss-uri-gen-chatbot-telegram
+To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
+
+Linked users can manage their resources in private chats. Commands use positional
+arguments plus optional `key=value` fields. Wrap a name or value containing
+spaces or double quotes in double quotes, doubling any literal double quote
+inside. For example, `"Blue ""Desk"""` represents `Blue "Desk"`.
+
+```text
+/group_create "My group"
+/node_create "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
+/node_update "My group" "Node A" port=8389 deactivated=true
+/node_rename "My group" "Node A" "Node B"
+/node_delete "My group" "Node B"
+/group_rename "My group" "New group"
+/group_delete "New group"
+/ssmv1_set "New group" https://ssm.example.com/ method=2022-blake3-aes-256-gcm
+/ssmv1_get "New group"
+/ssmv1_remove "New group"
+/list_group_members "New group"
+/group_credentials "New group"
+/group_generate_credentials "New group" aes-256-gcm alice bob --force
+/group_list_user_psks "New group"
+/group_credential_set "New group" alice aes-256-gcm "correct horse battery staple"
+/group_credential_remove "New group" alice
+/group_type_set "New group" public
+/group_member_add "New group" alice bob
+/group_member_remove "New group" bob
+/group_pull "New group"
+/group_deploy
 ```
 
-```console
-$ # Method 2: Set the bot token as an environment variable.
-$ export TELEGRAM_BOT_TOKEN="1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
-$ # Start the bot.
-$ ss-uri-gen-chatbot-telegram
-```
+`/group_pull` and `/group_deploy` default to every group owned by the linked
+user; pass one or more group names to limit the operation. Public groups include
+all users, so `/group_member_add` and `/group_member_remove` only work on
+private groups. Switch a group with `/group_type_set` before changing its member
+list. `/list_group_members` is the single member-listing command: group owners
+also see the group type and which members have credentials, while other users
+see the name-only view when the administrator allows it.
+`/group_credentials` shows the member passwords,
+`/group_credential_set` stores a password from the command text, and setting a
+credential for a user who is not yet a private-group member adds that membership
+automatically, matching the CLI. `/group_generate_credentials` generates
+credentials for the named users or `--all`; use `--force` to replace existing
+ones. `/group_list_user_psks` prints the compact user-to-PSK mapping. Telegram bot
+chats are not end-to-end encrypted; use the HTTP API instead if sending passwords
+through Telegram is not acceptable.
+The CLI `group pull` and `group deploy` commands keep their administrator
+behavior: without group names they operate on every group.
+`/ssmv1_set` accepts a base URI, a `method` field, or both; omit the base URI to
+change only the method of an existing association. `/ssmv1_remove` clears the
+association and its stored statistics.
+
+`/node_create` accepts `host`, `port`, `plugin`, `plugin_version`, `plugin_options`,
+`plugin_arguments`, `deactivated`, `tags` and `ipsks`. `/node_update` accepts the
+same fields and changes only the fields you supply; an empty value clears a text
+field, and an empty `tags=` or `ipsks=` clears the list. The ownership and conflict
+rules above also apply. `/link` and `/unlink` update SQLite atomically.
+The commands are also available in the long-polling bot. When the webhook queue
+is full the server returns 503 so Telegram can retry; webhook delivery is not
+exactly-once, so check the outcome before repeating a command.
+
+Use the configuration CLI from the shared database working directory to configure
+bot options for either webhook or long-polling mode. For example:
 
 ```console
-$ # Method 3: Start the bot and pass the bot token as an argument.
-$ ss-uri-gen-chatbot-telegram --bot-token "1234567:4TT8bAc8GHUspu3ERYn-KGcvsvGB9u_n4ddy"
+$ ss-uri-gen-chatbot-telegram config set --bot-token "YOUR_BOT_TOKEN"
+$ ss-uri-gen-chatbot-telegram config get
+```
+
+The bot token can instead be supplied via the `TELEGRAM_BOT_TOKEN` environment
+variable, which takes precedence over the stored token. To run the separate
+long-polling bot (without a webhook bot running at the same time):
+
+```console
+$ ss-uri-gen-chatbot-telegram-long-polling
 ```
 
 ## License

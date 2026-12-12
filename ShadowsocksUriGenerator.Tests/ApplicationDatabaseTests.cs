@@ -1,0 +1,202 @@
+using Microsoft.Data.Sqlite;
+using ShadowsocksUriGenerator.Storage;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class ApplicationDatabaseTests
+{
+    [Test]
+    public async Task RefusesToStartEmptyDatabaseWhenAnyLegacyDataExists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var name in new[] { "Users.json", "Nodes.json", "Settings.json", "TelegramBotConfig.json" })
+            {
+                var path = Path.Combine(root, name);
+                await File.WriteAllTextAsync(path, "{}");
+                await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();
+                await Assert.That(File.Exists(Path.Combine(root, ApplicationDatabase.DefaultFileName))).IsFalse();
+                await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("{}");
+                File.Delete(path);
+            }
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task CreatesFreshDatabaseAndReopensWithoutTouchingLegacyBackups()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(root);
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+            await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "legacy backup");
+            var reopened = await ApplicationDatabase.OpenAsync(root);
+            await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
+            await Assert.That(await reopened.GetRevisionAsync()).IsEqualTo(1);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Users.json"))).IsEqualTo("legacy backup");
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RejectsExistingInvalidDatabaseWithoutInitializingIt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await File.WriteAllTextAsync(database, "not a database");
+            await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<SqliteException>();
+            await Assert.That(await File.ReadAllTextAsync(database)).IsEqualTo("not a database");
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task OpensConfiguredDatabasePathBesideLegacyDataDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-path-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var databaseDirectory = Path.Combine(root, "db");
+            Directory.CreateDirectory(databaseDirectory);
+            var path = Path.Combine(databaseDirectory, "custom.db");
+
+            var store = await ApplicationDatabase.OpenAsync(path, root);
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+
+            await Assert.That(File.Exists(path)).IsTrue();
+            await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task NewAndExistingDatabasesUseWalAndPreserveData()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-wal-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await NewDatabase.CreateAsync(path, async (store, token) =>
+            {
+                await new AdminDatabase(store.Options).AddUsersAsync(["imported"], token);
+            });
+            await using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA journal_mode";
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("wal");
+                command.CommandText = "PRAGMA journal_mode=DELETE";
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("delete");
+            }
+            var reopened = await ApplicationDatabase.OpenAsync(root);
+            await Assert.That(await reopened.FindUserAsync("imported")).IsNotNull();
+            await using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
+            await verify.OpenAsync();
+            await using var mode = verify.CreateCommand();
+            mode.CommandText = "PRAGMA journal_mode";
+            await Assert.That((string)(await mode.ExecuteScalarAsync())!).IsEqualTo("wal");
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task FailedImportNeverPublishesInitializedDatabase()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-startup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "{}");
+            var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await Assert.That(() => NewDatabase.CreateAsync(database, (_, _) =>
+                throw new InvalidDataException("invalid import"))).Throws<InvalidDataException>();
+            await Assert.That(File.Exists(database)).IsFalse();
+            await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(1);
+            await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UserRenameUpdatesOwnedSsmSamplesAndOutlineKeys()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-rename-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(root);
+            var admin = new AdminDatabase(store.Options);
+            await admin.AddUsersAsync(["alice", "bob"]);
+            var alice = await store.FindUserAsync("alice");
+            int groupId = 0;
+            long sampleId = 0;
+            await store.WriteAsync(async db =>
+            {
+                var group = new GroupRecord { Name = "group", IsPublic = true };
+                db.Groups.Add(group);
+                await db.SaveChangesAsync();
+                groupId = group.Id;
+                db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = group.Id, Position = 0, Name = "alice", Id = "key" });
+                var sample = new SsmTrafficSampleRecord { GroupId = group.Id };
+                db.SsmTrafficSamples.Add(sample);
+                await db.SaveChangesAsync();
+                sampleId = sample.Id;
+                db.SsmUserTrafficSamples.Add(new SsmUserTrafficSampleRecord
+                {
+                    SampleId = sample.Id,
+                    UserName = "alice",
+                    UserId = alice!.Id,
+                });
+                db.SsmUserTrafficSamples.Add(new SsmUserTrafficSampleRecord
+                {
+                    SampleId = sample.Id,
+                    UserName = "alice",
+                });
+            });
+
+            await Assert.That((await admin.RenameUserAsync("alice", "alicia")).Changed).IsTrue();
+            await Assert.That(await ReadSampleName(store, sampleId, alice!.Id)).IsEqualTo("alicia");
+            await Assert.That(await ReadSampleName(store, sampleId, null)).IsEqualTo("alice");
+            await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking()
+                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alicia");
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    private static Task<string> ReadSampleName(StorageDatabase store, long sampleId, int? userId) =>
+        store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking()
+            .Where(x => x.SampleId == sampleId && x.UserId == userId)
+            .Select(x => x.UserName).SingleAsync());
+}

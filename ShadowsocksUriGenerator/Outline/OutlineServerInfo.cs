@@ -9,7 +9,7 @@ namespace ShadowsocksUriGenerator.Outline
     public record OutlineServerInfo
     {
         public string Name { get; set; } = "";
-        public string ServerId { get; set; } = Guid.NewGuid().ToString();
+        public Guid ServerId { get; set; } = Guid.CreateVersion7();
         public bool MetricsEnabled { get; set; }
         [JsonConverter(typeof(DateTimeOffsetUnixTimeMillisecondsConverter))]
         public DateTimeOffset CreatedTimestampMs { get; set; } = DateTimeOffset.UtcNow;

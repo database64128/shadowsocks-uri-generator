@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible>false</IsAotCompatible>
     <AssemblyName>ss-uri-gen-chatbot-telegram-long-polling</AssemblyName>
     <Version>5.2.0</Version>
     <Authors>database64128</Authors>

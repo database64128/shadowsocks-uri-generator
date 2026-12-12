@@ -1,423 +1,363 @@
-﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
-using ShadowsocksUriGenerator.Data;
-using ShadowsocksUriGenerator.Services;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
+using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
+using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Text;
-using Telegram.Bot;
-using Telegram.Bot.Types;
-using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
 public static class DataCommands
 {
-    public static async Task<string> GetUserDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetUserDataUsageAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        string replyMarkdownV2 = @"An error occurred\."; // the initial value is only used when there's an error in the logic
-        string result = "error_unknown";
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: false, out string? requestedName, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
-        if (message.From is null)
+        BotUser target = user;
+        if (!string.IsNullOrEmpty(requestedName) && !string.Equals(user.Name, requestedName, StringComparison.Ordinal))
         {
-            replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
-            result = "missing message sender";
+            if (!context.Config.UsersCanSeeAllUsers)
+                return await context.ReplyAsync(@"The admin won't let you view other user's data usage\.", cancellationToken, "permission denied");
+            var found = await context.Database.GetUserAsync(requestedName, cancellationToken);
+            if (found is null)
+                return await context.ReplyAsync(@"The specified user doesn't exist\.", cancellationToken, "target user not found");
+            target = found;
         }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
+
+        var trafficDb = new TrafficDatabase(context.DatabaseOptions);
+        var ssm = await trafficDb.GetSsmUserAsync(target.Id, target.Name, range, cancellationToken);
+        var groups = await trafficDb.GetUserUsageAsync(target.Id, target.Name, range, cancellationToken);
+        var ssmByGroup = ssm.ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
+        var totalCounters = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
+        ulong outlineBytes = groups.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
+        ulong lifetimeBytes = groups.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
+        builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
+        AppendCounters(builder, "Total", totalCounters, outlineBytes);
+        builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(lifetimeBytes))}*");
+        if (target.DataLimitInBytes != 0UL)
         {
-            if (argument is not null && userEntry.Value.Key != argument) // look up specified user
+            ulong remaining = target.DataLimitInBytes > lifetimeBytes ? target.DataLimitInBytes - lifetimeBytes : 0UL;
+            builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
+            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(remaining))}*");
+        }
+
+        var records = groups
+            .OrderByDescending(x => x.CombinedBytes)
+            .Select(x =>
             {
-                if (!config.UsersCanSeeAllUsers)
-                {
-                    replyMarkdownV2 = @"The admin won't let you view other user's data usage\.";
-                    result = "permission denied";
-                }
-                else if (dataService.UsersData.UserDict.TryGetValue(argument, out var user))
-                {
-                    userEntry = new(argument, user);
-                }
-                else
-                {
-                    replyMarkdownV2 = @"The specified user doesn't exist\.";
-                    result = "target user not found";
-                }
-            }
+                var counters = ssmByGroup.GetValueOrDefault(x.Group);
+                return (x.Group, counters, Total: x.CombinedBytes);
+            })
+            .ToArray();
+        if (records.Length == 0)
+            return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
-            if (argument is null || userEntry.Value.Key == argument) // no argument or successful lookup
-            {
-                var username = userEntry.Value.Key;
-                var user = userEntry.Value.Value;
-
-                var records = userEntry.Value.Value.GetDataUsage(username, dataService.NodesData);
-
-                // sort records
-                records = [.. records.OrderByDescending(x => x.bytesUsed)];
-
-                var maxNameLength = records.Select(x => x.group.Length)
-                                           .DefaultIfEmpty()
-                                           .Max();
-                var nameFieldWidth = maxNameLength > 5 ? maxNameLength + 2 : 7;
-
-                var replyBuilder = new StringBuilder();
-
-                replyBuilder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(username)}*");
-                replyBuilder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(user.BytesUsed))}*");
-
-                if (user.BytesRemaining != 0UL)
-                    replyBuilder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(user.BytesRemaining))}*");
-
-                if (user.DataLimitInBytes != 0UL)
-                    replyBuilder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes))}*");
-
-                replyBuilder.AppendLine("```");
-
-                if (records.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-                {
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-                    replyBuilder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-
-                    foreach (var (group, bytesUsed, _) in records)
-                    {
-                        replyBuilder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-                    }
-
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-                }
-                else
-                {
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-                    replyBuilder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-
-                    foreach (var (group, bytesUsed, bytesRemaining) in records)
-                    {
-                        replyBuilder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-
-                        if (bytesRemaining != 0UL)
-                            replyBuilder.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                        else
-                            replyBuilder.AppendLine($"{string.Empty,16}|");
-                    }
-
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-                }
-
-                replyBuilder.AppendLine("```");
-
-                replyMarkdownV2 = replyBuilder.ToString();
-                result = "success";
-            }
-        }
-        else
+        var rows = records.Select(record =>
         {
-            replyMarkdownV2 = @"You must link your Telegram account to your user first\.";
-            result = "user not linked";
-        }
-
-        _ = await botClient.SendPossiblyLongTextMessageAsync(
-            message.Chat.Id,
-            replyMarkdownV2,
-            parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
-            cancellationToken: cancellationToken);
-
-        return result;
+            var (group, counters, total) = record;
+            return (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(group),
+                Total: FormatBytes(total),
+                Download: FormatBytes(counters.DownlinkBytes),
+                Upload: FormatBytes(counters.UplinkBytes));
+        }).ToArray();
+        int[] widths = [
+            ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Name)),
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+        ];
+        builder.AppendLine("```");
+        using var writer = new StringWriter(builder);
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["Group", "Total", "Download", "Upload"]);
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Download, Upload) in rows)
+            writer.WriteTableRow(widths, [Name, Total, Download, Upload]);
+        writer.WriteTableBorder(widths);
+        builder.AppendLine("```");
+        if (outlineBytes != 0UL)
+            builder.AppendLine(@"Outline usage is included only in total bytes because Outline reports a single cumulative counter\.");
+        return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
 
-    public static async Task<string> GetUserDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetUserDataLimitAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        string replyMarkdownV2 = @"An error occurred\."; // the initial value is only used when there's an error in the logic
-        string result = "error_unknown";
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
-        if (message.From is null)
+        BotUser? target = user;
+        if (!string.IsNullOrEmpty(context.Argument) && !string.Equals(user.Name, context.Argument, StringComparison.Ordinal))
         {
-            replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
-            result = "missing message sender";
-        }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
-        {
-            if (argument is not null && userEntry.Value.Key != argument) // look up specified user
-            {
-                if (!config.UsersCanSeeAllUsers)
-                {
-                    replyMarkdownV2 = @"The admin won't let you view other user's data limit\.";
-                    result = "permission denied";
-                }
-                else if (dataService.UsersData.UserDict.TryGetValue(argument, out var user))
-                {
-                    userEntry = new(argument, user);
-                }
-                else
-                {
-                    replyMarkdownV2 = @"The specified user doesn't exist\.";
-                    result = "target user not found";
-                }
-            }
-
-            if (argument is null || userEntry.Value.Key == argument) // no argument or successful lookup
-            {
-                var username = userEntry.Value.Key;
-                var user = userEntry.Value.Value;
-
-                var replyBuilder = new StringBuilder();
-
-                replyBuilder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(username)}*");
-
-                if (user.DataLimitInBytes != 0UL)
-                    replyBuilder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes))}*");
-
-                if (user.PerGroupDataLimitInBytes != 0UL)
-                    replyBuilder.AppendLine($"Per-group data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(user.PerGroupDataLimitInBytes))}*");
-
-                var customLimits = user.Memberships.Where(x => x.Value.DataLimitInBytes > 0UL).Select(x => (x.Key, x.Value.DataLimitInBytes));
-
-                if (customLimits.Any())
-                {
-                    var maxNameLength = customLimits.Max(x => x.Key.Length);
-                    var nameFieldWidth = maxNameLength > 5 ? maxNameLength + 2 : 7;
-
-                    replyBuilder.AppendLine("```");
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-                    replyBuilder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-
-                    foreach ((var group, var dataLimitInBytes) in customLimits)
-                    {
-                        replyBuilder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(dataLimitInBytes),19}|");
-                    }
-
-                    replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-                    replyBuilder.AppendLine("```");
-                }
-
-                replyMarkdownV2 = replyBuilder.ToString();
-                result = "success";
-            }
-        }
-        else
-        {
-            replyMarkdownV2 = @"You must link your Telegram account to your user first\.";
-            result = "user not linked";
+            if (!context.Config.UsersCanSeeAllUsers)
+                return await context.ReplyAsync(@"The admin won't let you view other user's data limit\.", cancellationToken, "permission denied");
+            target = await context.Database.GetUserAsync(context.Argument, cancellationToken);
+            if (target is null)
+                return await context.ReplyAsync(@"The specified user doesn't exist\.", cancellationToken, "target user not found");
         }
 
-        _ = await botClient.SendPossiblyLongTextMessageAsync(
-            message.Chat.Id,
-            replyMarkdownV2,
-            parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
-            cancellationToken: cancellationToken);
+        var customLimits = await context.Database.GetUserCustomLimitsAsync(target.Name, cancellationToken);
+        var builder = new StringBuilder();
+        builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
+        if (target.DataLimitInBytes != 0UL)
+            builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
+        if (target.PerGroupDataLimitInBytes != 0UL)
+            builder.AppendLine($"Per\\-group data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.PerGroupDataLimitInBytes))}*");
 
-        return result;
+        if (customLimits.Length > 0)
+        {
+            var rows = customLimits.Select(limit => (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name),
+                Limit: InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
+            builder.AppendLine("```");
+            using var writer = new StringWriter(builder);
+            writer.WriteTableBorder(widths);
+            writer.WriteTableRow(widths, ["Group", "Custom Data Limit"]);
+            writer.WriteTableBorder(widths);
+            foreach (var (Name, Limit) in rows)
+                writer.WriteTableRow(widths, [Name, Limit]);
+            writer.WriteTableBorder(widths);
+            builder.AppendLine("```");
+        }
+
+        return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
 
-    public static async Task<string> GetGroupDataUsageAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
+    public static async Task<string> GetGroupDataUsageAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        string replyMarkdownV2, result;
+        if (!context.Config.UsersCanSeeGroupDataUsage)
+            return await context.ReplyAsync(@"The admin has disabled the command\.", cancellationToken, "permission denied");
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
-        if (!config.UsersCanSeeGroupDataUsage)
+        var trafficDb = new TrafficDatabase(context.DatabaseOptions);
+        var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
+        if (string.IsNullOrEmpty(requestedGroup))
         {
-            replyMarkdownV2 = @"The admin has disabled the command\.";
-            result = "permission denied";
-        }
-        else if (message.From is null)
-        {
-            replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
-            result = "missing message sender";
-        }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
-        {
-            var replyBuilder = new StringBuilder();
-
-            if (string.IsNullOrEmpty(argument)) // target the user's groups
+            var ownedGroups = (await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken)).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+            var summary = new StringBuilder();
+            summary.AppendLine($"Owned Groups: {ownedGroups.Count}");
+            summary.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
+            foreach (var groupUsage in groupUsages.Where(x => ownedGroups.Contains(x.Group)))
             {
-                var ownedGroupEntries = dataService.NodesData.Groups.Where(x => x.Value.OwnerUuid == userUuid);
-
-                replyBuilder.AppendLine($"Owned Groups: {ownedGroupEntries.Count()}");
-                replyBuilder.AppendLine();
-
-                foreach (var groupEntry in ownedGroupEntries)
-                {
-                    GetGroupDataUsageCore(replyBuilder, groupEntry, dataService.UsersData);
-                }
-
-                replyMarkdownV2 = replyBuilder.ToString();
-                result = "success";
+                summary.AppendLine();
+                summary.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupUsage.Group)}*");
+                AppendCounters(summary, "Total", groupUsage.Traffic, groupUsage.OutlineBytes);
+                summary.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(groupUsage.LifetimeBytesUsed))}*");
             }
-            else if (userEntry.Value.Value.Memberships.ContainsKey(argument) || config.UsersCanSeeAllGroups) // user is allowed to view it
-            {
-                if (dataService.NodesData.Groups.TryGetValue(argument, out var targetGroup))
-                {
-                    GetGroupDataUsageCore(replyBuilder, new(argument, targetGroup), dataService.UsersData);
-                    replyMarkdownV2 = replyBuilder.ToString();
-                    result = "success";
-                }
-                else
-                {
-                    replyMarkdownV2 = @"The specified group doesn't exist\.";
-                    result = "nonexistent group";
-                }
-            }
+            return await context.ReplyAsync(summary.ToString(), cancellationToken);
+        }
+
+        string groupName = requestedGroup;
+        var group = await context.Database.GetGroupAsync(groupName, cancellationToken);
+        if (group is null)
+            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        if (!await context.Database.CanSeeGroupAsync(user, groupName, context.Config.UsersCanSeeAllGroups, cancellationToken))
+            return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+
+        var ssmGroup = await trafficDb.GetSsmGroupAsync(groupName, range, cancellationToken);
+        if (ssmGroup is null)
+            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        var usage = groupUsages.FirstOrDefault(x => string.Equals(x.Group, groupName, StringComparison.Ordinal));
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}*");
+        builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
+        AppendCounters(builder, "Total", ssmGroup.Totals, usage?.OutlineBytes ?? 0UL);
+        if (usage is not null)
+            builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed))}*");
+        if (usage is not null && usage.DataLimitInBytes != 0UL)
+        {
+            builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes))}*");
+            builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining))}*");
+        }
+
+        if (ssmGroup.Users.Count == 0)
+            return await context.ReplyAsync(builder.ToString(), cancellationToken);
+
+        var rows = ssmGroup.Users.Select(record => (
+            Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName),
+            Total: FormatBytes(record.Counters.TotalBytes),
+            Download: FormatBytes(record.Counters.DownlinkBytes),
+            Upload: FormatBytes(record.Counters.UplinkBytes))).ToArray();
+        int[] widths = [
+            ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.Name)),
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+        ];
+        builder.AppendLine("```");
+        using var writer = new StringWriter(builder);
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["User", "Total", "Download", "Upload"]);
+        writer.WriteTableBorder(widths);
+        foreach (var (Name, Total, Download, Upload) in rows)
+            writer.WriteTableRow(widths, [Name, Total, Download, Upload]);
+        writer.WriteTableBorder(widths);
+        builder.AppendLine("```");
+        return await context.ReplyAsync(builder.ToString(), cancellationToken);
+    }
+
+    public static async Task<string> DeleteGroupDataUsageAsync(CommandContext context, CancellationToken cancellationToken = default)
+    {
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
+        if (string.IsNullOrEmpty(requestedGroup))
+            return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd; timestamps may append THH:mm:ss")), cancellationToken, "missing argument");
+        if (range.From is null || range.ToExclusive is null)
+            return await context.ReplyAsync(@"Both from and to are required for deletion\.", cancellationToken, "missing time range");
+
+        string groupName = requestedGroup;
+        try
+        {
+            if (await context.OwnedDatabase.GetGroupAsync(user.Id, groupName, cancellationToken) is null)
+                return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return await context.ReplyAsync(@"You are not authorized to delete this group's traffic data\.", cancellationToken, "permission denied");
+        }
+
+        int removed = await new TrafficDatabase(context.DatabaseOptions).DeleteSsmGroupRangeAsync(groupName, range, cancellationToken);
+        return await context.ReplyAsync(
+            $"Deleted {removed} traffic sample\\(s\\) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
+            cancellationToken);
+    }
+
+    public static async Task<string> GetGroupDataLimitAsync(CommandContext context, CancellationToken cancellationToken = default)
+    {
+        if (!context.Config.UsersCanSeeGroupDataLimit)
+            return await context.ReplyAsync(@"The admin has disabled the command\.", cancellationToken, "permission denied");
+        if (string.IsNullOrEmpty(context.Argument))
+            return await context.ReplyAsync(@"Please specify a group\.", cancellationToken, "missing argument");
+        if (context.TelegramUserId is not long telegramUserId)
+            return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
+        if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
+            return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
+
+        string groupName = ChatHelper.NormalizeGroupArgument(context.Argument);
+        if (await context.Database.GetGroupAsync(groupName, cancellationToken) is null)
+            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        if (!await context.Database.CanSeeGroupAsync(user, groupName, context.Config.UsersCanSeeAllGroups, cancellationToken))
+            return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+
+        var limits = await context.Database.GetGroupLimitsAsync(groupName, cancellationToken);
+        if (limits is null)
+            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(limits.Group)}*");
+        if (limits.DataLimitInBytes != 0UL)
+            builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.DataLimitInBytes))}*");
+        if (limits.PerUserDataLimitInBytes != 0UL)
+            builder.AppendLine($"Per\\-user data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.PerUserDataLimitInBytes))}*");
+
+        if (limits.CustomLimits.Count > 0)
+        {
+            var rows = limits.CustomLimits.Select(limit => (
+                Name: ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name),
+                Limit: InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
+            builder.AppendLine("```");
+            using var writer = new StringWriter(builder);
+            writer.WriteTableBorder(widths);
+            writer.WriteTableRow(widths, ["User", "Custom Data Limit"]);
+            writer.WriteTableBorder(widths);
+            foreach (var (Name, Limit) in rows)
+                writer.WriteTableRow(widths, [Name, Limit]);
+            writer.WriteTableBorder(widths);
+            builder.AppendLine("```");
+        }
+
+        return await context.ReplyAsync(builder.ToString(), cancellationToken);
+    }
+
+    private static bool TryParseUsageArguments(
+        string? argument,
+        bool allowTimestamps,
+        out string? name,
+        out TrafficRange range,
+        out string? error)
+    {
+        name = null;
+        range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
+        error = null;
+        string? from = null;
+        string? to = null;
+        if (!CommandArguments.TryTokenize(argument, out var tokens, out var tokenError))
+        {
+            error = tokenError;
+            return false;
+        }
+        foreach (string token in tokens)
+        {
+            if (token.StartsWith("from=", StringComparison.Ordinal))
+                from = token["from=".Length..];
+            else if (token.StartsWith("to=", StringComparison.Ordinal))
+                to = token["to=".Length..];
+            else if (name is null)
+                name = token;
             else
             {
-                replyMarkdownV2 = @"You are not authorized to access the information\.";
-                result = "permission denied";
+                error = allowTimestamps
+                    ? "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss."
+                    : "Specify at most one user or group, plus optional from=yyyy-MM-dd and to=yyyy-MM-dd.";
+                return false;
             }
         }
-        else
+
+        if (from is null && to is null)
+            return true;
+        bool parsed = allowTimestamps
+            ? TrafficRange.TryParseRange(from, to, out range)
+            : TrafficRange.TryParseDateRange(from, to, out range);
+        if (!parsed)
         {
-            replyMarkdownV2 = @"You must link your Telegram account to your user first\.";
-            result = "user not linked";
+            error = allowTimestamps
+                ? "Invalid range. Use from=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant to is exclusive."
+                : "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
+            return false;
         }
-
-        _ = await botClient.SendPossiblyLongTextMessageAsync(
-            message.Chat.Id,
-            replyMarkdownV2,
-            parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
-            cancellationToken: cancellationToken);
-
-        return result;
+        return true;
     }
 
-    private static void GetGroupDataUsageCore(StringBuilder replyBuilder, KeyValuePair<string, Group> groupEntry, Users users)
+    private static void AppendCounters(StringBuilder builder, string label, TrafficCounters counters, ulong outlineBytes)
     {
-        var records = groupEntry.Value.GetDataUsage(groupEntry.Key, users)
-                                      .OrderByDescending(x => x.bytesUsed)
-                                      .ToList();
-
-        replyBuilder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupEntry.Key)}*");
-        replyBuilder.AppendLine($"Data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(groupEntry.Value.BytesUsed))}*");
-        if (groupEntry.Value.BytesRemaining != 0UL)
-            replyBuilder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(groupEntry.Value.BytesRemaining))}*");
-        if (groupEntry.Value.DataLimitInBytes != 0UL)
-            replyBuilder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(groupEntry.Value.DataLimitInBytes))}*");
-
-        if (records.Count == 0)
-            return;
-
-        var maxNameLength = records.Max(x => x.username.Length);
-        var nameFieldWidth = maxNameLength > 4 ? maxNameLength + 2 : 6;
-
-        replyBuilder.AppendLine("```");
-
-        if (records.All(x => x.bytesRemaining == 0UL)) // Omit data remaining column if no data.
-        {
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-            replyBuilder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|");
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-
-            foreach (var (username, bytesUsed, bytesRemaining) in records)
-            {
-                replyBuilder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(username).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-            }
-
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11);
-        }
-        else
-        {
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-            replyBuilder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Data Used",11}|{"Data Remaining",16}|");
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-
-            foreach (var (username, bytesUsed, bytesRemaining) in records)
-            {
-                replyBuilder.Append($"|{ChatHelper.EscapeMarkdownV2CodeBlock(username).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(bytesUsed),11}|");
-
-                if (bytesRemaining != 0UL)
-                    replyBuilder.AppendLine($"{InteractionHelper.HumanReadableDataString1024(bytesRemaining),16}|");
-                else
-                    replyBuilder.AppendLine($"{string.Empty,16}|");
-            }
-
-            replyBuilder.AppendTableBorder(nameFieldWidth, 11, 16);
-        }
-
-        replyBuilder.AppendLine("```");
+        builder.AppendLine($"{label}: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.TotalBytes))}*");
+        builder.AppendLine($"Download: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes))}*");
+        builder.AppendLine($"Upload: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes))}*");
+        builder.AppendLine($"Downlink packets: *{counters.DownlinkPackets}*");
+        builder.AppendLine($"Uplink packets: *{counters.UplinkPackets}*");
+        builder.AppendLine($"TCP sessions: *{counters.TcpSessions}*");
+        builder.AppendLine($"UDP sessions: *{counters.UdpSessions}*");
+        if (outlineBytes != 0UL)
+            builder.AppendLine($"Outline current total: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(outlineBytes))}*");
     }
 
-    public static async Task<string> GetGroupDataLimitAsync(ITelegramBotClient botClient, Message message, string? argument, BotConfig config, DataService dataService, CancellationToken cancellationToken = default)
-    {
-        string replyMarkdownV2, result;
-
-        if (!config.UsersCanSeeGroupDataLimit)
-        {
-            replyMarkdownV2 = @"The admin has disabled the command\.";
-            result = "permission denied";
-        }
-        else if (string.IsNullOrEmpty(argument))
-        {
-            replyMarkdownV2 = @"Please specify a group\.";
-            result = "missing argument";
-        }
-        else if (message.From is null)
-        {
-            replyMarkdownV2 = @"Can't determine your Telegram user ID\. Are you sending from a channel?";
-            result = "missing message sender";
-        }
-        else if (config.ChatAssociations.TryGetValue(message.From.Id, out var userUuid) && DataHelper.TryLocateUserFromUuid(userUuid, dataService.UsersData, out var userEntry))
-        {
-            if (userEntry.Value.Value.Memberships.ContainsKey(argument) || config.UsersCanSeeAllGroups) // user is allowed to view it
-            {
-                if (dataService.NodesData.Groups.TryGetValue(argument, out var targetGroup))
-                {
-                    var replyBuilder = new StringBuilder();
-
-                    replyBuilder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(argument)}*");
-
-                    if (targetGroup.DataLimitInBytes != 0UL)
-                        replyBuilder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(targetGroup.DataLimitInBytes))}*");
-
-                    if (targetGroup.PerUserDataLimitInBytes != 0UL)
-                        replyBuilder.AppendLine($"Per-user data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(targetGroup.PerUserDataLimitInBytes))}*");
-
-                    var outlineAccessKeyCustomLimits = targetGroup.OutlineAccessKeys?.Where(x => x.DataLimit is not null).Select(x => (x.Name, x.DataLimit!.Bytes));
-
-                    if (outlineAccessKeyCustomLimits?.Any() ?? false)
-                    {
-                        var maxNameLength = outlineAccessKeyCustomLimits.Max(x => x.Name.Length);
-                        var nameFieldWidth = maxNameLength > 4 ? maxNameLength + 2 : 6;
-
-                        replyBuilder.AppendLine("```");
-                        replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-                        replyBuilder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-                        replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-
-                        foreach ((var username, var dataLimitInBytes) in outlineAccessKeyCustomLimits)
-                        {
-                            replyBuilder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(username).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(dataLimitInBytes),19}|");
-                        }
-
-                        replyBuilder.AppendTableBorder(nameFieldWidth, 19);
-                        replyBuilder.AppendLine("```");
-                    }
-
-                    replyMarkdownV2 = replyBuilder.ToString();
-                    result = "success";
-                }
-                else
-                {
-                    replyMarkdownV2 = @"The specified group doesn't exist\.";
-                    result = "nonexistent group";
-                }
-            }
-            else
-            {
-                replyMarkdownV2 = @"You are not authorized to access the information\.";
-                result = "permission denied";
-            }
-        }
-        else
-        {
-            replyMarkdownV2 = @"You must link your Telegram account to your user first\.";
-            result = "user not linked";
-        }
-
-        _ = await botClient.SendPossiblyLongTextMessageAsync(
-            message.Chat.Id,
-            replyMarkdownV2,
-            parseMode: ParseMode.MarkdownV2,
-            replyParameters: message,
-            cancellationToken: cancellationToken);
-
-        return result;
-    }
+    private static string FormatBytes(ulong bytes) =>
+        ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
 }

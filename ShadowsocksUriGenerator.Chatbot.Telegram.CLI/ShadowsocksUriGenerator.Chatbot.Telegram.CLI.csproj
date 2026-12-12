@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible>false</IsAotCompatible>
     <AssemblyName>ss-uri-gen-chatbot-telegram</AssemblyName>
     <ApplicationIcon>ss-uri-gen-chatbot-telegram.ico</ApplicationIcon>
     <Version>5.2.0</Version>

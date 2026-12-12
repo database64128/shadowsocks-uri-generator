@@ -1,0 +1,172 @@
+using ShadowsocksUriGenerator.Storage;
+using System.Diagnostics;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public class JsonMigrationIntegrationTests
+{
+    [Test]
+    public async Task MigratesLegacyDocumentsWithoutOverwritingSourceOrDestination()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var usersJson = """{"Version":2,"Users":{"alice":{"Uuid":"user-id","Credentials":{"alpha":{"Method":"aes-256-gcm","Password":"test-password","BytesUsed":18446744073709551615}}}}}""";
+        var nodesJson = """{"Version":1,"Groups":{"alpha":{"OwnerUuid":"user-id","Nodes":{"node":{"Uuid":"node-id","Host":"example.com","Port":8388,"Plugin":"","PluginOpts":""}}}}}""";
+        var botJson = """{"Version":1,"BotToken":"test-token","ChatAssociations":{"123":"user-id"}}""";
+        var settingsJson = """{"Version":1,"OnlineConfigSortByName":false,"OnlineConfigDeliverByGroup":true,"OnlineConfigCleanOnUserRemoval":false,"OnlineConfigOutputDirectory":"legacy-output","OnlineConfigDeliveryRootUri":"https://legacy.example","ServiceRunIntervalSecs":123,"ServiceGenerateOnlineConfig":true,"ServiceRegenerateOnlineConfig":true,"ApiServerBaseUrl":"https://api.example"}""";
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), usersJson);
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), nodesJson);
+            await File.WriteAllTextAsync(Path.Combine(directory, "Settings.json"), settingsJson);
+            await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), botJson);
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Users.json"))).IsEqualTo(usersJson);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Nodes.json"))).IsEqualTo(nodesJson);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Settings.json"))).IsEqualTo(settingsJson);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"))).IsEqualTo(botJson);
+
+            var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var alice = await store.FindUserAsync("alice");
+            var membership = await store.FindMembershipAsync("alice", "alpha");
+            var node = await store.FindNodeAsync("alpha", "node");
+            var group = await store.FindGroupAsync("alpha");
+            var settings = await store.GetSettingsAsync();
+            await Assert.That(alice!.DeliverySecret).IsEqualTo("user-id");
+            await Assert.That(membership!.Password).IsEqualTo("test-password");
+            await Assert.That(node!.Plugin).IsNull();
+            await Assert.That(group!.OwnerUserId).IsEqualTo(1);
+            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
+            await Assert.That(settings.ApiRequestConcurrency).IsEqualTo(32);
+            await Assert.That(settings.ServicePullFromServers).IsTrue();
+            await Assert.That(settings.ServiceDeployToServers).IsFalse();
+            await Assert.That(settings.OutlineServerApplyDefaultUserOnAssociation).IsTrue();
+            await Assert.That(settings.OutlineServerApplyDataLimitOnAssociation).IsTrue();
+            await using (var context = new StorageContext(options))
+            {
+                await Assert.That((await context.BotSettings.SingleAsync()).BotToken).IsEqualTo("test-token");
+                await Assert.That((await context.BotAssociations.SingleAsync()).UserId).IsEqualTo((await context.Users.SingleAsync()).Id);
+            }
+            var second = await RunMigration(directory, database);
+            await Assert.That(second.exitCode).IsNotEqualTo(0);
+            await Assert.That(await store.GetRevisionAsync()).IsEqualTo(1);
+            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.Password).IsEqualTo("test-password");
+
+            var telegram = new TelegramStore(store.Options);
+            var linked = await telegram.GetLinkedUserAsync(123);
+            await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
+            await Assert.That(linked.Value!.DeliverySecret).IsEqualTo("user-id");
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task OwnerReferenceErrorIdentifiesTheMigrationStageAndResource()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"OwnerUuid":"missing-user"}}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(1);
+            await Assert.That(output).Contains("Migration failed during resolving owner references");
+            await Assert.That(output).Contains("Nodes.json group \"alpha\" owner reference");
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task SkipsTelegramAssociationsForUsersMissingFromLegacyUsersJson()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), """{"Version":1,"BotToken":"test-token","ChatAssociations":{"123":"alice-id","999":"deleted-user-id"}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(output).Contains("Telegram user 999");
+            await Assert.That(output).Contains("missing from Users.json");
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var associations = await store.ReadAsync(db => db.BotAssociations.AsNoTracking().ToArrayAsync());
+            await Assert.That(associations.Length).IsEqualTo(1);
+            await Assert.That(associations.Single().TelegramUserId).IsEqualTo(123);
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RejectsUnreferencedDuplicateDeliverySecretsWithoutExposingThem()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":3,"Users":{"alice":{"Uuid":"private-secret"},"bob":{"Uuid":"private-secret"}}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsNotEqualTo(0);
+            await Assert.That(output.Contains("private-secret", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(File.Exists(database)).IsFalse();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RejectsFutureVersionsWithoutCreatingDestination()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":999,"Users":{}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsNotEqualTo(0);
+            await Assert.That(output).Contains("Unsupported users version 999");
+            await Assert.That(File.Exists(database)).IsFalse();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<(int exitCode, string output)> RunMigration(string directory, string database)
+    {
+        var info = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;
+        info.ArgumentList.Add(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "ShadowsocksUriGenerator.Rescue.CLI", configuration, "ss-uri-gen-rescue.dll")));
+        info.ArgumentList.Add("migrate-json");
+        info.ArgumentList.Add("--source-dir");
+        info.ArgumentList.Add(directory);
+        info.ArgumentList.Add("--database");
+        info.ArgumentList.Add(database);
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start rescue CLI.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await stdout + await stderr);
+    }
+}

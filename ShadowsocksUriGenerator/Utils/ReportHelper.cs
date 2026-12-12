@@ -12,7 +12,7 @@ namespace ShadowsocksUriGenerator.Utils
             groupSB.Append("Group,Data Used,Data Remaining\r\n");
             foreach (var (group, bytesUsed, bytesRemaining) in recordsByGroup)
             {
-                groupSB.Append(group);
+                AppendCsvName(groupSB, group);
                 if (bytesUsed > 0UL)
                     groupSB.Append($",{bytesUsed}");
                 else
@@ -27,7 +27,7 @@ namespace ShadowsocksUriGenerator.Utils
             userSB.Append("User,Data Used,Data Remaining\r\n");
             foreach (var (username, bytesUsed, bytesRemaining) in recordsByUser)
             {
-                userSB.Append(username);
+                AppendCsvName(userSB, username);
                 if (bytesUsed > 0UL)
                     userSB.Append($",{bytesUsed}");
                 else
@@ -39,6 +39,17 @@ namespace ShadowsocksUriGenerator.Utils
             }
 
             return (groupSB.ToString(), userSB.ToString());
+        }
+
+        private static void AppendCsvName(StringBuilder builder, string name)
+        {
+            if (!name.AsSpan().ContainsAny(",\"\r\n"))
+            {
+                builder.Append(name);
+                return;
+            }
+
+            builder.Append('"').Append(name.Replace("\"", "\"\"")).Append('"');
         }
     }
 }

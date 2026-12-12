@@ -1,4 +1,5 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.CLI;
+using ShadowsocksUriGenerator.Storage;
 using System.CommandLine;
 using System.Text;
 
@@ -44,9 +45,11 @@ var configSetCommand = new Command("set", "Change bot config.")
             allowChatAssociationOption,
         };
 
-configGetCommand.SetAction((_, cancellationToken) => ConfigCommand.Get(cancellationToken));
-configSetCommand.SetAction((parseResult, cancellationToken) =>
+configGetCommand.SetAction(async (_, cancellationToken) =>
+    await ConfigCommand.Get(await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken), cancellationToken));
+configSetCommand.SetAction(async (parseResult, cancellationToken) =>
 {
+    var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
     var botToken = parseResult.GetValue(botTokenOption);
     var serviceName = parseResult.GetValue(serviceNameOption);
     var usersCanSeeAllUsers = parseResult.GetValue(usersCanSeeAllUsersOption);
@@ -54,7 +57,7 @@ configSetCommand.SetAction((parseResult, cancellationToken) =>
     var usersCanSeeGroupDataUsage = parseResult.GetValue(usersCanSeeGroupDataUsageOption);
     var usersCanSeeGroupDataLimit = parseResult.GetValue(usersCanSeeGroupDataLimitOption);
     var allowChatAssociation = parseResult.GetValue(allowChatAssociationOption);
-    return ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, cancellationToken);
+    return await ConfigCommand.Set(botToken, serviceName, usersCanSeeAllUsers, usersCanSeeAllGroups, usersCanSeeGroupDataUsage, usersCanSeeGroupDataLimit, allowChatAssociation, store, cancellationToken);
 });
 
 var configCommand = new Command("config", "Print or change bot config.")
@@ -69,4 +72,16 @@ var rootCommand = new RootCommand("A Telegram bot for user interactions with Sha
         };
 
 Console.OutputEncoding = Encoding.UTF8;
-return await rootCommand.Parse(args).InvokeAsync();
+await using var stdout = new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 16 * 1024)
+{
+    AutoFlush = false,
+};
+Console.SetOut(stdout);
+try
+{
+    return await rootCommand.Parse(args).InvokeAsync();
+}
+finally
+{
+    await stdout.FlushAsync();
+}
