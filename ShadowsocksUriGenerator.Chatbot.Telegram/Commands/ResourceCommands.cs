@@ -336,7 +336,7 @@ public static class ResourceCommands
         var outcome = await store.GenerateCredentialsAsync(user.Id, group, method, userNames, allUsers, overwrite, cancellationToken);
         return outcome switch
         {
-            OwnedResourceResult.Success => ($"*Credentials generated*\n\nGroup: {Bold(group)}\nUse /group_credentials to view the result.", "success"),
+            OwnedResourceResult.Success => ($"*Credentials generated*\n\nGroup: {Bold(group)}\n" + Plain("Use /group_credentials to view the result."), "success"),
             _ => ResourceFailure(outcome, "Invalid group or method.", "Group or user not found.", "The credentials cannot be generated."),
         };
     }
@@ -359,7 +359,7 @@ public static class ResourceCommands
 
         var psks = await store.ListUserPsksAsync(user.Id, group, cancellationToken);
         if (psks.Count == 0)
-            return ($"Group {Bold(group)} has no user PSKs.", "not found");
+            return ($"Group {Bold(group)} " + Plain("has no user PSKs."), "not found");
 
         var builder = new StringBuilder();
         builder.AppendLine("*User PSKs*");

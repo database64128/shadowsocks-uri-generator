@@ -160,7 +160,7 @@ public sealed record TrafficRange(DateTimeOffset? From, DateTimeOffset? ToExclus
         var end = ToExclusive.Value;
         if (end == DateTimeOffset.MaxValue)
             return $"{from} to end UTC";
-        if (end.UtcDateTime.TimeOfDay == TimeSpan.Zero)
+        if (end > DateTimeOffset.MinValue && end.UtcDateTime.TimeOfDay == TimeSpan.Zero)
             return $"{from} to {end.AddTicks(-1).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC";
         return $"{from} to {end.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC (exclusive end)";
     }
@@ -391,7 +391,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var lifetimeByUser = SumByUser(lifetimeUsers);
 
         var keysByGroup = outlineKeys
-            .Select(key => new OutlineKeyRow(key.GroupName, key.Id, key.Name, key.DataLimit, outlineUsage.GetValueOrDefault((key.GroupName, ParseKeyId(key.Id)))))
+            .Select(key => new OutlineKeyRow(
+                key.GroupName,
+                key.Id,
+                key.Name,
+                key.DataLimit,
+                ParseKeyId(key.Id) is int keyId ? outlineUsage.GetValueOrDefault((key.GroupName, keyId)) : 0UL))
             .GroupBy(x => x.GroupName, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.ToArray(), StringComparer.Ordinal);
         var outlineByGroup = keysByGroup.ToDictionary(
@@ -418,10 +423,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             foreach (string userName in memberNames)
             {
                 var membership = members.FirstOrDefault(x => string.Equals(x.UserName, userName, StringComparison.Ordinal));
-                var key = outline.FirstOrDefault(x => string.Equals(x.Name, userName, StringComparison.Ordinal));
                 var periodCounters = periodByUser.GetValueOrDefault((group.Name, userName));
                 ulong lifetimeBytes = lifetimeByUser.GetValueOrDefault((group.Name, userName)).TotalBytes;
-                ulong outlineBytes = key?.Bytes ?? 0UL;
+                ulong outlineBytes = outline
+                    .Where(x => string.Equals(x.Name, userName, StringComparison.Ordinal))
+                    .Aggregate(0UL, (sum, key) => sum + key.Bytes);
                 ulong limit = membership is { DataLimitInBytes: > 0 }
                     ? membership.DataLimitInBytes
                     : group.PerUserDataLimitInBytes;
@@ -477,7 +483,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .ToArrayAsync(cancellationToken);
         var keyIds = outlineKeyRows
             .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
-            .Where(x => x.KeyId > 0)
+            .Where(x => x.KeyId is >= 0)
+            .Select(x => (x.GroupId, KeyId: x.KeyId!.Value))
             .ToArray();
         var outlineUsageRows = await db.OutlineUsage.AsNoTracking()
             .Where(x => groupIds.Contains(x.GroupId))
@@ -536,7 +543,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .ToArrayAsync(cancellationToken);
         var parsed = keyIds
             .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
-            .Where(x => x.KeyId > 0)
+            .Where(x => x.KeyId is >= 0)
+            .Select(x => (x.GroupId, KeyId: x.KeyId!.Value))
             .ToArray();
         var outlineBytes = (await db.OutlineUsage.AsNoTracking()
             .Where(x => groups.Contains(x.GroupId))
@@ -743,7 +751,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .Select(x => new SsmUserTraffic(names[x.Key], x.Key.UserId, x.Value))];
     }
 
-    private static int ParseKeyId(string id) => int.TryParse(id, out int value) ? value : 0;
+    private static int? ParseKeyId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
 
     private sealed record GroupSampleRow(
         string GroupName,

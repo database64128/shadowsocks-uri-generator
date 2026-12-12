@@ -597,7 +597,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             group.SsmApiVersion = info.ApiVersion;
         }
 
-        var serverNames = data.Users.Select(x => x.Username).ToArray();
+        var serverNames = data.Users.Select(x => x.Username)
+            .Concat(data.Stats?.Users.Select(x => x.Username) ?? [])
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var knownUsers = await db.Users.AsNoTracking()
             .Where(x => serverNames.Contains(x.Name))
             .ToDictionaryAsync(x => x.Name, x => x.Id, cancellationToken);
@@ -635,7 +638,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             Users = [.. stats.Users.Select(userStats => new SsmUserTrafficSampleRecord
             {
                 UserName = userStats.Username,
-                UserId = knownUsers.GetValueOrDefault(userStats.Username),
+                UserId = knownUsers.TryGetValue(userStats.Username, out int userId) ? userId : null,
                 DownlinkPackets = userStats.DownlinkPackets,
                 DownlinkBytes = userStats.DownlinkBytes,
                 UplinkPackets = userStats.UplinkPackets,
