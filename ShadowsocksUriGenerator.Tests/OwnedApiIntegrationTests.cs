@@ -264,8 +264,11 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
                     await Assert.That(json.RootElement.GetProperty("totals").GetProperty("downlinkBytes").GetUInt64()).IsEqualTo(100UL);
                     await Assert.That(json.RootElement.GetProperty("totals").GetProperty("uplinkBytes").GetUInt64()).IsEqualTo(20UL);
+                    // The server's JsonOptions ignore read-only properties; totalBytes must still be serialized.
+                    await Assert.That(json.RootElement.GetProperty("totals").GetProperty("totalBytes").GetUInt64()).IsEqualTo(120UL);
                     await Assert.That(json.RootElement.GetProperty("outlineBytes").GetUInt64()).IsEqualTo(123UL);
                     await Assert.That(json.RootElement.GetProperty("users")[0].GetProperty("userName").GetString()).IsEqualTo("bob");
+                    await Assert.That(json.RootElement.GetProperty("users")[0].GetProperty("counters").GetProperty("totalBytes").GetUInt64()).IsEqualTo(120UL);
                 }
                 using (var traffic = await Send(client, HttpMethod.Get, $"{alphaPath}/traffic?from=2026-01-15T11:59:59&to=2026-01-15T12:00:00", aliceToken, true, null, timeout.Token))
                 {

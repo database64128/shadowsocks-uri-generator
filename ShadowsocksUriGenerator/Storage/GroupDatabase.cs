@@ -287,12 +287,12 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             .Where(x => x.GroupId == groupRecord.Id)
             .ToDictionaryAsync(x => x.KeyId, x => x.Bytes, cancellationToken);
         var outlineByName = keys
-            .Select(x => (x.Name, Parsed: int.TryParse(x.Id, out int keyId), KeyId: int.TryParse(x.Id, out int id) ? id : 0))
-            .Where(x => x.Parsed)
+            .Select(x => (x.Name, KeyId: TrafficDatabase.ParseKeyId(x.Id)))
+            .Where(x => x.KeyId.HasValue)
             .GroupBy(x => x.Name, StringComparer.Ordinal)
             .ToDictionary(
                 x => x.Key,
-                x => x.Aggregate(0UL, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId)),
+                x => x.Aggregate(0UL, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId!.Value)),
                 StringComparer.Ordinal);
         return [.. memberships.Select(membership =>
         {

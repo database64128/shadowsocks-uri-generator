@@ -751,7 +751,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .Select(x => new SsmUserTraffic(names[x.Key], x.Key.UserId, x.Value))];
     }
 
-    private static int? ParseKeyId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
+    /// <summary>Parses an Outline access key ID. Outline IDs are unsigned decimal integers; anything else has no usage.</summary>
+    internal static int? ParseKeyId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
 
     private sealed record GroupSampleRow(
         string GroupName,
