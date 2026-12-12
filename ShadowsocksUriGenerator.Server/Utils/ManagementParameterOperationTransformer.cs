@@ -1,16 +1,16 @@
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
-using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace ShadowsocksUriGenerator.Server.Utils;
 
 /// <summary>Adds precise descriptions to management path and query parameters.</summary>
-public sealed class ManagementParameterOperationFilter : IOperationFilter
+public sealed class ManagementParameterOperationTransformer : IOpenApiOperationTransformer
 {
-    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    public Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
     {
-        string? path = context.ApiDescription.RelativePath;
+        string? path = context.Description.RelativePath;
         if (path is null || !path.StartsWith("manage/v1", StringComparison.Ordinal))
-            return;
+            return Task.CompletedTask;
         foreach (var parameter in operation.Parameters ?? [])
         {
             parameter.Description = parameter.Name switch
@@ -23,5 +23,6 @@ public sealed class ManagementParameterOperationFilter : IOperationFilter
                 _ => parameter.Description,
             };
         }
+        return Task.CompletedTask;
     }
 }

@@ -182,7 +182,7 @@ internal static class NewDatabaseWriter
         StorageContext db,
         int groupId,
         LegacySsmStats stats,
-        IReadOnlyDictionary<string, int> userIdsByName)
+        Dictionary<string, int> userIdsByName)
     {
         var sample = new SsmTrafficSampleRecord
         {
@@ -199,7 +199,7 @@ internal static class NewDatabaseWriter
             sample.Users.Add(new SsmUserTrafficSampleRecord
             {
                 UserName = userName,
-                UserId = userIdsByName.GetValueOrDefault(userName),
+                UserId = userIdsByName.TryGetValue(userName, out int userId) ? userId : null,
                 DownlinkPackets = userStats.DownlinkPackets,
                 DownlinkBytes = userStats.DownlinkBytes,
                 UplinkPackets = userStats.UplinkPackets,

@@ -147,7 +147,7 @@ public class ScheduledTaskTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 

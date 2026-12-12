@@ -49,7 +49,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -214,7 +214,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -254,7 +254,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -272,7 +272,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -336,7 +336,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -372,7 +372,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -403,7 +403,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -422,7 +422,7 @@ public class CliSettingsTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 

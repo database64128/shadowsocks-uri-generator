@@ -153,6 +153,10 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var results = new List<AdminUserMutation>(userNames.Count);
         var batchNames = new HashSet<string>(StringComparer.Ordinal);
+        int[] publicGroupIds = await db.Groups
+            .Where(x => x.IsPublic)
+            .Select(x => x.Id)
+            .ToArrayAsync(cancellationToken);
         foreach (string name in userNames)
         {
             if (!ResourceNames.IsValidName(name))
@@ -167,6 +171,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             }
             int id = await AllocateUserIdAsync(db, cancellationToken);
             db.Users.Add(new UserRecord { Name = name, Id = id, DeliverySecret = NewDeliverySecret() });
+            foreach (int groupId in publicGroupIds)
+                db.Memberships.Add(new MembershipRecord { UserName = name, GroupId = groupId });
             results.Add(new(name, true));
         }
         if (results.Any(x => x.Changed))
@@ -193,6 +199,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await db.Users.Where(x => x.Name == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await db.Memberships.Where(x => x.UserName == oldName)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.UserName, newName), cancellationToken);
+        await db.SsmUserTrafficSamples.Where(x => x.UserName == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.UserName, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -254,12 +262,14 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
 
         var query = db.Memberships.Where(x => x.UserName == userName);
         int[] requestedIds = [];
+        var requestedGroups = Array.Empty<(string Name, int Id, bool IsPublic)>();
         if (!allGroups)
         {
-            requestedIds = await db.Groups.AsNoTracking()
+            requestedGroups = await db.Groups.AsNoTracking()
                 .Where(x => groups.Contains(x.Name))
-                .Select(x => x.Id)
+                .Select(x => new ValueTuple<string, int, bool>(x.Name, x.Id, x.IsPublic))
                 .ToArrayAsync(cancellationToken);
+            requestedIds = [.. requestedGroups.Select(x => x.Id)];
             query = query.Where(x => requestedIds.Contains(x.GroupId));
         }
         var memberships = await query.ToArrayAsync(cancellationToken);
@@ -273,15 +283,24 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         }
         else
         {
-            var publicGroups = await db.Groups.AsNoTracking()
-                .Where(x => requestedIds.Contains(x.Id) && x.IsPublic)
-                .Select(x => x.Name)
-                .ToArrayAsync(cancellationToken);
-            if (publicGroups.Length != 0)
-                return [.. groups.Select(g => new AdminMembershipMutation(userName, g, publicGroups.Contains(g, StringComparer.Ordinal) ? AdminMutationStatus.PublicGroup : AdminMutationStatus.Success, false))];
+            memberships = [.. memberships.Where(x => !requestedGroups.Any(g => g.Id == x.GroupId && g.IsPublic))];
         }
         if (memberships.Length == 0)
-            return allGroups ? [] : [new(userName, "*", AdminMutationStatus.NotMember, false)];
+        {
+            if (allGroups)
+                return [];
+            return [.. groups.Distinct(StringComparer.Ordinal).Select(name =>
+            {
+                var (Name, Id, IsPublic) = requestedGroups.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
+                return Name is null
+                    ? new AdminMembershipMutation(userName, name, AdminMutationStatus.NotFound, false)
+                    : new AdminMembershipMutation(
+                        userName,
+                        name,
+                        IsPublic ? AdminMutationStatus.PublicGroup : AdminMutationStatus.NotMember,
+                        false);
+            })];
+        }
         int[] removedIds = [.. memberships.Select(x => x.GroupId).Distinct()];
         var namesById = await db.Groups.AsNoTracking()
             .Where(x => removedIds.Contains(x.Id))
@@ -291,7 +310,18 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return [.. memberships.Select(x => new AdminMembershipMutation(userName, namesById.GetValueOrDefault(x.GroupId) ?? "", AdminMutationStatus.Success, true))];
+        if (allGroups)
+            return [.. memberships.Select(x => new AdminMembershipMutation(userName, namesById.GetValueOrDefault(x.GroupId) ?? "", AdminMutationStatus.Success, true))];
+        return [.. groups.Distinct(StringComparer.Ordinal).Select(name =>
+        {
+            var (Name, Id, IsPublic) = requestedGroups.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
+            if (Name is null)
+                return new AdminMembershipMutation(userName, name, AdminMutationStatus.NotFound, false);
+            if (IsPublic)
+                return new AdminMembershipMutation(userName, name, AdminMutationStatus.PublicGroup, false);
+            bool removed = memberships.Any(x => x.GroupId == Id);
+            return new AdminMembershipMutation(userName, name, removed ? AdminMutationStatus.Success : AdminMutationStatus.NotMember, removed);
+        })];
     }
 
     public async Task<AdminMembershipMutation> SetCredentialAsync(string userName, string groupName, string method, string password, CancellationToken cancellationToken = default)

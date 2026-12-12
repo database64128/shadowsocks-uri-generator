@@ -271,20 +271,20 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         if (samples.Length == 0)
             return new(groupName, range, TrafficCounters.Zero, [], 0);
 
-        long[] sampleIds = [.. samples.Select(x => x.Id)];
-        var userRows = await db.SsmUserTrafficSamples.AsNoTracking()
-            .Where(x => sampleIds.Contains(x.SampleId))
-            .Select(x => new
-            {
-                x.UserName,
-                x.UserId,
-                x.DownlinkPackets,
-                x.DownlinkBytes,
-                x.UplinkPackets,
-                x.UplinkBytes,
-                x.TcpSessions,
-                x.UdpSessions,
-            })
+        var sampleIdsQuery = sampleQuery.Select(x => new { x.Id });
+        var userRows = await (from user in db.SsmUserTrafficSamples.AsNoTracking()
+                              join sample in sampleIdsQuery on user.SampleId equals sample.Id
+                              select new
+                              {
+                                  user.UserName,
+                                  user.UserId,
+                                  user.DownlinkPackets,
+                                  user.DownlinkBytes,
+                                  user.UplinkPackets,
+                                  user.UplinkBytes,
+                                  user.TcpSessions,
+                                  user.UdpSessions,
+                              })
             .ToArrayAsync(cancellationToken);
 
         TrafficCounters totals = TrafficCounters.Zero;

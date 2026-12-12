@@ -60,7 +60,7 @@ public class OwnedApiIntegrationTests
                         throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr}");
                     try
                     {
-                        using var response = await client.GetAsync("/swagger/v1/swagger.json", timeout.Token);
+                        using var response = await client.GetAsync("/openapi/v1.json", timeout.Token);
                         response.EnsureSuccessStatusCode();
                         using var swagger = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
                         var operation = swagger.RootElement.GetProperty("paths").GetProperty("/manage/v1/groups").GetProperty("post");
@@ -360,7 +360,7 @@ public class OwnedApiIntegrationTests
         {
             try
             {
-                Directory.Delete(directory, recursive: true);
+                TestDirectory.Delete(directory, recursive: true);
                 return;
             }
             catch (IOException) when (attempt < 20)

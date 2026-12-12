@@ -789,6 +789,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         if (serverMethod is not null)
             group.SsmServerMethod = serverMethod;
+        else if (group.SsmServerMethod is null)
+            return OwnedResourceResult.InvalidInput;
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);

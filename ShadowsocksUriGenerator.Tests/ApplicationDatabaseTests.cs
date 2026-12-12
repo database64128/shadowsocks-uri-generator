@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -24,7 +24,7 @@ public class ApplicationDatabaseTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestDirectory.Delete(root, recursive: true);
         }
     }
 
@@ -45,7 +45,7 @@ public class ApplicationDatabaseTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestDirectory.Delete(root, recursive: true);
         }
     }
 
@@ -63,7 +63,30 @@ public class ApplicationDatabaseTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task OpensConfiguredDatabasePathBesideLegacyDataDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-path-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var databaseDirectory = Path.Combine(root, "db");
+            Directory.CreateDirectory(databaseDirectory);
+            var path = Path.Combine(databaseDirectory, "custom.db");
+
+            var store = await ApplicationDatabase.OpenAsync(path, root);
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+
+            await Assert.That(File.Exists(path)).IsTrue();
+            await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
         }
     }
 
@@ -98,7 +121,7 @@ public class ApplicationDatabaseTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestDirectory.Delete(root, recursive: true);
         }
     }
 
@@ -119,7 +142,7 @@ public class ApplicationDatabaseTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestDirectory.Delete(root, recursive: true);
         }
     }
 }

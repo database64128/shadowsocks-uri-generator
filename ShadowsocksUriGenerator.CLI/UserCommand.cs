@@ -68,12 +68,13 @@ namespace ShadowsocksUriGenerator.CLI
             }
 
             int nameFieldWidth = users.Max(x => x.Name.Length) is int maxNameLength && maxNameLength > 4 ? maxNameLength + 2 : 6;
-            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
-            Console.WriteLine($"|{"User".PadRight(nameFieldWidth)}|{"ID",8}|{"Delivery Secret",44}|{"Associated Groups",18}|");
-            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
+            int[] widths = [nameFieldWidth, 10, 46, 20];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "ID", "Delivery Secret", "Associated Groups"]);
+            Console.Out.WriteTableBorder(widths);
             foreach (var user in users)
-                Console.WriteLine($"|{user.Name.PadRight(nameFieldWidth)}|{user.Id,8}|{user.DeliverySecret,44}|{user.MembershipCount,18}|");
-            Console.Out.WriteTableBorder(nameFieldWidth, 8, 44, 18);
+                Console.Out.WriteTableRow(widths, [user.Name, user.Id.ToString(), user.DeliverySecret, user.MembershipCount.ToString()]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -219,12 +220,13 @@ namespace ShadowsocksUriGenerator.CLI
             int groupFieldWidth = credentials.Max(x => x.GroupName.Length) is int maxGroup && maxGroup > 5 ? maxGroup + 2 : 7;
             int methodFieldWidth = credentials.Max(x => x.Method.Length) is int maxMethod && maxMethod > 6 ? maxMethod + 2 : 8;
             int passwordFieldWidth = credentials.Max(x => x.Password.Length) is int maxPassword && maxPassword > 8 ? maxPassword + 2 : 10;
-            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
-            Console.WriteLine($"|{"User".PadRight(usernameFieldWidth)}|{"Group".PadRight(groupFieldWidth)}|{"Method".PadRight(methodFieldWidth)}|{"Password".PadRight(passwordFieldWidth)}|");
-            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
+            int[] widths = [usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "Group", "Method", "Password"]);
+            Console.Out.WriteTableBorder(widths);
             foreach (var credential in credentials)
-                Console.WriteLine($"|{credential.UserName.PadRight(usernameFieldWidth)}|{credential.GroupName.PadRight(groupFieldWidth)}|{credential.Method.PadRight(methodFieldWidth)}|{credential.Password.PadRight(passwordFieldWidth)}|");
-            Console.Out.WriteTableBorder(usernameFieldWidth, groupFieldWidth, methodFieldWidth, passwordFieldWidth);
+                Console.Out.WriteTableRow(widths, [credential.UserName, credential.GroupName, credential.Method, credential.Password]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -294,24 +296,41 @@ namespace ShadowsocksUriGenerator.CLI
 
             if (records.Count == 0)
                 return 0;
-            if (records.All(x => x.BytesRemaining == 0UL))
+            var rows = records.Select(record => (
+                record.Group,
+                Total: InteractionHelper.HumanReadableDataString1024(record.TotalBytes),
+                Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
+                Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
+                Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
+            bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
+            int[] widths = showRemaining
+                ? [
+                    nameFieldWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                    ConsoleHelper.MeasureTableColumn("Data Remaining", rows.Select(x => x.Remaining)),
+                ]
+                : [
+                    nameFieldWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(
+                widths,
+                showRemaining ? ["Group", "Total", "Download", "Upload", "Data Remaining"] : ["Group", "Total", "Download", "Upload"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (Group, Total, Download, Upload, Remaining) in rows)
             {
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
-                foreach (var record in records)
-                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11);
+                Console.Out.WriteTableRow(
+                    widths,
+                    showRemaining
+                        ? [Group, Total, Download, Upload, Remaining]
+                        : [Group, Total, Download, Upload]);
             }
-            else
-            {
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
-                Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|{"Data Remaining",16}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
-                foreach (var record in records)
-                    Console.WriteLine($"|{record.Group.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                Console.Out.WriteTableBorder(nameFieldWidth, 11, 11, 11, 16);
-            }
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -333,12 +352,19 @@ namespace ShadowsocksUriGenerator.CLI
             if (customLimits.Length == 0)
                 return 0;
             int nameFieldWidth = customLimits.Max(x => x.GroupName.Length) is int maxName && maxName > 5 ? maxName + 2 : 7;
-            Console.Out.WriteTableBorder(nameFieldWidth, 19);
-            Console.WriteLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            Console.Out.WriteTableBorder(nameFieldWidth, 19);
-            foreach (var membership in customLimits)
-                Console.WriteLine($"|{membership.GroupName.PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(membership.DataLimitInBytes),19}|");
-            Console.Out.WriteTableBorder(nameFieldWidth, 19);
+            var rows = customLimits.Select(membership => (
+                membership.GroupName,
+                Limit: InteractionHelper.HumanReadableDataString1024(membership.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                nameFieldWidth,
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["Group", "Custom Data Limit"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (GroupName, Limit) in rows)
+                Console.Out.WriteTableRow(widths, [GroupName, Limit]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 

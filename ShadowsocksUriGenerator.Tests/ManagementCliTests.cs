@@ -1,4 +1,4 @@
-﻿using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -64,7 +64,7 @@ public class ManagementCliTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -109,7 +109,7 @@ public class ManagementCliTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 

@@ -56,7 +56,7 @@ public class MinimalApiIntegrationTests
                     throw new InvalidOperationException($"API server exited with code {process.ExitCode}.");
                 try
                 {
-                    startupResponse = await client.GetAsync("/swagger/v1/swagger.json", timeout.Token);
+                    startupResponse = await client.GetAsync("/openapi/v1.json", timeout.Token);
                 }
                 catch (HttpRequestException) when (!timeout.IsCancellationRequested)
                 {
@@ -150,7 +150,7 @@ public class MinimalApiIntegrationTests
             var redocHtml = await redoc.Content.ReadAsStringAsync(timeout.Token);
             await Assert.That(redocHtml).Contains("redoc");
             var redocScript = await client.GetStringAsync("/api-docs/index.js", timeout.Token);
-            await Assert.That(redocScript).Contains("../swagger/v1/swagger.json");
+            await Assert.That(redocScript).Contains("/openapi/v1.json");
             using var swaggerUi = await client.GetAsync("/swagger/", timeout.Token);
             await Assert.That(swaggerUi.StatusCode).IsEqualTo(HttpStatusCode.OK);
             using var ooc = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{alice!.DeliverySecret}", timeout.Token));
@@ -241,13 +241,14 @@ public class MinimalApiIntegrationTests
             await process.WaitForExitAsync();
             await Task.WhenAll(stdout, stderr);
             process.Dispose();
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
 
         var logs = await stdout + await stderr;
         await Assert.That(logs.Contains($"alice (user ID {alice!.Id}) retrieved online config", StringComparison.Ordinal)).IsTrue();
         await Assert.That(logs.Contains(alice!.DeliverySecret, StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("No action descriptors found", StringComparison.Ordinal)).IsFalse();
     }
 
     private static async Task<string> CaptureOutputAsync(StreamReader reader, TaskCompletionSource queryLogged)

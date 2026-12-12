@@ -64,10 +64,13 @@ $ systemctl --user enable --now ss-uri-gen-server.service
 The shipped `appsettings.json` starts with scheduled tasks disabled, no trusted
 management proxies, and the Telegram webhook disabled (empty URL). Set these
 options for your deployment as described below. `appsettings.systemd.json`
-selects the systemd logging format.
+selects the systemd logging format. The SQLite database path is configured by
+`Storage:DatabasePath` (default: `data.db`); relative paths resolve against the
+server content root. The server creates the database when the file does not
+exist and no legacy JSON files are present beside it.
 
 API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
-(ReDoc); the OpenAPI document is at `/swagger/v1/swagger.json`. When using a
+(ReDoc); the OpenAPI document is at `/openapi/v1.json`. When using a
 reverse-proxy prefix, expose these routes under that prefix too.
 
 To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
@@ -227,8 +230,9 @@ chat associations. EF Core does not support Native AOT or trimming for these
 executables.
 
 Place the migrated `data.db` in the working directory shared by the server and
-CLIs. Check the working directory before starting any executable: an empty
-unrelated directory creates a separate empty database. The server, webhook bot,
+CLIs, or point the server at it with `Storage:DatabasePath`. Check the working
+directory before starting any executable: an empty unrelated directory creates
+a separate empty database. The server, webhook bot,
 scheduled worker, and optional separate long-polling bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
 processes stopped to prevent divergent data. If legacy JSON exists without
 `data.db`, applications refuse to start rather than silently creating an empty

@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
@@ -185,7 +185,7 @@ public class RegistrationWorkflowIntegrationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -270,7 +270,7 @@ public class RegistrationWorkflowIntegrationTests
                 throw new InvalidOperationException($"Server exited with code {process.ExitCode}: {await stderr.WaitAsync(cancellationToken)}");
             try
             {
-                var response = await client.GetAsync("/swagger/v1/swagger.json", cancellationToken);
+                var response = await client.GetAsync("/openapi/v1.json", cancellationToken);
                 response.EnsureSuccessStatusCode();
                 return response;
             }

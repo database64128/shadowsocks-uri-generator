@@ -19,12 +19,13 @@ public static class ScheduledUpdateRunner
             return false;
         }
 
+        bool success = true;
         if (settings.ServicePullFromServers)
         {
             try
             {
                 var report = await database.SyncAllAsync(pull: true, cancellationToken);
-                LogFailures(report, logger);
+                success &= LogFailures(report, logger);
                 logger.LogInformation("Pulled from servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -33,6 +34,7 @@ public static class ScheduledUpdateRunner
             }
             catch (Exception ex)
             {
+                success = false;
                 logger.LogError(ex, "Failed to pull from servers.");
             }
         }
@@ -41,7 +43,7 @@ public static class ScheduledUpdateRunner
             try
             {
                 var report = await database.SyncAllAsync(pull: false, cancellationToken);
-                LogFailures(report, logger);
+                success &= LogFailures(report, logger);
                 logger.LogInformation("Deployed to servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -50,17 +52,19 @@ public static class ScheduledUpdateRunner
             }
             catch (Exception ex)
             {
+                success = false;
                 logger.LogError(ex, "Failed to deploy to servers.");
             }
         }
-        return true;
+        return success;
     }
 
-    private static void LogFailures(GroupSyncReport report, ILogger logger)
+    private static bool LogFailures(GroupSyncReport report, ILogger logger)
     {
         if (report.Errors is not { Count: > 0 } errors)
-            return;
+            return true;
         foreach (var (group, message) in errors)
             logger.LogError("Group {Group} synchronization failed: {Message}", group, message);
+        return false;
     }
 }

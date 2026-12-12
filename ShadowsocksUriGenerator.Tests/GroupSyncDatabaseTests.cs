@@ -50,7 +50,7 @@ public class GroupSyncDatabaseTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 }

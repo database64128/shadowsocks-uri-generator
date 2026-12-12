@@ -158,6 +158,8 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         if (node is null)
             return new(group, name, NodeMutationStatus.NodeNotFound);
         int groupId = node.GroupId;
+        if (port is < 0 or > 65535)
+            return new(group, name, NodeMutationStatus.InvalidInput);
         if (!string.IsNullOrEmpty(host))
             node.Host = host;
         if (port > 0)
@@ -191,12 +193,18 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk));
         else
         {
-            foreach (string tag in removeTags)
-                db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.Ordinal)));
+            var removeTagSet = removeTags.ToHashSet(StringComparer.Ordinal);
+            db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk && removeTagSet.Contains(x.Value)));
+            var existingTags = values.Where(x => !x.IsIdentityPsk && !removeTagSet.Contains(x.Value))
+                .Select(x => x.Value)
+                .ToHashSet(StringComparer.Ordinal);
             int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
-            foreach (string tag in addTags)
-                if (!values.Any(x => !x.IsIdentityPsk && string.Equals(x.Value, tag, StringComparison.Ordinal)))
-                    db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = name, Position = position++, Value = tag });
+            foreach (string tag in addTags.Distinct(StringComparer.Ordinal))
+            {
+                if (!existingTags.Add(tag))
+                    continue;
+                db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = name, Position = position++, Value = tag });
+            }
         }
         if (clearIPSKs)
             db.NodeValues.RemoveRange(values.Where(x => x.IsIdentityPsk));

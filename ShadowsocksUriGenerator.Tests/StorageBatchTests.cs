@@ -24,6 +24,23 @@ public class StorageBatchTests
     }
 
     [Test]
+    public async Task PublicGroupMembershipMaterializedForAdminAddedUser()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        var groups = new GroupDatabase(store.Options);
+        await groups.AddAsync(["public"], null, true, null, null);
+
+        var results = await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+
+        await Assert.That(results.Single().Changed).IsTrue();
+        await Assert.That(await store.ReadAsync(db => db.Memberships.AsNoTracking()
+            .CountAsync(x => x.UserName == "alice" && x.GroupId == 1))).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task GroupAddRejectsDuplicateNamesWithinOneBatch()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

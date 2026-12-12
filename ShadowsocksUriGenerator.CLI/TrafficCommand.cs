@@ -37,12 +37,42 @@ internal static class TrafficCommand
             return 0;
 
         int nameWidth = Math.Max(4, ssm.Users.Max(x => x.UserName.Length)) + 2;
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 11, 11, 9, 9);
-        Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|{"Down Pkts",11}|{"Up Pkts",11}|{"TCP",9}|{"UDP",9}|");
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 11, 11, 9, 9);
-        foreach (var user in ssm.Users)
-            Console.WriteLine($"|{user.UserName.PadRight(nameWidth)}|{Bytes(user.Counters.TotalBytes),11}|{Bytes(user.Counters.DownlinkBytes),11}|{Bytes(user.Counters.UplinkBytes),11}|{user.Counters.DownlinkPackets,11}|{user.Counters.UplinkPackets,11}|{user.Counters.TcpSessions,9}|{user.Counters.UdpSessions,9}|");
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 11, 11, 9, 9);
+        var rows = ssm.Users.Select(user => (
+            user.UserName,
+            Total: Bytes(user.Counters.TotalBytes),
+            Download: Bytes(user.Counters.DownlinkBytes),
+            Upload: Bytes(user.Counters.UplinkBytes),
+            DownPackets: user.Counters.DownlinkPackets.ToString(),
+            UpPackets: user.Counters.UplinkPackets.ToString(),
+            Tcp: user.Counters.TcpSessions.ToString(),
+            Udp: user.Counters.UdpSessions.ToString())).ToArray();
+        int[] widths = [
+            nameWidth,
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+            ConsoleHelper.MeasureTableColumn("Down Pkts", rows.Select(x => x.DownPackets)),
+            ConsoleHelper.MeasureTableColumn("Up Pkts", rows.Select(x => x.UpPackets)),
+            ConsoleHelper.MeasureTableColumn("TCP", rows.Select(x => x.Tcp)),
+            ConsoleHelper.MeasureTableColumn("UDP", rows.Select(x => x.Udp)),
+        ];
+        Console.Out.WriteTableBorder(widths);
+        Console.Out.WriteTableRow(widths, ["User", "Total", "Download", "Upload", "Down Pkts", "Up Pkts", "TCP", "UDP"]);
+        Console.Out.WriteTableBorder(widths);
+        foreach (var (UserName, Total, Download, Upload, DownPackets, UpPackets, Tcp, Udp) in rows)
+        {
+            Console.Out.WriteTableRow(widths, [
+                UserName,
+                Total,
+                Download,
+                Upload,
+                DownPackets,
+                UpPackets,
+                Tcp,
+                Udp,
+            ]);
+        }
+        Console.Out.WriteTableBorder(widths);
         return 0;
     }
 
@@ -98,14 +128,23 @@ internal static class TrafficCommand
             return 0;
 
         int nameWidth = Math.Max(5, ssm.Max(x => x.Group.Length)) + 2;
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
-        Console.WriteLine($"|{"Group".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
-        foreach (var row in ssm)
-        {
-            Console.WriteLine($"|{row.Group.PadRight(nameWidth)}|{Bytes(row.Counters.TotalBytes),11}|{Bytes(row.Counters.DownlinkBytes),11}|{Bytes(row.Counters.UplinkBytes),11}|");
-        }
-        Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
+        var rows = ssm.Select(row => (
+            row.Group,
+            Total: Bytes(row.Counters.TotalBytes),
+            Download: Bytes(row.Counters.DownlinkBytes),
+            Upload: Bytes(row.Counters.UplinkBytes))).ToArray();
+        int[] widths = [
+            nameWidth,
+            ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+            ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+            ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+        ];
+        Console.Out.WriteTableBorder(widths);
+        Console.Out.WriteTableRow(widths, ["Group", "Total", "Download", "Upload"]);
+        Console.Out.WriteTableBorder(widths);
+        foreach (var (Group, Total, Download, Upload) in rows)
+            Console.Out.WriteTableRow(widths, [Group, Total, Download, Upload]);
+        Console.Out.WriteTableBorder(widths);
         return 0;
     }
 

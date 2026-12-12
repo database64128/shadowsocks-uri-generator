@@ -1,6 +1,5 @@
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
-using System.Text;
 
 namespace ShadowsocksUriGenerator.CLI
 {
@@ -115,31 +114,42 @@ namespace ShadowsocksUriGenerator.CLI
 
         private static void PrintRows(IEnumerable<UsageRow> rows, int nameWidth, string heading)
         {
-            var records = rows.ToArray();
-            bool showRemaining = records.Any(x => x.BytesRemaining != 0UL);
-            int[] widths = showRemaining ? [nameWidth, 13, 13, 13, 18] : [nameWidth, 13, 13, 13];
-            bool[] rightAligned = showRemaining ? [false, true, true, true, true] : [false, true, true, true];
+            var records = rows.Select(record => (
+                record.Name,
+                Total: Format(record.BytesUsed),
+                Download: Format(record.BytesDownlink),
+                Upload: Format(record.BytesUplink),
+                Remaining: Format(record.BytesRemaining))).ToArray();
+            bool showRemaining = records.Any(x => x.Remaining.Length != 0);
+            int[] widths = showRemaining
+                ? [
+                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", records.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", records.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", records.Select(x => x.Upload)),
+                    ConsoleHelper.MeasureTableColumn("Remaining", records.Select(x => x.Remaining)),
+                ]
+                : [
+                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", records.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", records.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", records.Select(x => x.Upload)),
+                ];
 
-            var builder = new StringBuilder();
-            TableFormatting.WriteBorder(builder, widths);
-            TableFormatting.AppendRow(
-                builder,
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(
                 widths,
-                rightAligned,
                 showRemaining ? [heading, "Total", "Download", "Upload", "Remaining"] : [heading, "Total", "Download", "Upload"]);
-            TableFormatting.WriteBorder(builder, widths);
-            foreach (var record in records)
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (Name, Total, Download, Upload, Remaining) in records)
             {
-                TableFormatting.AppendRow(
-                    builder,
+                Console.Out.WriteTableRow(
                     widths,
-                    rightAligned,
                     showRemaining
-                        ? [record.Name, Format(record.BytesUsed), Format(record.BytesDownlink), Format(record.BytesUplink), Format(record.BytesRemaining)]
-                        : [record.Name, Format(record.BytesUsed), Format(record.BytesDownlink), Format(record.BytesUplink)]);
+                        ? [Name, Total, Download, Upload, Remaining]
+                        : [Name, Total, Download, Upload]);
             }
-            TableFormatting.WriteBorder(builder, widths);
-            Console.Write(builder.ToString());
+            Console.Out.WriteTableBorder(widths);
         }
 
         private static string Format(ulong bytes) => bytes != 0UL

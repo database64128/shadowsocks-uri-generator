@@ -154,12 +154,20 @@ namespace ShadowsocksUriGenerator.CLI
             }
             int nameWidth = Math.Max(5, groups.Max(x => x.Name.Length)) + 2;
             int ownerWidth = Math.Max(5, groups.Max(x => x.Owner.Length)) + 2;
-            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
-            Console.WriteLine($"|{"Group".PadRight(nameWidth)}|{"Members",8}|{"Owner".PadRight(ownerWidth)}|{"Type",6}|{"SSMv1",6}|{"Outline",7}|");
-            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
+            int[] widths = [nameWidth, 10, ownerWidth, 9, 8, 9];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["Group", "Members", "Owner", "Type", "SSMv1", "Outline"]);
+            Console.Out.WriteTableBorder(widths);
             foreach (var g in groups)
-                Console.WriteLine($"|{g.Name.PadRight(nameWidth)}|{g.MemberCount,8}|{g.Owner.PadRight(ownerWidth)}|{(g.IsPublic ? "public" : "private"),6}|{(g.HasSsmv1 ? "Yes" : "No"),6}|{(g.HasOutline ? "Yes" : "No"),7}|");
-            Console.Out.WriteTableBorder(nameWidth, 8, ownerWidth, 6, 6, 7);
+                Console.Out.WriteTableRow(widths, [
+                    g.Name,
+                    g.MemberCount.ToString(),
+                    g.Owner,
+                    g.IsPublic ? "public" : "private",
+                    g.HasSsmv1 ? "Yes" : "No",
+                    g.HasOutline ? "Yes" : "No",
+                ]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -216,12 +224,13 @@ namespace ShadowsocksUriGenerator.CLI
             int userWidth = Math.Max(4, members.Max(x => x.UserName.Length)) + 2;
             int methodWidth = Math.Max(6, members.Max(x => x.Method.Length)) + 2;
             int passwordWidth = Math.Max(8, members.Max(x => x.Password.Length)) + 2;
-            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
-            Console.WriteLine($"|{"User".PadRight(userWidth)}|{"Method".PadLeft(methodWidth)}|{"Password".PadLeft(passwordWidth)}|");
-            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
+            int[] widths = [userWidth, methodWidth, passwordWidth];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "Method", "Password"]);
+            Console.Out.WriteTableBorder(widths);
             foreach (var member in members)
-                Console.WriteLine($"|{member.UserName.PadRight(userWidth)}|{member.Method.PadLeft(methodWidth)}|{member.Password.PadLeft(passwordWidth)}|");
-            Console.Out.WriteTableBorder(userWidth, methodWidth, passwordWidth);
+                Console.Out.WriteTableRow(widths, [member.UserName, member.Method, member.Password]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -336,24 +345,41 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
             if (records.Count == 0)
                 return 0;
-            if (records.All(x => x.BytesRemaining == 0UL))
+            var rows = records.Select(record => (
+                record.UserName,
+                Total: InteractionHelper.HumanReadableDataString1024(record.TotalBytes),
+                Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
+                Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
+                Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
+            bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
+            int[] widths = showRemaining
+                ? [
+                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                    ConsoleHelper.MeasureTableColumn("Data Remaining", rows.Select(x => x.Remaining)),
+                ]
+                : [
+                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
+                    ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
+                    ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
+                ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(
+                widths,
+                showRemaining ? ["User", "Total", "Download", "Upload", "Data Remaining"] : ["User", "Total", "Download", "Upload"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (UserName, Total, Download, Upload, Remaining) in rows)
             {
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
-                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
-                foreach (var record in records)
-                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11);
+                Console.Out.WriteTableRow(
+                    widths,
+                    showRemaining
+                        ? [UserName, Total, Download, Upload, Remaining]
+                        : [UserName, Total, Download, Upload]);
             }
-            else
-            {
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
-                Console.WriteLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|{"Data Remaining",16}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
-                foreach (var record in records)
-                    Console.WriteLine($"|{record.UserName.PadRight(nameWidth)}|{InteractionHelper.HumanReadableDataString1024(record.TotalBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),11}|{InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),11}|{(record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty),16}|");
-                Console.Out.WriteTableBorder(nameWidth, 11, 11, 11, 16);
-            }
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
