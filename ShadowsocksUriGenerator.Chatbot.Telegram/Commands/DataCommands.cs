@@ -60,13 +60,21 @@ public static class DataCommands
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
         int nameWidth = Math.Max(7, records.Max(x => x.Group.Length) + 2);
+        int[] widths = [nameWidth, 13, 13, 13];
+        bool[] rightAligned = [false, true, true, true];
         builder.AppendLine("```");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
-        builder.AppendLine($"|{"Group".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        TableFormatting.WriteBorder(builder, widths);
+        TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Total", "Download", "Upload"]);
+        TableFormatting.WriteBorder(builder, widths);
         foreach (var (group, counters, _, total) in records)
-            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(group).PadRight(nameWidth)}|{FormatBytes(total),11}|{FormatBytes(counters.DownlinkBytes),11}|{FormatBytes(counters.UplinkBytes),11}|");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        {
+            TableFormatting.AppendRow(
+                builder,
+                widths,
+                rightAligned,
+                [ChatHelper.EscapeMarkdownV2CodeBlock(group), FormatBytes(total), FormatBytes(counters.DownlinkBytes), FormatBytes(counters.UplinkBytes)]);
+        }
+        TableFormatting.WriteBorder(builder, widths);
         builder.AppendLine("```");
         if (outlineBytes != 0UL)
             builder.AppendLine("Outline usage is included only in total bytes because Outline reports a single cumulative counter.");
@@ -92,7 +100,6 @@ public static class DataCommands
 
         var customLimits = await context.Database.GetUserCustomLimitsAsync(target.Name, cancellationToken);
         var builder = new StringBuilder();
-        using var writer = new StringWriter(builder);
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         if (target.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
@@ -102,13 +109,21 @@ public static class DataCommands
         if (customLimits.Length > 0)
         {
             var nameFieldWidth = Math.Max(7, customLimits.Max(x => x.Name.Length) + 2);
+            int[] widths = [nameFieldWidth, 19];
+            bool[] rightAligned = [false, true];
             builder.AppendLine("```");
-            writer.WriteTableBorder(nameFieldWidth, 19);
-            builder.AppendLine($"|{"Group".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            writer.WriteTableBorder(nameFieldWidth, 19);
+            TableFormatting.WriteBorder(builder, widths);
+            TableFormatting.AppendRow(builder, widths, rightAligned, ["Group", "Custom Data Limit"]);
+            TableFormatting.WriteBorder(builder, widths);
             foreach (var limit in customLimits)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes),19}|");
-            writer.WriteTableBorder(nameFieldWidth, 19);
+            {
+                TableFormatting.AppendRow(
+                    builder,
+                    widths,
+                    rightAligned,
+                    [ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name), InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes)]);
+            }
+            TableFormatting.WriteBorder(builder, widths);
             builder.AppendLine("```");
         }
 
@@ -172,13 +187,21 @@ public static class DataCommands
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
         int nameWidth = Math.Max(6, ssmGroup.Users.Max(x => x.UserName.Length) + 2);
+        int[] widths = [nameWidth, 13, 13, 13];
+        bool[] rightAligned = [false, true, true, true];
         builder.AppendLine("```");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
-        builder.AppendLine($"|{"User".PadRight(nameWidth)}|{"Total",11}|{"Download",11}|{"Upload",11}|");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        TableFormatting.WriteBorder(builder, widths);
+        TableFormatting.AppendRow(builder, widths, rightAligned, ["User", "Total", "Download", "Upload"]);
+        TableFormatting.WriteBorder(builder, widths);
         foreach (var record in ssmGroup.Users)
-            builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName).PadRight(nameWidth)}|{FormatBytes(record.Counters.TotalBytes),11}|{FormatBytes(record.Counters.DownlinkBytes),11}|{FormatBytes(record.Counters.UplinkBytes),11}|");
-        WriteTableBorder(builder, nameWidth, 11, 11, 11);
+        {
+            TableFormatting.AppendRow(
+                builder,
+                widths,
+                rightAligned,
+                [ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName), FormatBytes(record.Counters.TotalBytes), FormatBytes(record.Counters.DownlinkBytes), FormatBytes(record.Counters.UplinkBytes)]);
+        }
+        TableFormatting.WriteBorder(builder, widths);
         builder.AppendLine("```");
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
@@ -235,7 +258,6 @@ public static class DataCommands
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
 
         var builder = new StringBuilder();
-        using var writer = new StringWriter(builder);
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(limits.Group)}*");
         if (limits.DataLimitInBytes != 0UL)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.DataLimitInBytes))}*");
@@ -245,13 +267,21 @@ public static class DataCommands
         if (limits.CustomLimits.Count > 0)
         {
             var nameFieldWidth = Math.Max(6, limits.CustomLimits.Max(x => x.Name.Length) + 2);
+            int[] widths = [nameFieldWidth, 19];
+            bool[] rightAligned = [false, true];
             builder.AppendLine("```");
-            writer.WriteTableBorder(nameFieldWidth, 19);
-            builder.AppendLine($"|{"User".PadRight(nameFieldWidth)}|{"Custom Data Limit",19}|");
-            writer.WriteTableBorder(nameFieldWidth, 19);
+            TableFormatting.WriteBorder(builder, widths);
+            TableFormatting.AppendRow(builder, widths, rightAligned, ["User", "Custom Data Limit"]);
+            TableFormatting.WriteBorder(builder, widths);
             foreach (var limit in limits.CustomLimits)
-                builder.AppendLine($"|{ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name).PadRight(nameFieldWidth)}|{InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes),19}|");
-            writer.WriteTableBorder(nameFieldWidth, 19);
+            {
+                TableFormatting.AppendRow(
+                    builder,
+                    widths,
+                    rightAligned,
+                    [ChatHelper.EscapeMarkdownV2CodeBlock(limit.Name), InteractionHelper.HumanReadableDataString1024(limit.DataLimitInBytes)]);
+            }
+            TableFormatting.WriteBorder(builder, widths);
             builder.AppendLine("```");
         }
 
@@ -270,7 +300,12 @@ public static class DataCommands
         error = null;
         string? from = null;
         string? to = null;
-        foreach (string token in (argument ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        if (!CommandArguments.TryTokenize(argument, out var tokens, out var tokenError))
+        {
+            error = tokenError;
+            return false;
+        }
+        foreach (string token in tokens)
         {
             if (token.StartsWith("from=", StringComparison.Ordinal))
                 from = token["from=".Length..];
@@ -317,12 +352,4 @@ public static class DataCommands
 
     private static string FormatBytes(ulong bytes) =>
         ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
-
-    private static void WriteTableBorder(StringBuilder builder, params int[] widths)
-    {
-        builder.Append('|');
-        foreach (int width in widths)
-            builder.Append('-', width).Append('|');
-        builder.AppendLine();
-    }
 }

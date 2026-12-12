@@ -41,6 +41,11 @@ public class JsonMigrationIntegrationTests
             await Assert.That(group!.OwnerUserId).IsEqualTo(1);
             await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
+            await Assert.That(settings.ApiRequestConcurrency).IsEqualTo(32);
+            await Assert.That(settings.ServicePullFromServers).IsTrue();
+            await Assert.That(settings.ServiceDeployToServers).IsFalse();
+            await Assert.That(settings.OutlineServerApplyDefaultUserOnAssociation).IsTrue();
+            await Assert.That(settings.OutlineServerApplyDataLimitOnAssociation).IsTrue();
             await using (var context = new StorageContext(options))
             {
                 await Assert.That((await context.BotSettings.SingleAsync()).BotToken).IsEqualTo("test-token");
@@ -55,6 +60,52 @@ public class JsonMigrationIntegrationTests
             var linked = await telegram.GetLinkedUserAsync(123);
             await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
             await Assert.That(linked.Value!.DeliverySecret).IsEqualTo("user-id");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task OwnerReferenceErrorIdentifiesTheMigrationStageAndResource()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"OwnerUuid":"missing-user"}}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(1);
+            await Assert.That(output).Contains("Migration failed during resolving owner references");
+            await Assert.That(output).Contains("Nodes.json group \"alpha\" owner reference");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task SkipsTelegramAssociationsForUsersMissingFromLegacyUsersJson()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "data.db");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"), """{"Version":1,"BotToken":"test-token","ChatAssociations":{"123":"alice-id","999":"deleted-user-id"}}""");
+            var (exitCode, output) = await RunMigration(directory, database);
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(output).Contains("Telegram user 999");
+            await Assert.That(output).Contains("missing from Users.json");
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var associations = await store.ReadAsync(db => db.BotAssociations.AsNoTracking().ToArrayAsync());
+            await Assert.That(associations.Length).IsEqualTo(1);
+            await Assert.That(associations.Single().TelegramUserId).IsEqualTo(123);
         }
         finally
         {

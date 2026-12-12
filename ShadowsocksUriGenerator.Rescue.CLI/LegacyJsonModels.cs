@@ -11,7 +11,7 @@ namespace ShadowsocksUriGenerator.Rescue.CLI;
 
 internal sealed class LegacyUsersDocument
 {
-    public int Version { get; set; }
+    public int Version { get; set; } = 4;
     public int NextUserId { get; set; } = 1;
 
     [JsonPropertyName("Users")]
@@ -70,30 +70,39 @@ internal sealed class LegacyUsersDocument
             throw new InvalidDataException("Multiple users have the same legacy delivery secret.");
     }
 
-    public int ResolveUserId(string secret)
+    public int ResolveUserId(string secret, string reference)
     {
         var matches = Users.Values.Where(x => string.Equals(x.DeliverySecret, secret, StringComparison.Ordinal)).Take(2).ToArray();
         return matches.Length switch
         {
-            0 => throw new InvalidDataException("Legacy owner reference has no matching user."),
-            > 1 => throw new InvalidDataException("A legacy owner reference matches multiple users."),
+            0 => throw new InvalidDataException($"{reference}: no matching user in Users.json."),
+            > 1 => throw new InvalidDataException($"{reference}: matches multiple users in Users.json."),
             _ => matches[0].Id,
         };
     }
 
+    public bool TryResolveUserId(string secret, string reference, out int userId)
+    {
+        var matches = Users.Values.Where(x => string.Equals(x.DeliverySecret, secret, StringComparison.Ordinal)).Take(2).ToArray();
+        if (matches.Length > 1)
+            throw new InvalidDataException($"{reference}: matches multiple users in Users.json.");
+        userId = matches.Length == 1 ? matches[0].Id : 0;
+        return matches.Length == 1;
+    }
+
     public void ResolveOwnerReferences(LegacyNodesDocument nodes)
     {
-        foreach (var group in nodes.Groups.Values)
+        foreach (var (groupName, group) in nodes.Groups)
         {
             if (group.OwnerUuid is { } groupSecret)
             {
-                group.OwnerId = ResolveUserId(groupSecret);
+                group.OwnerId = ResolveUserId(groupSecret, $"Nodes.json group \"{groupName}\" owner reference");
                 group.OwnerUuid = null;
             }
-            foreach (var node in group.Nodes.Values)
+            foreach (var (nodeName, node) in group.Nodes)
                 if (node.OwnerUuid is { } nodeSecret)
                 {
-                    node.OwnerId = ResolveUserId(nodeSecret);
+                    node.OwnerId = ResolveUserId(nodeSecret, $"Nodes.json group \"{groupName}\" node \"{nodeName}\" owner reference");
                     node.OwnerUuid = null;
                 }
         }
@@ -131,7 +140,7 @@ internal sealed class LegacyMemberDocument
 
 internal sealed class LegacyNodesDocument
 {
-    public int Version { get; set; }
+    public int Version { get; set; } = 2;
     public Dictionary<string, LegacyGroupDocument> Groups { get; set; } = [];
 
     public void Update()

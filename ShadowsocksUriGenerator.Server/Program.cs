@@ -15,6 +15,9 @@ using System.Text.Json.Serialization;
 var builder = WebApplication.CreateBuilder(args);
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+// The server uses minimal APIs; MVC's action descriptor provider logs an informational
+// "No action descriptors found" message during Swagger setup even though routing is healthy.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Mvc.Infrastructure.DefaultActionDescriptorCollectionProvider", LogLevel.Warning);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
 var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
 builder.Services.AddHttpClient();
