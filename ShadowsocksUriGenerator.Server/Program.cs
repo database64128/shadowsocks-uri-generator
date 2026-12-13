@@ -1,7 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.Options;
-using Microsoft.OpenApi;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Utils;

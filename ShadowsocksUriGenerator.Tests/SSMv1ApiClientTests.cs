@@ -1,6 +1,6 @@
+using ShadowsocksUriGenerator.SSMv1;
 using System.Net;
 using System.Text;
-using ShadowsocksUriGenerator.SSMv1;
 
 namespace ShadowsocksUriGenerator.Tests;
 

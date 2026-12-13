@@ -1,5 +1,4 @@
 using ShadowsocksUriGenerator.Storage;
-using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Tests;
 
