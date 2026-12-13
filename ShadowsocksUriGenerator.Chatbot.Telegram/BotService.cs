@@ -33,11 +33,12 @@ public abstract partial class BotService : IHostedService
     public ChannelWriter<Update> UpdateWriter { get; }
 
     protected CancellationTokenSource? Cts { get; private set; }
+    private CancellationTokenSource? _drainCts;
     private Task? _handleUpdatesTask;
 
     public virtual Task StartAsync(CancellationToken cancellationToken) => StartBotAsync(cancellationToken);
 
-    protected async Task<(TelegramBotClient, CancellationTokenSource)> StartBotAsync(CancellationToken cancellationToken = default)
+    protected async Task<(TelegramBotClient Bot, UpdateHandler Handler)> InitializeBotAsync(CancellationToken cancellationToken = default)
     {
         BotConfig config;
 
@@ -116,10 +117,27 @@ public abstract partial class BotService : IHostedService
 
         LogStartedBot(me.Username, me.Id);
 
-        Cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _handleUpdatesTask = updateHandler.RunAsync(_updateReader, Cts.Token);
+        return (bot, updateHandler);
+    }
 
-        return (bot, Cts);
+    protected CancellationTokenSource BeginLifecycle()
+    {
+        Cts ??= new CancellationTokenSource();
+        return Cts;
+    }
+
+    protected void StartHandlingUpdates(UpdateHandler updateHandler)
+    {
+        _drainCts = new CancellationTokenSource();
+        _handleUpdatesTask = updateHandler.RunAsync(_updateReader, _drainCts.Token);
+    }
+
+    protected async Task<(TelegramBotClient, CancellationTokenSource)> StartBotAsync(CancellationToken cancellationToken = default)
+    {
+        var (bot, updateHandler) = await InitializeBotAsync(cancellationToken);
+        var cts = BeginLifecycle();
+        StartHandlingUpdates(updateHandler);
+        return (bot, cts);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Registered {CommandCount} bot commands for all chats")]
@@ -135,21 +153,45 @@ public abstract partial class BotService : IHostedService
 
     public virtual async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (Cts is null)
-        {
-            return;
-        }
+        // Reject new updates immediately so webhook callers receive 503 instead of 200 OK during shutdown.
+        UpdateWriter.TryComplete();
+
+        var lifecycleCts = Cts;
+        var drainCts = _drainCts;
+        var handleUpdatesTask = _handleUpdatesTask;
 
         try
         {
-            Cts.Cancel();
+            lifecycleCts?.Cancel();
+
+            if (handleUpdatesTask is not null)
+            {
+                using var stopRegistration = drainCts is not null && cancellationToken.CanBeCanceled
+                    ? cancellationToken.Register(static state => ((CancellationTokenSource)state!).Cancel(), drainCts)
+                    : default;
+                await handleUpdatesTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
         finally
         {
-            if (_handleUpdatesTask is not null)
+            if (drainCts is not null)
             {
-                await _handleUpdatesTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                try
+                {
+                    drainCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                drainCts.Dispose();
+                _drainCts = null;
             }
+            if (lifecycleCts is not null)
+            {
+                lifecycleCts.Dispose();
+                Cts = null;
+            }
+            _handleUpdatesTask = null;
         }
     }
 }
