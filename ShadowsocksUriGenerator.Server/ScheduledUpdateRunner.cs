@@ -25,7 +25,7 @@ public static class ScheduledUpdateRunner
             try
             {
                 var report = await database.SyncAllAsync(pull: true, cancellationToken);
-                success &= LogFailures(report, logger);
+                LogFailures(report, logger);
                 logger.LogInformation("Pulled from servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -43,7 +43,7 @@ public static class ScheduledUpdateRunner
             try
             {
                 var report = await database.SyncAllAsync(pull: false, cancellationToken);
-                success &= LogFailures(report, logger);
+                LogFailures(report, logger);
                 logger.LogInformation("Deployed to servers.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -59,12 +59,11 @@ public static class ScheduledUpdateRunner
         return success;
     }
 
-    private static bool LogFailures(GroupSyncReport report, ILogger logger)
+    private static void LogFailures(GroupSyncReport report, ILogger logger)
     {
         if (report.Errors is not { Count: > 0 } errors)
-            return true;
+            return;
         foreach (var (group, message) in errors)
             logger.LogError("Group {Group} synchronization failed: {Message}", group, message);
-        return false;
     }
 }
