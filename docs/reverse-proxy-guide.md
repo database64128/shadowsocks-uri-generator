@@ -2,14 +2,23 @@
 
 The Shadowsocks URI Generator API server is required to be used with a reverse proxy.
 
-## Design Choices
+## Trusted proxies
 
-The client real IP is obtained from these sources following the order of `X-Real-IP -> X-Forwarded-For -> Connecting IP`. The API server doesn't verify the authenticity of these headers. Instead, it's the admin's responsibility to configure the reverse proxy to make sure the header used by the API server contains information from a reliable source. This choice is made for the following reasons:
+The server ignores forwarded headers by default. Add the proxy's connecting IP address to `Management:TrustedProxies` in `appsettings.json`. For the TCP example below, use `["::1"]`.
 
-1. `Microsoft.AspNetCore.HttpOverrides.IPNetwork` doesn't have a parse method out of box. We'd have to write our own parser if we decided to read `ForwardedHeadersOptions.KnownNetworks` from `appsettings.json`.
-2. NGINX has [`ngx_http_realip_module`](http://nginx.org/en/docs/http/ngx_http_realip_module.html) that collects the client real IP from configured trusted sources and sets the `$remote_addr` variable.
-3. Cloudflare reverse proxy sets the `CF-Connecting-IP` header and appends/sets the `X-Forwarded-For` header.
-4. If the admin wants to make sure the client real IP is obtained from a trusted source, they can configure NGINX to set the `X-Real-IP` header. If the admin doesn't care whether the client IP is authentic, it just works out of box. I believe this is the perfect balance of security and usability.
+For a Unix domain socket, set the Kestrel URL to `http://unix:<socket-path>` and use `proxy_pass http://unix:<socket-path>:/;` in the NGINX example. Replace `<socket-path>` with the same absolute socket path in both settings. Add `unix` to the trusted proxies in `appsettings.json`.
+
+```json
+{
+  "Management": {
+    "TrustedProxies": ["unix"]
+  }
+}
+```
+
+The case-insensitive `unix` entry trusts every Unix domain socket listener in this server. Restrict access to each socket and its parent directory to the server and trusted proxy accounts. You can list TCP proxy IP addresses alongside `unix`.
+
+Configure NGINX to overwrite `X-Forwarded-Proto` and `X-Real-IP`. The server uses the rightmost protocol and a single valid `X-Real-IP`, falling back to the rightmost `X-Forwarded-For` address. It ignores `X-Forwarded-Host`. If you use Cloudflare, configure its IP ranges once in NGINX's [real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) so `$remote_addr` contains the client IP.
 
 ## NGINX Example
 
@@ -35,7 +44,6 @@ http {
             #proxy_set_header X-Forwarded-For '$http_x_forwarded_for, $realip_remote_addr';
 
             proxy_set_header X-Forwarded-Proto $scheme;
-            proxy_set_header X-Forwarded-Host $http_host;
 
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $http_connection;

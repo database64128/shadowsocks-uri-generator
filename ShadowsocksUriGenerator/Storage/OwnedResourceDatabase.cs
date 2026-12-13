@@ -229,8 +229,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                      select new MemberRow(user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken);
 
-        var groupUsage = (await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken))
-            .FirstOrDefault(x => string.Equals(x.Group, group.Name, StringComparison.Ordinal));
+        var groupUsage = await TrafficDatabase.GetGroupUsageAsync(db, groupId, TrafficRange.All, cancellationToken);
         var usageByName = groupUsage?.Members.ToDictionary(x => x.UserName, StringComparer.Ordinal)
             ?? [with(StringComparer.Ordinal)];
         var result = new OwnedGroupDetails(group.Name, group.IsPublic, [.. rows.Select(x =>

@@ -1,16 +1,18 @@
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
-using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
 using System.Net;
 
 namespace ShadowsocksUriGenerator.Server;
 
 public sealed partial class OnlineConfigEndpoints(
-    OnlineConfigDatabase database,
+    DbContextOptions<StorageContext> databaseOptions,
     ILogger<OnlineConfigEndpoints> logger,
     OnlineConfigSnakeCaseJsonSerializerContext snakeCaseJson)
 {
+    private readonly OnlineConfigDatabase _database = new(databaseOptions);
+
     private sealed record UserServersResult(
         bool Success,
         string? Username,
@@ -34,12 +36,9 @@ public sealed partial class OnlineConfigEndpoints(
         groupOwner ??= [];
         nodeOwner ??= [];
 
-        var result = await database.LookupAsync(id, group, tag, groupOwner, nodeOwner, cancellationToken);
+        var result = await _database.LookupAsync(id, group, tag, groupOwner, nodeOwner, cancellationToken);
         if (result is { User: not null, UserName: not null } && logger.IsEnabled(LogLevel.Information))
-        {
-            IPAddress? ip = HeaderHelper.GetRealIP(httpContext);
-            LogRequest(logger, result.UserName, result.User.Id, ip, httpContext.Request.Query);
-        }
+            LogRequest(logger, result.UserName, result.User.Id, httpContext.Connection.RemoteIpAddress, httpContext.Request.Query);
         switch (result.Status)
         {
             case OnlineConfigLookupStatus.UserNotFound:
@@ -59,6 +58,20 @@ public sealed partial class OnlineConfigEndpoints(
             selected = selected.OrderBy(x => x.Name);
 
         return new(true, username, user, selected, null);
+    }
+
+    private async Task<ulong?> GetBytesRemainingAsync(OnlineConfigUser user, CancellationToken cancellationToken)
+    {
+        if (user.BytesRemaining > 0)
+            return user.BytesRemaining;
+
+        // The lookup represents both exhausted and unlimited quotas as zero.
+        await using var db = new StorageContext(databaseOptions);
+        ulong limit = await db.Users.AsNoTracking()
+            .Where(x => x.Id == user.Id)
+            .Select(x => x.DataLimitInBytes)
+            .SingleOrDefaultAsync(cancellationToken);
+        return limit == 0 ? null : limit > user.BytesUsed ? limit - user.BytesUsed : 0UL;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Username} (user ID {Id}) retrieved online config from {Ip} with query {Query}")]

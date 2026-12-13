@@ -114,7 +114,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             LogMutation(context, userId, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        catch (Exception ex) when (IsDatabaseBusy(ex))
         {
             LogMutation(context, userId, "database busy");
             context.Response.Headers.RetryAfter = "30";
@@ -167,7 +167,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             LogMutation(context, userId, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        catch (Exception ex) when (IsDatabaseBusy(ex))
         {
             LogMutation(context, userId, "database busy");
             context.Response.Headers.RetryAfter = "30";
@@ -367,7 +367,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             LogMutation(context, userId, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        catch (Exception ex) when (IsDatabaseBusy(ex))
         {
             LogMutation(context, userId, "database busy");
             context.Response.Headers.RetryAfter = "30";
@@ -435,7 +435,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             LogMutation(context, userId, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        catch (Exception ex) when (IsDatabaseBusy(ex))
         {
             LogMutation(context, userId, "database busy");
             context.Response.Headers.RetryAfter = "30";
@@ -448,6 +448,9 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
             throw;
         }
     }
+
+    private static bool IsDatabaseBusy(Exception exception) =>
+        (exception is DbUpdateException ? exception.InnerException : exception) is SqliteException { SqliteErrorCode: 5 or 6 };
 
     private async Task<(OwnedUser? User, IResult? Failure)> AuthenticateAsync(HttpContext context)
     {
