@@ -130,6 +130,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 OwnerUserId = ownerId,
                 IsPublic = isPublic ?? false,
                 SsmBaseUri = ssmv1BaseUri?.OriginalString,
+                SsmEndpointExempt = ssmv1BaseUri is not null,
                 SsmServerMethod = ssmv1ServerMethod,
             });
             if (isPublic is true)
@@ -204,13 +205,19 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             }
             if (unsetOwner)
                 g.OwnerUserId = null;
+            // Base URIs set by the administrator are exempt from the owner endpoint policy, even on owned groups.
+            // Changing only the server method keeps the exemption of the existing base URI.
             if (ssmv1BaseUri is not null)
+            {
                 g.SsmBaseUri = ssmv1BaseUri.OriginalString;
+                g.SsmEndpointExempt = true;
+            }
             if (ssmv1ServerMethod is not null)
                 g.SsmServerMethod = ssmv1ServerMethod;
             if (unsetSsmv1BaseUri)
             {
                 g.SsmBaseUri = null;
+                g.SsmEndpointExempt = false;
                 g.SsmServerMethod = null;
                 g.SsmServerName = null;
                 g.SsmApiVersion = null;

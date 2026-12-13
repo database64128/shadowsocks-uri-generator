@@ -59,6 +59,7 @@ public class ReviewRegressionTests
                     Id = 1,
                     Name = "alpha",
                     SsmBaseUri = $"{server.BaseUrl}/ssm",
+                    SsmEndpointExempt = true,
                     SsmServerMethod = "2022-blake3-aes-128-gcm",
                 });
                 db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 2));
