@@ -217,7 +217,6 @@ public class IdentityMigrationTests
         await store.WriteAsync(db =>
         {
             db.Groups.Add(new GroupRecord { Name = "alpha", OwnerUserId = before!.Id });
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = before.Id });
             return Task.CompletedTask;
         });

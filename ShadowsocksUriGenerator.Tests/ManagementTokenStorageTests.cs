@@ -35,7 +35,6 @@ public class ManagementTokenStorageTests
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -64,13 +63,11 @@ public class ManagementTokenStorageTests
     }
 
     [Test]
-    public async Task DisablingNewAssociationsKeepsExistingLinkedUsersAuthorized()
+    public async Task ExistingLinkedUsersCanManageTokensWithoutBotSettings()
     {
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        await db.Store.ExecuteAsync(dbContext => dbContext.BotSettings.Where(x => x.Id == 1)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.AllowChatAssociation, false)));
 
         var tokens = new ManagementTokenStore(db.Store.Options);
         await Assert.That((await tokens.ListForTelegramAsync(42)).Status).IsEqualTo(ManagementTokenStatus.Success);

@@ -11,7 +11,7 @@ internal static class NewDatabaseWriter
         LegacyUsersDocument users,
         LegacyNodesDocument nodes,
         LegacySettingsDocument settings,
-        BotData? bot,
+        IReadOnlyDictionary<long, int>? telegramAssociations,
         CancellationToken cancellationToken)
     {
         try
@@ -114,21 +114,10 @@ internal static class NewDatabaseWriter
 
                 var settingsRecord = await db.Settings.SingleAsync(x => x.Id == 1, token);
                 db.Entry(settingsRecord).CurrentValues.SetValues(settings.ToRecord());
-                if (bot is not null)
+                if (telegramAssociations is not null)
                 {
-                    db.BotSettings.Add(new BotSettingsRecord
-                    {
-                        Id = 1,
-                        BotToken = bot.BotToken,
-                        ServiceName = bot.ServiceName,
-                        UsersCanSeeAllUsers = bot.UsersCanSeeAllUsers,
-                        UsersCanSeeAllGroups = bot.UsersCanSeeAllGroups,
-                        UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage,
-                        UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
-                        AllowChatAssociation = bot.AllowChatAssociation,
-                    });
                     var userIds = users.Users.Values.Select(x => x.Id).ToHashSet();
-                    foreach (var (telegramId, userId) in bot.ChatAssociations)
+                    foreach (var (telegramId, userId) in telegramAssociations)
                         if (userIds.Contains(userId))
                             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserId = userId });
                 }

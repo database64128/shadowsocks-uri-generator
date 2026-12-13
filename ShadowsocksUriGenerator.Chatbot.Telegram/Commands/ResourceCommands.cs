@@ -15,6 +15,8 @@ public static class ResourceCommands
 
     public static async Task<string> UnlinkAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
+        if (!context.Config.AllowChatAssociation)
+            return await context.ReplyAsync(Plain("The admin has disabled Telegram association."), cancellationToken, "handled");
         var reply = (await context.OwnedDatabase.UnlinkAsync(context.TelegramUserId!.Value, cancellationToken)) switch
         {
             TelegramAssociationResult.Success => Plain("Your account is unlinked."),

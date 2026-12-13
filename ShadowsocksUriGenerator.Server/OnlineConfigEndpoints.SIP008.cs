@@ -69,6 +69,6 @@ public sealed partial class OnlineConfigEndpoints
             Servers = servers.Select(x => new SIP008Server(x)),
         };
 
-        return Results.Json(resp, snakeCaseJson.SIP008Config);
+        return Results.Ok(resp);
     }
 }

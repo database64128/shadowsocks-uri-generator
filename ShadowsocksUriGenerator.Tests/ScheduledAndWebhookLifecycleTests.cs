@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Collections.Concurrent;
@@ -49,12 +50,6 @@ public class ScheduledAndWebhookLifecycleTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.WriteAsync(db =>
-        {
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
-            return Task.CompletedTask;
-        });
-
         var transport = new FailingTelegramTransport();
         using var httpClient = new HttpClient(transport);
         var services = new ServiceCollection();
@@ -62,6 +57,7 @@ public class ScheduledAndWebhookLifecycleTests
         services.AddSingleton(store);
         services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
+        services.AddSingleton<IOptionsMonitor<BotConfig>>(new StaticOptionsMonitor<BotConfig>(new BotConfig { BotToken = "123456:placeholder" }));
         services.AddSingleton(Options.Create(new TelegramBotWebhookOptions
         {
             Url = "https://example.com/webhook",
@@ -97,7 +93,6 @@ public class ScheduledAndWebhookLifecycleTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -109,6 +104,7 @@ public class ScheduledAndWebhookLifecycleTests
         services.AddSingleton(store);
         services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
+        services.AddSingleton<IOptionsMonitor<BotConfig>>(new StaticOptionsMonitor<BotConfig>(new BotConfig { BotToken = "123456:placeholder" }));
         services.AddSingleton(Options.Create(new TelegramBotWebhookOptions
         {
             Url = "https://example.com/webhook",

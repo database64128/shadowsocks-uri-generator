@@ -562,8 +562,13 @@ public class ReviewRegressionTests
         public const int QuotedVipGroupId = 3;
         private const long AliceTelegramId = 1;
         private readonly InMemoryStore _database;
+        private readonly BotConfig _botConfig;
 
-        private TelegramFixture(InMemoryStore database) => _database = database;
+        private TelegramFixture(InMemoryStore database, BotConfig botConfig)
+        {
+            _database = database;
+            _botConfig = botConfig;
+        }
 
         public StorageDatabase Store => _database.Store;
 
@@ -585,20 +590,19 @@ public class ReviewRegressionTests
                 db.SsmTrafficSamples.AddRange(
                     new SsmTrafficSampleRecord { GroupId = VipGroupId, CollectedAt = collectedAt, DownlinkBytes = 100 },
                     new SsmTrafficSampleRecord { GroupId = QuotedVipGroupId, CollectedAt = collectedAt, DownlinkBytes = 200 });
-                db.BotSettings.Add(new BotSettingsRecord
-                {
-                    Id = 1,
-                    ServiceName = "UDA-Airlines.v2",
-                    UsersCanSeeAllUsers = true,
-                    UsersCanSeeAllGroups = usersCanSeeAllGroups,
-                    UsersCanSeeGroupDataUsage = true,
-                    UsersCanSeeGroupDataLimit = true,
-                });
                 db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 4));
                 return Task.CompletedTask;
             });
             await new TelegramStore(database.Store.Options).LinkByUserIdAsync(AliceTelegramId, 1);
-            return new(database);
+            var botConfig = new BotConfig
+            {
+                ServiceName = "UDA-Airlines.v2",
+                UsersCanSeeAllUsers = true,
+                UsersCanSeeAllGroups = usersCanSeeAllGroups,
+                UsersCanSeeGroupDataUsage = true,
+                UsersCanSeeGroupDataLimit = true,
+            };
+            return new(database, botConfig);
         }
 
         /// <summary>Handles one command from alice in a private chat and returns the single reply text.</summary>
@@ -607,7 +611,7 @@ public class ReviewRegressionTests
             var replies = new CaptureReplyHandler();
             using var http = new HttpClient(replies);
             var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-            var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, Store.Options);
+            var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, Store.Options, _botConfig);
             var updates = Channel.CreateUnbounded<Update>();
             updates.Writer.TryWrite(new Update
             {

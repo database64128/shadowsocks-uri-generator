@@ -355,7 +355,6 @@ public class CliSettingsTests
             var alice = await store.FindUserAsync("alice");
             await store.WriteAsync(db =>
             {
-                db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
                 db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = alice!.Id });
                 return Task.CompletedTask;
             });

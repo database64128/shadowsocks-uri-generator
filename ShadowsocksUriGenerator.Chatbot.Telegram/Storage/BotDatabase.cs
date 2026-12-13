@@ -42,31 +42,6 @@ public sealed record BotApiSettings(string ApiServerBaseUrl, string ApiServerSec
 /// </summary>
 public sealed class BotDatabase(DbContextOptions<StorageContext> options)
 {
-    public async Task<BotConfig> GetConfigAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        var record = await db.BotSettings.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        return BotConfig.FromRecord(record);
-    }
-
-    public async Task SetConfigAsync(Action<BotSettingsRecord> update, CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var record = await db.BotSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (record is null)
-        {
-            record = new BotSettingsRecord { Id = 1 };
-            db.BotSettings.Add(record);
-        }
-        update(record);
-        await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
-            setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-    }
-
     public async Task<BotApiSettings?> GetApiSettingsAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

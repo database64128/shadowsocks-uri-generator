@@ -1,5 +1,8 @@
-﻿namespace ShadowsocksUriGenerator.OnlineConfig;
+﻿using System.Text.Json.Serialization;
 
+namespace ShadowsocksUriGenerator.OnlineConfig;
+
+[JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
 public class SingBoxMultiplexConfig
 {
     public bool Enabled { get; set; }

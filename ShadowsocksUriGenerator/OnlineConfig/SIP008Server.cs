@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+[JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
 public class SIP008Server
 {
     /// <inheritdoc cref="ShadowsocksServerConfig.Id"/>

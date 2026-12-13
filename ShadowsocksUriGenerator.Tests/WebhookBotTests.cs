@@ -1,6 +1,7 @@
 ﻿using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
@@ -24,7 +25,6 @@ public class WebhookBotTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -35,6 +35,7 @@ public class WebhookBotTests
         services.AddSingleton(store);
         services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
+        services.AddSingleton<IOptionsMonitor<BotConfig>>(new StaticOptionsMonitor<BotConfig>(new BotConfig { BotToken = "123456:placeholder" }));
         services.AddSingleton(Options.Create(new TelegramBotWebhookOptions { Url = "https://example.com/webhook", SecretToken = new string('a', 32) }));
         services.AddSingleton<TelegramBotWebhookService>();
         using var provider = services.BuildServiceProvider();
@@ -68,7 +69,6 @@ public class WebhookBotTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "123456:placeholder" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -79,6 +79,7 @@ public class WebhookBotTests
         services.AddSingleton(store);
         services.AddSingleton(store.Options);
         services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
+        services.AddSingleton<IOptionsMonitor<BotConfig>>(new StaticOptionsMonitor<BotConfig>(new BotConfig { BotToken = "123456:placeholder" }));
         services.AddSingleton<LongPollingBotService>();
         using var provider = services.BuildServiceProvider();
         var bot = provider.GetRequiredService<LongPollingBotService>();

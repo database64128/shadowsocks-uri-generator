@@ -1,5 +1,8 @@
-﻿namespace ShadowsocksUriGenerator.OnlineConfig;
+﻿using System.Text.Json.Serialization;
 
+namespace ShadowsocksUriGenerator.OnlineConfig;
+
+[JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
 public class OOCv1ShadowsocksConfig : OOCv1ConfigBase
 {
     /// <summary>

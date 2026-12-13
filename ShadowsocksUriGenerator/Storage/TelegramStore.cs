@@ -53,11 +53,6 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is { AllowChatAssociation: false })
-            return TelegramAssociationResult.Disabled;
-        if (settings is null)
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
 
         var users = await db.Users.AsNoTracking()
             .Where(x => x.DeliverySecret == deliverySecret)
@@ -83,11 +78,6 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is { AllowChatAssociation: false })
-            return TelegramAssociationResult.Disabled;
-        if (settings is null)
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId, cancellationToken))
             return TelegramAssociationResult.UserNotFound;
         if (await db.BotAssociations.AsNoTracking().AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken))
@@ -104,9 +94,6 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is { AllowChatAssociation: false })
-            return TelegramAssociationResult.Disabled;
         int removed = await db.BotAssociations.Where(x => x.TelegramUserId == telegramUserId).ExecuteDeleteAsync(cancellationToken);
         if (removed == 0)
             return TelegramAssociationResult.NotLinked;

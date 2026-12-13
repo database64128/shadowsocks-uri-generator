@@ -1,7 +1,9 @@
 ﻿using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+[JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
 public class SingBoxOutboundConfig
 {
     public string Type { get; set; } = "";

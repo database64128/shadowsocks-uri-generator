@@ -195,13 +195,14 @@ public class ServerSecurityAndEdgeCaseTests
         services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
         });
         using var provider = services.BuildServiceProvider();
         await using var body = new MemoryStream();
         var context = new DefaultHttpContext { RequestServices = provider };
         context.Response.Body = body;
-        var endpoints = new OnlineConfigEndpoints(store.Options, NullLogger<OnlineConfigEndpoints>.Instance, OnlineConfigSnakeCaseJsonSerializerContext.Default);
+        var endpoints = new OnlineConfigEndpoints(store.Options, NullLogger<OnlineConfigEndpoints>.Instance);
 
         var ooc = await endpoints.GetOOCv1(context, "alice-id", null, null, null, null);
         await AssertQuotaAsync(ooc, "bytesRemaining");

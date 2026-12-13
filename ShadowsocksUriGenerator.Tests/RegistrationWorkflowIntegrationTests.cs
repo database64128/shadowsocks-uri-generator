@@ -102,6 +102,23 @@ public class RegistrationWorkflowIntegrationTests
                 var alice = await store.FindUserAsync("alice", timeout.Token);
                 apiInitialSecret = alice!.DeliverySecret;
                 await Assert.That(alice.Id).IsEqualTo(aliceId);
+                using (var unauthGetSecret = await Send(client, HttpMethod.Get, "/manage/v1/delivery-secret", null, true, null, timeout.Token))
+                {
+                    await Assert.That(unauthGetSecret.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                    await AssertNoStore(unauthGetSecret);
+                }
+                using (var insecureGetSecret = await Send(client, HttpMethod.Get, "/manage/v1/delivery-secret", apiManagementToken, false, null, timeout.Token))
+                {
+                    await Assert.That(insecureGetSecret.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                    await AssertNoStore(insecureGetSecret);
+                }
+                using (var currentSecret = await Send(client, HttpMethod.Get, "/manage/v1/delivery-secret", apiManagementToken, true, null, timeout.Token))
+                {
+                    await Assert.That(currentSecret.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await AssertNoStore(currentSecret);
+                    using var json = JsonDocument.Parse(await currentSecret.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("deliverySecret").GetString()).IsEqualTo(apiInitialSecret);
+                }
                 using (var beforeRotation = await client.GetAsync($"/sip008/{apiInitialSecret}", timeout.Token))
                     await Assert.That(beforeRotation.StatusCode).IsEqualTo(HttpStatusCode.OK);
 
@@ -121,6 +138,13 @@ public class RegistrationWorkflowIntegrationTests
                     using var json = JsonDocument.Parse(await rotated.Content.ReadAsStringAsync(timeout.Token));
                     apiRotatedSecret = json.RootElement.GetProperty("deliverySecret").GetString();
                     await Assert.That(apiRotatedSecret).IsNotNullOrEmpty();
+                }
+                using (var afterRotateGetSecret = await Send(client, HttpMethod.Get, "/manage/v1/delivery-secret", apiManagementToken, true, null, timeout.Token))
+                {
+                    await Assert.That(afterRotateGetSecret.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await AssertNoStore(afterRotateGetSecret);
+                    using var json = JsonDocument.Parse(await afterRotateGetSecret.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("deliverySecret").GetString()).IsEqualTo(apiRotatedSecret);
                 }
                 using (var invalidated = await client.GetAsync($"/sip008/{apiInitialSecret}", timeout.Token))
                     await Assert.That(invalidated.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -223,13 +247,20 @@ public class RegistrationWorkflowIntegrationTests
         await Assert.That(registration.TryGetProperty("security", out _)).IsFalse();
         await Assert.That(registration.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
 
-        foreach (var path in new[] { "/manage/v1/bot-link", "/manage/v1/delivery-secret/rotate" })
-        {
-            var operation = paths.GetProperty(path).GetProperty("post");
-            await Assert.That(operation.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
-            await Assert.That(operation.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
-            await Assert.That(operation.GetProperty("description").GetString()).Contains("shown once");
-        }
+        var getDeliverySecret = paths.GetProperty("/manage/v1/delivery-secret").GetProperty("get");
+        await Assert.That(getDeliverySecret.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
+        await Assert.That(getDeliverySecret.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+        await Assert.That(getDeliverySecret.GetProperty("responses").TryGetProperty("200", out _)).IsTrue();
+
+        var botLink = paths.GetProperty("/manage/v1/bot-link").GetProperty("post");
+        await Assert.That(botLink.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
+        await Assert.That(botLink.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+        await Assert.That(botLink.GetProperty("description").GetString()).Contains("shown once");
+
+        var rotateDelivery = paths.GetProperty("/manage/v1/delivery-secret/rotate").GetProperty("post");
+        await Assert.That(rotateDelivery.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
+        await Assert.That(rotateDelivery.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+        await Assert.That(rotateDelivery.GetProperty("description").GetString()).Contains("new delivery secret");
         await Assert.That(document.GetProperty("components").GetProperty("securitySchemes").GetProperty("ManagementBearer").GetProperty("scheme").GetString()).IsEqualTo("bearer");
     }
 

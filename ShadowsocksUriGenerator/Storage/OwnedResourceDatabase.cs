@@ -53,9 +53,6 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is { AllowChatAssociation: false })
-            return TelegramAssociationResult.Disabled;
         int removed = await db.BotAssociations.Where(x => x.TelegramUserId == telegramUserId)
             .ExecuteDeleteAsync(cancellationToken);
         if (removed != 0)

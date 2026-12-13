@@ -43,6 +43,16 @@ public sealed class RegistrationEndpoints(DbContextOptions<StorageContext> datab
         };
     }
 
+    public async Task<IResult> GetDeliverySecret(HttpContext context, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var hash = credentials.GetTokenHash(context);
+        if (hash is null)
+            return Results.Unauthorized();
+        var user = await new OwnedResourceDatabase(databaseOptions).ResolveBearerAsync(hash, cancellationToken);
+        return user is null ? Results.Unauthorized() : Results.Ok(new DeliverySecretResponse(user.DeliverySecret));
+    }
+
     public async Task<IResult> RotateDeliverySecret(HttpContext context, CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";

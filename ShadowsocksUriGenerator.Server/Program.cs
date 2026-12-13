@@ -1,12 +1,11 @@
 ﻿using Microsoft.AspNetCore.Http.Json;
-using Microsoft.Extensions.Options;
+using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,14 +24,6 @@ builder.Services.Configure<JsonOptions>(options =>
     // Generated metadata must precede ASP.NET Core's reflection fallback.
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
-});
-builder.Services.AddSingleton(sp =>
-{
-    var options = new JsonSerializerOptions(sp.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions)
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-    };
-    return new OnlineConfigSnakeCaseJsonSerializerContext(options);
 });
 
 TelegramBotWebhookOptions botWebhookOptions = new();
@@ -55,6 +46,7 @@ if (scheduledTasksEnabled)
 
 if (enableBotWebhook)
 {
+    builder.Services.Configure<BotConfig>(builder.Configuration.GetSection(BotConfig.SectionName));
     builder.Services.Configure<TelegramBotWebhookOptions>(botWebhookSection);
     builder.Services.AddTelegramWebhookJsonOptions();
     builder.Services.AddSingleton<TelegramBotWebhookService>();
@@ -65,7 +57,6 @@ builder.Services.AddOpenApi("v1", options =>
 {
     options.AddDocumentTransformer<ManagementSecurityDocumentTransformer>();
     options.AddOperationTransformer<ManagementParameterOperationTransformer>();
-    options.AddSchemaTransformer<OnlineConfigSchemaTransformer>();
 });
 // AddOpenApi calls AddEndpointsApiExplorer internally. Its ApiDescriptionGroupCollectionProvider
 // still asks MVC for action descriptors even though this app only uses endpoint routing. An
@@ -110,7 +101,7 @@ app.Use(async (context, next) =>
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();
 
-var onlineConfig = new OnlineConfigEndpoints(sqliteStore.Options, app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
+var onlineConfig = new OnlineConfigEndpoints(sqliteStore.Options, app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>());
 app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
@@ -128,8 +119,10 @@ app.MapPost("/registration/v1/users", registration.Register).WithTags("Registrat
         .WithDescription("Requires HTTPS and a management bearer token. User IDs and delivery secrets are not management credentials.");
     management.MapPost("/bot-link", registration.CreateBotLink).WithSummary("Create a single-use Telegram linking token")
         .WithDescription("Returns a token shown once and valid for one hour. Send it only to the intended Telegram bot.").Produces<IssuedBotLinkResponse>().Produces(401).Produces(503);
+    management.MapGet("/delivery-secret", registration.GetDeliverySecret).WithSummary("Get the online config delivery secret")
+        .WithDescription("Returns the authenticated user's current online config delivery secret.").Produces<DeliverySecretResponse>().Produces(401).Produces(503);
     management.MapPost("/delivery-secret/rotate", registration.RotateDeliverySecret).WithSummary("Replace the online config delivery secret")
-        .WithDescription("Invalidates existing online config links; the new secret is shown once.").Produces<DeliverySecretResponse>().Produces(401).Produces(503);
+        .WithDescription("Invalidates existing online config links and returns the new delivery secret.").Produces<DeliverySecretResponse>().Produces(401).Produces(503);
     management.MapGet("/groups", (Delegate)owned.ListGroups).WithSummary("List groups owned by the authenticated user").Produces<OwnedGroupView[]>().Produces(401).Produces(503);
     management.MapPost("/groups", owned.CreateGroup).WithSummary("Create an owned group").WithDescription("Creates a private group and returns its stable numeric ID. Requires a management bearer token.").Produces<CreatedGroupView>(201).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPatch("/groups/{groupId}", owned.RenameGroup).WithSummary("Rename an owned group").WithDescription("groupId is the stable numeric group ID returned by the create or list endpoint.").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);

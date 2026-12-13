@@ -8,7 +8,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
-    public const int CurrentSchemaVersion = 10;
+    public const int CurrentSchemaVersion = 11;
 
     public DbContextOptions<StorageContext> Options => options;
 
@@ -53,7 +53,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         // The schema may have changed after releasing the read session and before acquiring this lock.
         await using var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
-        if (schemaVersion is 7 or 8 or 9 or 10 && !await SchemaMatchesAsync(db, cancellationToken))
+        if (schemaVersion is 7 or 8 or 9 or 10 or 11 && !await SchemaMatchesAsync(db, cancellationToken))
         {
             // A previous development build advanced the revision while dropping the SSM history
             // tables, accumulating usage into columns this model no longer has, and adding
@@ -120,6 +120,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             schemaVersion = 10;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 10 WHERE Id = 1", cancellationToken);
         }
+        if (schemaVersion == 10)
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS BotSettings;", cancellationToken);
+            schemaVersion = 11;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 11 WHERE Id = 1", cancellationToken);
+        }
         ValidateSchema(schemaVersion);
         // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
         // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -136,7 +142,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10))
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11))
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);

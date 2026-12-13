@@ -131,9 +131,6 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var (status, hash, _) = await FindAsync(db, token, Registration, cancellationToken);
         if (status != RegistrationTokenStatus.Success)
             return new(status);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (telegramUserId.HasValue && settings is { AllowChatAssociation: false })
-            return new(RegistrationTokenStatus.Disabled);
         if (await db.Users.AnyAsync(x => x.Name == username, cancellationToken))
             return new(RegistrationTokenStatus.UsernameTaken);
         if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
@@ -157,11 +154,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var (managementToken, managementHash) = ManagementToken.Generate();
         db.ManagementTokens.Add(new ManagementTokenRecord { UserId = userId, Name = "registration", Hash = managementHash });
         if (telegramUserId is long telegramId)
-        {
-            if (settings is null)
-                db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramId, UserId = userId });
-        }
         await db.SaveChangesAsync(cancellationToken);
         await DeleteAsync(db, hash!, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
@@ -179,9 +172,6 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var (status, hash, ownerId) = await FindAsync(db, token, BotLink, cancellationToken);
         if (status != RegistrationTokenStatus.Success)
             return new(status);
-        var settings = await db.BotSettings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (settings is { AllowChatAssociation: false })
-            return new(RegistrationTokenStatus.Disabled);
         if (ownerId is not int id || !await db.Users.AsNoTracking().AnyAsync(x => x.Id == id, cancellationToken))
             return new(RegistrationTokenStatus.UserNotFound);
         var existing = await db.BotAssociations.AsNoTracking()
@@ -197,8 +187,6 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         }
         if (await db.BotAssociations.AnyAsync(x => x.UserId == id, cancellationToken))
             return new(RegistrationTokenStatus.UserAlreadyLinked);
-        if (settings is null)
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, AllowChatAssociation = true });
         db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramUserId, UserId = id });
         await db.SaveChangesAsync(cancellationToken);
         await DeleteAsync(db, hash!, cancellationToken);

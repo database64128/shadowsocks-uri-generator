@@ -120,6 +120,6 @@ public sealed partial class OnlineConfigEndpoints
             Outbounds = outbounds,
         };
 
-        return Results.Json(resp, snakeCaseJson.SingBoxConfig);
+        return Results.Ok(resp);
     }
 }

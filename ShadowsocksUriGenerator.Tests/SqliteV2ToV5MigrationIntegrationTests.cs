@@ -131,6 +131,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
             await Assert.That(await command.ExecuteScalarAsync()).IsEqualTo((long)StorageDatabase.CurrentSchemaVersion);
         }
         await Assert.That(await TableExistsAsync(connection, "TelegramApprovals")).IsFalse();
+        await Assert.That(await TableExistsAsync(connection, "BotSettings")).IsFalse();
         foreach (var column in new[]
         {
             "OnlineConfigSortByName", "OnlineConfigDeliverByGroup", "OnlineConfigCleanOnUserRemoval", "OnlineConfigOutputDirectory",

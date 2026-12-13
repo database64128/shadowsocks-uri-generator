@@ -1,4 +1,3 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram;
 using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;
@@ -12,5 +11,5 @@ namespace ShadowsocksUriGenerator.Rescue.CLI;
 [JsonSerializable(typeof(LegacyUsersDocument))]
 [JsonSerializable(typeof(LegacyNodesDocument))]
 [JsonSerializable(typeof(LegacySettingsDocument))]
-[JsonSerializable(typeof(BotConfig))]
+[JsonSerializable(typeof(LegacyBotConfigDocument))]
 internal partial class LegacyJsonSerializerContext : JsonSerializerContext;

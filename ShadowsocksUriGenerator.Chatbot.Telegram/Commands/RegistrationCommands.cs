@@ -10,6 +10,8 @@ public static class RegistrationCommands
         var parts = Split(context.Argument);
         if (parts.Length != 2)
             return await context.ReplyPlainAsync("Invalid request. Use /register <username> <registration-token>.", cancellationToken, "invalid arguments");
+        if (!context.Config.AllowChatAssociation)
+            return await context.ReplyPlainAsync(Describe(RegistrationTokenStatus.Disabled), cancellationToken, "handled");
 
         var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RedeemRegistrationAsync(parts[1], parts[0], context.TelegramUserId!.Value, cancellationToken);
@@ -28,6 +30,8 @@ public static class RegistrationCommands
         var parts = Split(context.Argument);
         if (parts.Length != 1)
             return await context.ReplyPlainAsync("Invalid request. Use /link <link-token>.", cancellationToken, "invalid arguments");
+        if (!context.Config.AllowChatAssociation)
+            return await context.ReplyPlainAsync(Describe(RegistrationTokenStatus.Disabled), cancellationToken, "handled");
 
         var result = await new RegistrationTokenStore(context.DatabaseOptions)
             .RedeemBotLinkAsync(parts[0], context.TelegramUserId!.Value, cancellationToken);

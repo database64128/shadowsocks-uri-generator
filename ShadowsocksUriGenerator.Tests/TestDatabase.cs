@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -58,4 +59,11 @@ internal static class TestDatabase
 
     public static Task<long> GetRevisionAsync(this StorageDatabase store, CancellationToken cancellationToken = default) =>
         store.ReadAsync(db => db.Revisions.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync(cancellationToken), cancellationToken);
+}
+
+internal sealed class StaticOptionsMonitor<T>(T currentValue) : IOptionsMonitor<T>
+{
+    public T CurrentValue => currentValue;
+    public T Get(string? name) => currentValue;
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
 }

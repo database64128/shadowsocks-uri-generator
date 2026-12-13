@@ -119,20 +119,14 @@ public class RegistrationTokenStorageTests
     }
 
     [Test]
-    public async Task DisabledAndInvalidTelegramIdsDoNotConsumeEitherToken()
+    public async Task InvalidTelegramIdsDoNotConsumeEitherToken()
     {
         await using var db = new Database();
         await db.InitializeAsync();
         var tokens = new RegistrationTokenStore(db.Store.Options);
-        await db.Store.WriteAsync(db =>
-        {
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token", AllowChatAssociation = false });
-            return Task.CompletedTask;
-        });
         var registration = await tokens.IssueRegistrationAsync();
         await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", 0)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
         await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", -1)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
-        await Assert.That((await tokens.RedeemRegistrationAsync(registration.Token, "alice", 42)).Status).IsEqualTo(RegistrationTokenStatus.Disabled);
         await Assert.That(await db.Store.ReadAsync(db => db.Users.AsNoTracking().CountAsync())).IsEqualTo(0);
         await Assert.That(await db.Store.ReadAsync(db => db.BotAssociations.AsNoTracking().CountAsync())).IsEqualTo(0);
         var web = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "web");
@@ -140,10 +134,7 @@ public class RegistrationTokenStorageTests
         var link = await tokens.IssueBotLinkAuthorizedAsync(web.ManagementToken!);
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value!.Token, 0)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
         await Assert.That((await tokens.RedeemBotLinkAsync(link.Value.Token, -1)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
-        await Assert.That((await tokens.RedeemBotLinkAsync(link.Value.Token, 43)).Status).IsEqualTo(RegistrationTokenStatus.Disabled);
         await Assert.That((await tokens.RotateDeliverySecretForTelegramAsync(0)).Status).IsEqualTo(RegistrationTokenStatus.InvalidTelegramId);
-        await db.Store.ExecuteAsync(db => db.BotSettings.Where(x => x.Id == 1)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.AllowChatAssociation, true)));
         var registered = await tokens.RedeemRegistrationAsync(registration.Token, "alice", 42);
         await Assert.That(registered.Status).IsEqualTo(RegistrationTokenStatus.Success);
         var linked = await tokens.RedeemBotLinkAsync(link.Value.Token, 43);
@@ -220,7 +211,6 @@ public class RegistrationTokenStorageTests
         var second = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "bob");
         await db.Store.WriteAsync(db =>
         {
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, BotToken = "token" });
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = first.UserId!.Value });
             return Task.CompletedTask;
         });

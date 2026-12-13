@@ -7,6 +7,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 /// Inherit from this class and add protocol-specific properties.
 /// Serialize and deserialize in camelCase.
 /// </summary>
+[JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
 public class OOCv1ConfigBase
 {
     /// <summary>

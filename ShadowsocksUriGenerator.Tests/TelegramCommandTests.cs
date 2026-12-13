@@ -54,7 +54,6 @@ public class TelegramCommandTests
             db.Memberships.AddRange(
                 new MembershipRecord { UserName = "alice", GroupId = 2 },
                 new MembershipRecord { UserName = "bob", GroupId = 3 });
-            db.BotSettings.Add(new BotSettingsRecord { Id = 1, UsersCanSeeAllUsers = true });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
         });
@@ -65,7 +64,7 @@ public class TelegramCommandTests
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options, new BotConfig { UsersCanSeeAllUsers = true });
         var updates = Channel.CreateUnbounded<Update>();
         void Add(string text) => updates.Writer.TryWrite(new Update
         {
@@ -98,13 +97,6 @@ public class TelegramCommandTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-            db.BotSettings.Add(new BotSettingsRecord
-            {
-                Id = 1,
-                UsersCanSeeAllUsers = true,
-                UsersCanSeeAllGroups = true,
-                UsersCanSeeGroupDataUsage = true,
-            });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             return Task.CompletedTask;
         });
@@ -113,7 +105,12 @@ public class TelegramCommandTests
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options, new BotConfig
+        {
+            UsersCanSeeAllUsers = true,
+            UsersCanSeeAllGroups = true,
+            UsersCanSeeGroupDataUsage = true,
+        });
         var updates = Channel.CreateUnbounded<Update>();
         updates.Writer.TryWrite(new Update
         {
@@ -139,13 +136,6 @@ public class TelegramCommandTests
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "My Group", OwnerUserId = 1 });
             db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
-            db.BotSettings.Add(new BotSettingsRecord
-            {
-                Id = 1,
-                UsersCanSeeAllUsers = true,
-                UsersCanSeeAllGroups = true,
-                UsersCanSeeGroupDataUsage = true,
-            });
             db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
             return Task.CompletedTask;
         });
@@ -154,7 +144,12 @@ public class TelegramCommandTests
         var responses = new ReplyHandler();
         using var http = new HttpClient(responses);
         var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
-        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options, new BotConfig
+        {
+            UsersCanSeeAllUsers = true,
+            UsersCanSeeAllGroups = true,
+            UsersCanSeeGroupDataUsage = true,
+        });
         var updates = Channel.CreateUnbounded<Update>();
         updates.Writer.TryWrite(new Update
         {
@@ -400,6 +395,47 @@ public class TelegramCommandTests
         var membership = await store.FindMembershipAsync("bob", "team");
         await Assert.That(membership!.Method).IsEqualTo("");
         await Assert.That(membership.Password).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task DisabledChatAssociationRejectsRegisterLinkAndUnlinkWithoutConsumingTokens()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        var tokens = new RegistrationTokenStore(store.Options);
+        var registration = await tokens.IssueRegistrationAsync();
+        var web = await tokens.RedeemRegistrationAsync((await tokens.IssueRegistrationAsync()).Token, "alice");
+        await Assert.That(web.Status).IsEqualTo(RegistrationTokenStatus.Success);
+        var link = await tokens.IssueBotLinkAuthorizedAsync(web.ManagementToken!);
+        await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(42, web.UserId!.Value)).IsEqualTo(TelegramAssociationResult.Success);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var disabledHandler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options, new BotConfig { AllowChatAssociation = false });
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(long sender, string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = sender, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" }, Text = text },
+        });
+        Add(99, $"/register bob {registration.Token}");
+        Add(99, $"/link {link.Value!.Token}");
+        Add(42, "/unlink");
+        updates.Writer.Complete();
+        await disabledHandler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies.Count).IsEqualTo(3);
+        await Assert.That(responses.Replies[0]).Contains("disabled Telegram association");
+        await Assert.That(responses.Replies[1]).Contains("disabled Telegram association");
+        await Assert.That(responses.Replies[2]).Contains("disabled Telegram association");
+        await Assert.That(await store.FindUserAsync("bob")).IsNull();
+        await Assert.That(await store.ReadAsync(db => db.BotAssociations.AsNoTracking().AnyAsync(x => x.TelegramUserId == 42))).IsTrue();
+
+        // Tokens were not consumed while AllowChatAssociation was false.
+        var registered = await tokens.RedeemRegistrationAsync(registration.Token, "bob", 99);
+        await Assert.That(registered.Status).IsEqualTo(RegistrationTokenStatus.Success);
     }
 
     private sealed class ReplyHandler : HttpMessageHandler

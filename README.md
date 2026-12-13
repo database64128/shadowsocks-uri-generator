@@ -213,7 +213,7 @@ published static files and backups are not deleted automatically; remove or
 restrict access to them manually because they may contain credentials. Use the
 dynamic SIP008 endpoint for delivery instead.
 
-The database contains passwords and bot credentials; protect it like the JSON
+The database contains passwords and management credentials; protect it like the JSON
 files. SQLite uses WAL mode; store the database on a local filesystem, and use
 SQLite's online backup API or stop all writers and close connections before copying
 it. A live `data.db` copy alone may omit committed changes in `data.db-wal`.
@@ -225,9 +225,10 @@ User removal clears database ownership and Telegram associations; user rename,
 group pull/deploy, and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
 
-The Telegram configuration CLI also uses SQLite by default; updates preserve
-chat associations. EF Core does not support Native AOT or trimming for these
-executables.
+`ss-uri-gen-rescue migrate-json` imports `ChatAssociations` from
+`TelegramBotConfig.json` into SQLite; Telegram bot settings and tokens are
+configured in `appsettings.json` rather than SQLite. EF Core does not support
+Native AOT or trimming for these executables.
 
 Place the migrated `data.db` in the working directory shared by the server and
 CLIs, or point the server at it with `Storage:DatabasePath`. Check the working
@@ -265,8 +266,8 @@ Tokens expire after 24 hours by default; `--hours` accepts 1 through 168. An
 advanced user can POST `{ "username": "alice", "registrationToken": "..." }`
 to `/registration/v1/users` over HTTPS. The response includes the numeric
 `userId` and an `accessToken` shown once. The same registration token cannot be
-used again. To obtain a delivery secret without linking Telegram, authenticate
-with the access token and call `/manage/v1/delivery-secret/rotate`. Alternatively,
+used again. To obtain your delivery secret without linking Telegram, authenticate
+with the access token and call `GET /manage/v1/delivery-secret` (or `POST /manage/v1/delivery-secret/rotate` to replace it). Alternatively,
 in private Telegram chat use `/register alice <registration-token>`; this creates
 and links the account and shows the management token once. Do not send tokens in public chats. Telegram bot
 chats are not end-to-end encrypted. If a response is lost after registration,
@@ -280,22 +281,22 @@ Unlink an existing association before changing users.
 For CLI administration, run these from the shared database working directory:
 
 ```console
-$ ss-uri-gen management add MyUser laptop <sha256-hex>
-$ ss-uri-gen management generate MyUser phone
-$ ss-uri-gen management list MyUser
-$ ss-uri-gen management revoke MyUser phone
-$ ss-uri-gen management telegram list
-$ ss-uri-gen management telegram remove <telegram-user-id>
+$ ss-uri-gen management-token add MyUser laptop <sha256-hex>
+$ ss-uri-gen management-token issue MyUser phone
+$ ss-uri-gen management-token list MyUser
+$ ss-uri-gen management-token revoke MyUser phone
+$ ss-uri-gen telegram association list
+$ ss-uri-gen telegram association remove <telegram-user-id>
 ```
 
-`management telegram list` prints each Telegram user ID with its linked user name.
-`management telegram remove` deletes the association directly; it is intended for
+`telegram association list` prints each Telegram user ID with its linked user ID and user name.
+`telegram association remove` deletes the association directly; it is intended for
 operators and is not gated by the bot's self-service association switch.
 
 A token is the unpadded base64url encoding of 32 cryptographically random bytes;
 the submitted hash is the hexadecimal SHA-256 of those **bytes**, not the text
-encoding. `ss-uri-gen generate-management-token` can generate a token and its
-hash locally without saving it. The CLI `management generate` saves the hash
+encoding. `ss-uri-gen management-token generate` can generate a token and its
+hash locally without saving it. The CLI `management-token issue` saves the hash
 and prints the token once; protect terminal output and transfer the token securely.
 The `add` command accepts uppercase or lowercase hexadecimal. Backups and exported
 hashes must remain protected.
@@ -375,6 +376,7 @@ and ReDoc):
   requires both values. GET also returns current Outline usage and per-user
   counters.
 - `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
+- `GET /manage/v1/delivery-secret` returns the authenticated user's current online config delivery secret.
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
 
 Refreshing the delivery secret invalidates old dynamic URLs. Refresh clients' URLs
@@ -427,7 +429,7 @@ plus the private groups you own or belong to; group owners are shown, and node
 counts are intentionally omitted because they are not meaningful for private
 groups.
 
-To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens. The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
+To host your Telegram bot, register a bot at [Bot Father](https://t.me/BotFather) and get the bot token. For the server webhook, configure `TelegramBotWebhook:Url` and a randomly generated `TelegramBotWebhook:SecretToken` of 32–256 ASCII letters, digits, underscores or hyphens (you can generate one with `ss-uri-gen telegram generate-webhook-secret`). The server requires this secret and validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before accepting updates. Existing webhook deployments must set a strong secret before upgrading. Keep the token secret, use HTTPS and configure the proxy to forward the header without logging it.
 
 Linked users can manage their resources in private chats. Commands use positional
 arguments plus optional `key=value` fields. Wrap a name or value containing
@@ -488,17 +490,48 @@ The commands are also available in the long-polling bot. When the webhook queue
 is full the server returns 503 so Telegram can retry; webhook delivery is not
 exactly-once, so check the outcome before repeating a command.
 
-Use the configuration CLI from the shared database working directory to configure
-bot options for either webhook or long-polling mode. For example:
+Configure Telegram bot options under the `TelegramBot` section in `appsettings.json`
+for either the webhook host (`ss-uri-gen-server`) or the standalone long-polling
+host (`ss-uri-gen-chatbot-telegram-long-polling`):
 
-```console
-$ ss-uri-gen-chatbot-telegram config set --bot-token "YOUR_BOT_TOKEN"
-$ ss-uri-gen-chatbot-telegram config get
+```json
+{
+  "TelegramBot": {
+    "BotToken": "YOUR_BOT_TOKEN",
+    "ServiceName": "",
+    "UsersCanSeeAllUsers": false,
+    "UsersCanSeeAllGroups": false,
+    "UsersCanSeeGroupDataUsage": false,
+    "UsersCanSeeGroupDataLimit": false,
+    "AllowChatAssociation": true
+  }
+}
 ```
 
-The bot token can instead be supplied via the `TELEGRAM_BOT_TOKEN` environment
-variable, which takes precedence over the stored token. To run the separate
-long-polling bot (without a webhook bot running at the same time):
+- `BotToken`: Telegram bot token from BotFather. The `TELEGRAM_BOT_TOKEN` environment variable takes precedence if set.
+- `ServiceName`: Optional service name shown in `/start` welcome messages.
+- `UsersCanSeeAllUsers`: Whether users may view all registered users and their usage/limits (default `false`).
+- `UsersCanSeeAllGroups`: Whether users may see all groups instead of only public, owned, or joined groups (default `false`).
+- `UsersCanSeeGroupDataUsage`: Whether users may query group data usage (default `false`).
+- `UsersCanSeeGroupDataLimit`: Whether users may view group data limits (default `false`).
+- `AllowChatAssociation`: Whether users can register, link, or unlink their Telegram account via the bot (default `true`).
+
+When using webhook mode in `ss-uri-gen-server`, also configure `TelegramBotWebhook`
+in `appsettings.json` (generate `SecretToken` with `ss-uri-gen telegram generate-webhook-secret`):
+
+```json
+{
+  "TelegramBotWebhook": {
+    "RoutePattern": "/flight-attendant",
+    "Url": "https://example.com/your-secret-path/flight-attendant",
+    "SecretToken": "GENERATED_WEBHOOK_SECRET"
+  }
+}
+```
+
+For the standalone long-polling bot (`ss-uri-gen-chatbot-telegram-long-polling`),
+point `Storage:DatabasePath` (default `data.db`) to the shared SQLite database if
+it is not in the working directory, and do not run a webhook bot at the same time:
 
 ```console
 $ ss-uri-gen-chatbot-telegram-long-polling

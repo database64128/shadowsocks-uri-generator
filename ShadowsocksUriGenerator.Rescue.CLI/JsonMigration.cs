@@ -1,5 +1,3 @@
-using ShadowsocksUriGenerator.Chatbot.Telegram;
-using ShadowsocksUriGenerator.Storage;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -28,7 +26,7 @@ internal static class JsonMigration
             stage = "reading Settings.json";
             var settings = File.Exists(settingsPath) ? await ReadAsync(settingsPath, LegacyJsonSerializerContext.Default.LegacySettingsDocument, cancellationToken) : new LegacySettingsDocument();
             stage = "reading TelegramBotConfig.json";
-            BotConfig? bot = File.Exists(botPath) ? await ReadAsync(botPath, LegacyJsonSerializerContext.Default.BotConfig, cancellationToken) : null;
+            LegacyBotConfigDocument? bot = File.Exists(botPath) ? await ReadAsync(botPath, LegacyJsonSerializerContext.Default.LegacyBotConfigDocument, cancellationToken) : null;
 
             stage = "validating Users.json";
             users.Update();
@@ -43,9 +41,7 @@ internal static class JsonMigration
             if (bot is not null)
             {
                 stage = "validating TelegramBotConfig.json";
-                if (bot.Version < 0 || bot.Version > BotConfig.DefaultVersion)
-                    throw new InvalidDataException($"Unsupported TelegramBotConfig.json version {bot.Version}.");
-                bot.UpdateBotConfig();
+                bot.Update();
             }
 
             stage = "resolving Telegram chat associations";
@@ -58,21 +54,21 @@ internal static class JsonMigration
                     else
                         Console.Error.WriteLine($"Warning: skipped TelegramBotConfig.json association for Telegram user {telegramId}: the referenced user is missing from Users.json.");
                 }
-            BotData? botData = bot is null ? null : new BotData
-            {
-                BotToken = bot.BotToken,
-                ServiceName = bot.ServiceName,
-                UsersCanSeeAllUsers = bot.UsersCanSeeAllUsers,
-                UsersCanSeeAllGroups = bot.UsersCanSeeAllGroups,
-                UsersCanSeeGroupDataUsage = bot.UsersCanSeeGroupDataUsage,
-                UsersCanSeeGroupDataLimit = bot.UsersCanSeeGroupDataLimit,
-                AllowChatAssociation = bot.AllowChatAssociation,
-                ChatAssociations = associations,
-            };
+
             stage = "writing SQLite database";
-            int result = await NewDatabaseWriter.WriteAsync(databasePath, users, nodes, settings, botData, cancellationToken);
+            int result = await NewDatabaseWriter.WriteAsync(
+                databasePath,
+                users,
+                nodes,
+                settings,
+                bot is null ? null : associations,
+                cancellationToken);
             if (result == 0)
+            {
                 Console.WriteLine($"Imported legacy data into {databasePath}. The source files were not modified.");
+                if (bot is not null)
+                    Console.WriteLine("Telegram chat associations were imported into SQLite. Configure bot settings under TelegramBot in appsettings.json.");
+            }
             return result;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)

@@ -221,3 +221,17 @@ internal sealed class LegacySsmStatsBase
     public ulong TcpSessions { get; set; }
     public ulong UdpSessions { get; set; }
 }
+
+internal sealed class LegacyBotConfigDocument
+{
+    public const int DefaultVersion = 1;
+
+    public int Version { get; set; } = DefaultVersion;
+    public Dictionary<long, string> ChatAssociations { get; set; } = [];
+
+    public void Update()
+    {
+        if (Version < 0 || Version > DefaultVersion)
+            throw new InvalidDataException($"Unsupported TelegramBotConfig.json version {Version}.");
+    }
+}

@@ -17,7 +17,6 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     public DbSet<SsmTrafficSampleRecord> SsmTrafficSamples => Set<SsmTrafficSampleRecord>();
     public DbSet<SsmUserTrafficSampleRecord> SsmUserTrafficSamples => Set<SsmUserTrafficSampleRecord>();
     public DbSet<SettingsRecord> Settings => Set<SettingsRecord>();
-    public DbSet<BotSettingsRecord> BotSettings => Set<BotSettingsRecord>();
     public DbSet<BotAssociationRecord> BotAssociations => Set<BotAssociationRecord>();
     public DbSet<ManagementTokenRecord> ManagementTokens => Set<ManagementTokenRecord>();
 
@@ -60,7 +59,6 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasOne(x => x.Sample).WithMany(x => x.Users).HasForeignKey(x => x.SampleId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<SettingsRecord>().HasKey(x => x.Id);
-        modelBuilder.Entity<BotSettingsRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<BotAssociationRecord>().HasKey(x => x.TelegramUserId);
         modelBuilder.Entity<BotAssociationRecord>().HasIndex(x => x.UserId);
         modelBuilder.Entity<BotAssociationRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.Cascade);

@@ -48,9 +48,10 @@ public class JsonMigrationIntegrationTests
             await Assert.That(settings.OutlineServerApplyDataLimitOnAssociation).IsTrue();
             await using (var context = new StorageContext(options))
             {
-                await Assert.That((await context.BotSettings.SingleAsync()).BotToken).IsEqualTo("test-token");
                 await Assert.That((await context.BotAssociations.SingleAsync()).UserId).IsEqualTo((await context.Users.SingleAsync()).Id);
             }
+            await Assert.That(output).Contains("appsettings.json");
+            await Assert.That(output.Contains("test-token", StringComparison.Ordinal)).IsFalse();
             var second = await RunMigration(directory, database);
             await Assert.That(second.exitCode).IsNotEqualTo(0);
             await Assert.That(await store.GetRevisionAsync()).IsEqualTo(1);

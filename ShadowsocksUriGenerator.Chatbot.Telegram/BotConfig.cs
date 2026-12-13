@@ -1,42 +1,8 @@
-using ShadowsocksUriGenerator.Storage;
-
 namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public sealed class BotConfig
 {
-    public static BotConfig FromRecord(BotSettingsRecord? record) => record is null
-        ? new()
-        : new()
-        {
-            BotToken = record.BotToken,
-            ServiceName = record.ServiceName,
-            UsersCanSeeAllUsers = record.UsersCanSeeAllUsers,
-            UsersCanSeeAllGroups = record.UsersCanSeeAllGroups,
-            UsersCanSeeGroupDataUsage = record.UsersCanSeeGroupDataUsage,
-            UsersCanSeeGroupDataLimit = record.UsersCanSeeGroupDataLimit,
-            AllowChatAssociation = record.AllowChatAssociation,
-        };
-
-    public void UpdateDatabase(BotData data)
-    {
-        data.BotToken = BotToken;
-        data.ServiceName = ServiceName;
-        data.UsersCanSeeAllUsers = UsersCanSeeAllUsers;
-        data.UsersCanSeeAllGroups = UsersCanSeeAllGroups;
-        data.UsersCanSeeGroupDataUsage = UsersCanSeeGroupDataUsage;
-        data.UsersCanSeeGroupDataLimit = UsersCanSeeGroupDataLimit;
-        data.AllowChatAssociation = AllowChatAssociation;
-    }
-
-    /// Gets the default bot config version
-    /// used by this version of the app.
-    /// </summary>
-    public static int DefaultVersion => 1;
-
-    /// <summary>
-    /// Gets or sets the bot config version number.
-    /// </summary>
-    public int Version { get; set; } = DefaultVersion;
+    public const string SectionName = "TelegramBot";
 
     /// <summary>
     /// Gets or sets the Telegram bot token.
@@ -75,7 +41,7 @@ public sealed class BotConfig
     /// <summary>
     /// Gets or sets whether users are allowed
     /// to see other group member's data limit.
-    /// Defaults to false;
+    /// Defaults to false.
     /// </summary>
     public bool UsersCanSeeGroupDataLimit { get; set; }
 
@@ -85,25 +51,4 @@ public sealed class BotConfig
     /// Defaults to true.
     /// </summary>
     public bool AllowChatAssociation { get; set; } = true;
-
-    /// <summary>
-    /// Gets or sets the dictionary to store chat association data.
-    /// Key is Telegram user ID. Values are legacy delivery secrets; the database stores numeric user IDs.
-    /// </summary>
-    public Dictionary<long, string> ChatAssociations { get; set; } = [];
-
-    /// <summary>
-    /// Updates the current object to the latest version.
-    /// </summary>
-    public void UpdateBotConfig()
-    {
-        switch (Version)
-        {
-            case 0: // nothing to do
-                Version++;
-                goto default; // go to the next update path
-            default:
-                break;
-        }
-    }
 }

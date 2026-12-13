@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
@@ -20,10 +21,36 @@ public sealed partial class UpdateHandler
     private readonly DbContextOptions<StorageContext> _databaseOptions;
     private readonly BotDatabase _database;
     private readonly OwnedResourceDatabase _ownedDatabase;
+    private readonly Func<BotConfig> _getConfig;
     private readonly BotCommandDefinition[] _definitions;
     private readonly FrozenDictionary<string, BotCommandDefinition> _commands;
 
-    public UpdateHandler(string botUsername, ILogger logger, ITelegramBotClient botClient, DbContextOptions<StorageContext> databaseOptions)
+    public UpdateHandler(
+        string botUsername,
+        ILogger logger,
+        ITelegramBotClient botClient,
+        DbContextOptions<StorageContext> databaseOptions,
+        IOptionsMonitor<BotConfig> botConfigOptions)
+        : this(botUsername, logger, botClient, databaseOptions, () => botConfigOptions.CurrentValue)
+    {
+    }
+
+    public UpdateHandler(
+        string botUsername,
+        ILogger logger,
+        ITelegramBotClient botClient,
+        DbContextOptions<StorageContext> databaseOptions,
+        BotConfig? botConfig = null)
+        : this(botUsername, logger, botClient, databaseOptions, () => botConfig ?? new BotConfig())
+    {
+    }
+
+    private UpdateHandler(
+        string botUsername,
+        ILogger logger,
+        ITelegramBotClient botClient,
+        DbContextOptions<StorageContext> databaseOptions,
+        Func<BotConfig> getConfig)
     {
         _botUsername = botUsername;
         _logger = logger;
@@ -31,6 +58,7 @@ public sealed partial class UpdateHandler
         _databaseOptions = databaseOptions;
         _database = new(databaseOptions);
         _ownedDatabase = new(databaseOptions);
+        _getConfig = getConfig;
 
         _definitions =
         [
@@ -134,7 +162,7 @@ public sealed partial class UpdateHandler
                 return;
             }
 
-            var config = await _database.GetConfigAsync(cancellationToken);
+            var config = _getConfig();
             var context = new CommandContext(
                 _botClient,
                 message,

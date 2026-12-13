@@ -141,6 +141,10 @@ public class MinimalApiIntegrationTests
                 await Assert.That(serverProperties.TryGetProperty("plugin_version", out _)).IsTrue();
                 var singProperties = schemas.GetProperty("SingBoxOutboundConfig").GetProperty("properties");
                 await Assert.That(singProperties.TryGetProperty("udp_over_tcp", out _)).IsTrue();
+                var singMultiplexProperties = schemas.GetProperty("SingBoxMultiplexConfig").GetProperty("properties");
+                await Assert.That(singMultiplexProperties.TryGetProperty("max_connections", out _)).IsTrue();
+                await Assert.That(singMultiplexProperties.TryGetProperty("min_streams", out _)).IsTrue();
+                await Assert.That(singMultiplexProperties.TryGetProperty("max_streams", out _)).IsTrue();
                 var oocProperties = schemas.GetProperty("OOCv1ShadowsocksConfig").GetProperty("properties");
                 await Assert.That(oocProperties.TryGetProperty("bytesUsed", out _)).IsTrue();
             }

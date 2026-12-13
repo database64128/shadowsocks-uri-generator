@@ -374,34 +374,6 @@ public sealed class SettingsRecord
     public bool ServiceDeployToServers { get; set; }
 }
 
-/// <summary>Stores Telegram bot settings.</summary>
-public sealed class BotSettingsRecord
-{
-    /// <summary>Gets or sets the singleton row ID, which is always 1.</summary>
-    public int Id { get; set; }
-
-    /// <summary>Gets or sets the Telegram bot token.</summary>
-    public string BotToken { get; set; } = "";
-
-    /// <summary>Gets or sets the service name displayed in the welcome message.</summary>
-    public string ServiceName { get; set; } = "";
-
-    /// <summary>Gets or sets whether any user may list all users.</summary>
-    public bool UsersCanSeeAllUsers { get; set; }
-
-    /// <summary>Gets or sets whether any user may list all groups.</summary>
-    public bool UsersCanSeeAllGroups { get; set; }
-
-    /// <summary>Gets or sets whether users may query group data usage.</summary>
-    public bool UsersCanSeeGroupDataUsage { get; set; }
-
-    /// <summary>Gets or sets whether users may query group data limits.</summary>
-    public bool UsersCanSeeGroupDataLimit { get; set; }
-
-    /// <summary>Gets or sets whether chats may associate themselves with a user.</summary>
-    public bool AllowChatAssociation { get; set; } = true;
-}
-
 /// <summary>Associates a Telegram user with a local user.</summary>
 public sealed class BotAssociationRecord
 {

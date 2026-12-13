@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+[JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
 public class ShadowsocksGoClientConfig
 {
     public string Name { get; set; } = "";

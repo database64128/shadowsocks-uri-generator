@@ -11,8 +11,9 @@ namespace ShadowsocksUriGenerator.Server;
 public sealed partial class TelegramBotWebhookService(
     ILogger<TelegramBotWebhookService> logger,
     IOptions<TelegramBotWebhookOptions> options,
+    IOptionsMonitor<BotConfig> botConfigOptions,
     IHttpClientFactory httpClientFactory,
-    DbContextOptions<StorageContext> databaseOptions) : BotService(logger, httpClientFactory.CreateClient(), databaseOptions)
+    DbContextOptions<StorageContext> databaseOptions) : BotService(logger, httpClientFactory.CreateClient(), databaseOptions, botConfigOptions)
 {
     private readonly TelegramBotWebhookOptions _options = options.Value;
     private Task? _startupTask;
