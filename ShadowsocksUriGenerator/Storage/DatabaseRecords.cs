@@ -131,6 +131,14 @@ public sealed class GroupRecord
     /// <summary>Gets or sets the Shadowsocks Server Management API v1 (SSMv1) base URI.</summary>
     public string? SsmBaseUri { get; set; }
 
+    /// <summary>
+    /// Gets or sets whether <see cref="SsmBaseUri"/> is exempt from the owner endpoint policy.
+    /// Base URIs set by the administrator through the CLI, and those configured before the policy existed,
+    /// may use plain HTTP, loopback, or private networks. Base URIs set through the owner API or the
+    /// Telegram bot are not exempt and must be public HTTPS endpoints.
+    /// </summary>
+    public bool SsmEndpointExempt { get; set; }
+
     /// <summary>Gets or sets the encryption method used for SSMv1-managed credentials.</summary>
     public string? SsmServerMethod { get; set; }
 

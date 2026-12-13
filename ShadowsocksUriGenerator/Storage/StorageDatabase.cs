@@ -8,7 +8,7 @@ namespace ShadowsocksUriGenerator.Storage;
 
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
-    public const int CurrentSchemaVersion = 9;
+    public const int CurrentSchemaVersion = 10;
 
     public DbContextOptions<StorageContext> Options => options;
 
@@ -53,7 +53,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         // The schema may have changed after releasing the read session and before acquiring this lock.
         await using var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
-        if (schemaVersion is 7 or 8 or 9 && !await SchemaMatchesAsync(db, cancellationToken))
+        if (schemaVersion is 7 or 8 or 9 or 10 && !await SchemaMatchesAsync(db, cancellationToken))
         {
             // A previous development build advanced the revision while dropping the SSM history
             // tables, accumulating usage into columns this model no longer has, and adding
@@ -114,6 +114,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             schemaVersion = 9;
             await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
         }
+        if (schemaVersion == 9)
+        {
+            await UpgradeV9ToV10Async(db, cancellationToken);
+            schemaVersion = 10;
+            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 10 WHERE Id = 1", cancellationToken);
+        }
         ValidateSchema(schemaVersion);
         // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
         // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -130,7 +136,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9))
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10))
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
@@ -750,6 +756,22 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             WHERE Id = 1 AND NextGroupId <= (SELECT COALESCE(MAX(Id), 0) FROM Groups);
             """, cancellationToken);
         return result;
+    }
+
+    /// <summary>
+    /// Adds the SSMv1 endpoint policy exemption. Every SSMv1 base URI configured before v10 stays exempt,
+    /// regardless of the group owner, so existing deployments on plain HTTP or private networks keep working.
+    /// </summary>
+    private static async Task UpgradeV9ToV10Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        // Repairing a damaged schema rewinds it to v6 and replays this step. Never re-grant exemptions
+        // that were already persisted and later cleared by an owner.
+        if (await ColumnExistsAsync(db, "Groups", "SsmEndpointExempt", cancellationToken))
+            return;
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE Groups ADD COLUMN SsmEndpointExempt INTEGER NOT NULL DEFAULT 0;
+            UPDATE Groups SET SsmEndpointExempt = 1 WHERE SsmBaseUri IS NOT NULL;
+            """, cancellationToken);
     }
 
     private static async Task<bool> HasNonCanonicalGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)

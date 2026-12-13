@@ -172,6 +172,8 @@ internal static class NewDatabaseWriter
             HasOutlineAccessKeys = group.OutlineAccessKeys is not null,
             HasOutlineDataUsage = group.OutlineDataUsage is not null,
             SsmBaseUri = ssm?.BaseUri.ToString(),
+            // Every SSMv1 server configured in the legacy JSON storage predates the owner endpoint policy.
+            SsmEndpointExempt = ssm is not null,
             SsmServerMethod = ssm?.ServerMethod,
             SsmServerName = ssm?.ServerInfo?.Server,
             SsmApiVersion = ssm?.ServerInfo?.ApiVersion,

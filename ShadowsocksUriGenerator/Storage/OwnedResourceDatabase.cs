@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
+using ShadowsocksUriGenerator.SSMv1;
 using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -809,8 +810,13 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         if (serverMethod is null && ownedGroup.SsmServerMethod is null)
             return OwnedResourceResult.InvalidInput;
+        // A base URI chosen by the owner is never exempt. Changing only the server method keeps
+        // the existing base URI and its exemption, which may have been granted by the administrator.
         if (baseUri is not null)
+        {
             ownedGroup.SsmBaseUri = uri!.ToString();
+            ownedGroup.SsmEndpointExempt = false;
+        }
         if (serverMethod is not null)
             ownedGroup.SsmServerMethod = serverMethod;
         await db.SaveChangesAsync(cancellationToken);
@@ -835,6 +841,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (result != OwnedResourceResult.Success)
             return result;
         group!.SsmBaseUri = null;
+        group.SsmEndpointExempt = false;
         group.SsmServerMethod = null;
         group.SsmServerName = null;
         group.SsmApiVersion = null;
@@ -979,12 +986,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
 
     private static string? EmptyToNull(string value) => value.Length == 0 ? null : value;
 
+    // Base URIs set through the owner API or the Telegram bot must be public HTTPS endpoints.
+    // Plain HTTP, loopback, and private networks remain available through the CLI, which marks the base URI exempt.
     private static bool TryParseSsmv1BaseUri(string value, out Uri? uri)
     {
         uri = null;
         return value.Length <= 2048 &&
             Uri.TryCreate(value, UriKind.Absolute, out uri) &&
-            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+            SSMv1EndpointPolicy.IsAllowedOwnedBaseUri(uri);
     }
 
     private static bool IsValidServerMethod(string value) =>

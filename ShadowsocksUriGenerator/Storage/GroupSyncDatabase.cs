@@ -74,6 +74,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
     }
 
     private static readonly HttpClient s_httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient s_ssmAdminHttpClient = SSMv1EndpointPolicy.CreateAdminHttpClient();
+    private static readonly HttpClient s_ssmOwnedHttpClient = SSMv1EndpointPolicy.CreateOwnedHttpClient();
 
     private async Task<GroupSyncReport> SyncTargetsAsync(IReadOnlyList<GroupRecord> groups, bool pull, CancellationToken cancellationToken)
     {
@@ -357,7 +359,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             : FetchOutlineAsync(group, httpClient, cancellationToken);
         Task<SsmPullData>? ssmTask = group.SsmBaseUri is null
             ? null
-            : FetchSsmAsync(group, httpClient, cancellationToken);
+            : FetchSsmAsync(group, cancellationToken);
         if (outlineTask is null && ssmTask is null)
             return;
 
@@ -399,7 +401,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             : FetchOutlineDeployAsync(group, memberships, httpClient, cancellationToken);
         Task<SsmDeployData>? ssmTask = group.SsmBaseUri is null
             ? null
-            : FetchSsmDeployAsync(group, memberships, httpClient, cancellationToken);
+            : FetchSsmDeployAsync(group, memberships, cancellationToken);
         if (outlineTask is null && ssmTask is null)
             return;
 
@@ -575,9 +577,25 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         group.HasOutlineAccessKeys = true;
     }
 
-    private static async Task<SsmPullData> FetchSsmAsync(GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
+    /// <summary>
+    /// Exempt base URIs (set through the CLI or configured before the policy) keep plain HTTP,
+    /// loopback, and private network access, whoever owns the group. Base URIs set through the
+    /// owner API or the Telegram bot are re-validated on every sync, including scheduled ones,
+    /// and go through the SSRF-hardened client that checks each resolved address.
+    /// </summary>
+    private static SSMv1ApiClient CreateSsmClient(GroupRecord group)
     {
-        var api = new SSMv1ApiClient(httpClient, new Uri(group.SsmBaseUri!));
+        var baseUri = new Uri(group.SsmBaseUri!);
+        if (group.SsmEndpointExempt)
+            return new(s_ssmAdminHttpClient, baseUri);
+        if (!SSMv1EndpointPolicy.IsAllowedOwnedBaseUri(baseUri))
+            throw new SSMv1ApiException("SSMv1 base URI set by a group owner must be a public HTTPS endpoint.");
+        return new(s_ssmOwnedHttpClient, baseUri);
+    }
+
+    private static async Task<SsmPullData> FetchSsmAsync(GroupRecord group, CancellationToken cancellationToken)
+    {
+        var api = CreateSsmClient(group);
         var info = await api.GetServerInfoAsync(cancellationToken);
         var users = (await api.ListUsersAsync(cancellationToken))?.Users ?? [];
         var stats = await api.GetAndClearStatsAsync(cancellationToken);
@@ -650,20 +668,12 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         db.SsmTrafficSamples.Add(sample);
     }
 
-    private static async Task DeploySsmAsync(StorageContext db, GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
-    {
-        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).OrderBy(x => x.UserName).ToArrayAsync(cancellationToken);
-        var data = await FetchSsmDeployAsync(group, memberships, httpClient, cancellationToken);
-        await ApplySsmDeployAsync(db, group, data, cancellationToken);
-    }
-
     private static async Task<SsmDeployData> FetchSsmDeployAsync(
         GroupRecord group,
         MembershipRecord[] memberships,
-        HttpClient httpClient,
         CancellationToken cancellationToken)
     {
-        var api = new SSMv1ApiClient(httpClient, new Uri(group.SsmBaseUri!));
+        var api = CreateSsmClient(group);
         var serverUsers = (await api.ListUsersAsync(cancellationToken))?.Users ?? [];
         var memberNames = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
         foreach (var serverUser in serverUsers.Where(x => !memberNames.Contains(x.Username)))
