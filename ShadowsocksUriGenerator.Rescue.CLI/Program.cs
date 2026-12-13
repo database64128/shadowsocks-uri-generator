@@ -16,8 +16,9 @@ var rootCommand = new RootCommand("Import legacy JSON data into a new SQLite dat
             migrateCommand,
         };
 
-Console.OutputEncoding = Encoding.UTF8;
-await using var stdout = new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 16 * 1024)
+var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+Console.OutputEncoding = utf8NoBom;
+await using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8NoBom, 16 * 1024)
 {
     AutoFlush = false,
 };

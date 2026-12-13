@@ -166,9 +166,6 @@ var settingsCommand = new Command("settings", "Manage settings.")
 var interactiveCommand = new Command("interactive", "Enter interactive mode (REPL). Exit with 'exit' or 'quit'.");
 
 var serviceCommand = new Command("service", "The scheduled service has moved to the server.");
-var managementTokenCommand = new Command("generate-management-token", "Generate a separate owner-management token and its SHA-256 hash.");
-managementTokenCommand.SetAction(_ => ManagementTokenCommand.Generate());
-var managementCommand = ManagementCommands.Create();
 
 var rootCommand = new RootCommand("A light-weight command line automation tool for managing federated Shadowsocks servers. Automate deployments of Outline servers. Deliver configurations to users with Open Online Config (OOC).")
         {
@@ -181,8 +178,8 @@ var rootCommand = new RootCommand("A light-weight command line automation tool f
             settingsCommand,
             interactiveCommand,
             serviceCommand,
-            managementTokenCommand,
-            managementCommand,
+            ManagementTokenCommands.Create(),
+            TelegramCommands.Create(),
             RegistrationCommands.Create(),
         };
 
@@ -1469,8 +1466,9 @@ serviceCommand.SetAction(_ =>
     return 1;
 });
 
-Console.OutputEncoding = Encoding.UTF8;
-await using var stdout = new StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 16 * 1024)
+var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+Console.OutputEncoding = utf8NoBom;
+await using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8NoBom, 16 * 1024)
 {
     AutoFlush = false,
 };
@@ -1479,7 +1477,7 @@ if (!Console.IsInputRedirected)
 {
     try
     {
-        Console.InputEncoding = Encoding.UTF8;
+        Console.InputEncoding = utf8NoBom;
     }
     catch (IOException)
     {

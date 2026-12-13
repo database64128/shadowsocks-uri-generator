@@ -26,7 +26,8 @@ public class ManagementTokenIntegrationTests
         var info = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;
         info.ArgumentList.Add(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "ShadowsocksUriGenerator.CLI", configuration, "ss-uri-gen.dll")));
-        info.ArgumentList.Add("generate-management-token");
+        info.ArgumentList.Add("management-token");
+        info.ArgumentList.Add("generate");
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start management CLI.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();

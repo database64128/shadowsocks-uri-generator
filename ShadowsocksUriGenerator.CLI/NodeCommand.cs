@@ -166,50 +166,68 @@ namespace ShadowsocksUriGenerator.CLI
             Console.WriteLine($"Nodes: {nodes.Count}");
             if (nodes.Count == 0)
                 return 0;
-            int nameWidth = Math.Max(4, nodes.Max(x => x.Name.Length)) + 2;
-            int groupWidth = Math.Max(5, nodes.Max(x => x.Group.Length)) + 2;
-            int hostWidth = Math.Max(4, nodes.Max(x => x.Host.Length)) + 2;
+            var rows = nodes.Select(node => (
+                Status: node.Deactivated ? "🛑" : "✅",
+                node.Name,
+                node.Group,
+                Uuid: node.Uuid.ToString(),
+                node.Host,
+                Port: node.Port.ToString(),
+                Plugin: $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}",
+                PluginOptions: node.PluginOptions ?? "")).ToArray();
             bool hasPlugin = nodes.Any(x => x.Plugin is not null || x.PluginVersion is not null || x.PluginArguments is not null || x.PluginOptions is not null);
             if (!hasPlugin)
             {
-                int[] widths = [8, nameWidth, groupWidth, 38, hostWidth, 7];
+                int[] widths = [
+                    ConsoleHelper.MeasureTableColumn("Status", rows.Select(x => x.Status)),
+                    ConsoleHelper.MeasureTableColumn("Node", rows.Select(x => x.Name)),
+                    ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Group)),
+                    ConsoleHelper.MeasureTableColumn("UUID", rows.Select(x => x.Uuid)),
+                    ConsoleHelper.MeasureTableColumn("Host", rows.Select(x => x.Host)),
+                    ConsoleHelper.MeasureTableColumn("Port", rows.Select(x => x.Port)),
+                ];
+                ReadOnlySpan<TableColumnAlignment> alignments = [
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Left,
+                    TableColumnAlignment.Left,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                ];
                 Console.Out.WriteTableBorder(widths);
-                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port"]);
+                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port"], alignments);
                 Console.Out.WriteTableBorder(widths);
-                foreach (var node in nodes)
-                    Console.Out.WriteTableRow(widths, [
-                        node.Deactivated ? "🛑" : "✅",
-                        node.Name,
-                        node.Group,
-                        node.Uuid.ToString(),
-                        node.Host,
-                        node.Port.ToString(),
-                    ]);
+                foreach (var row in rows)
+                    Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port], alignments);
                 Console.Out.WriteTableBorder(widths);
             }
             else
             {
-                int pluginInfoLength = nodes.Max(x => (x.Plugin?.Length ?? 0) + (x.PluginVersion?.Length ?? 0) + (x.PluginArguments?.Length ?? 0));
-                int pluginWidth = pluginInfoLength > 6 ? pluginInfoLength + 2 : 8;
-                int pluginOptionsWidth = nodes.Max(x => x.PluginOptions?.Length ?? 0) > 14 ? nodes.Max(x => x.PluginOptions?.Length ?? 0) + 2 : 16;
-                int[] widths = [8, nameWidth, groupWidth, 38, hostWidth, 7, pluginWidth, pluginOptionsWidth];
+                int[] widths = [
+                    ConsoleHelper.MeasureTableColumn("Status", rows.Select(x => x.Status)),
+                    ConsoleHelper.MeasureTableColumn("Node", rows.Select(x => x.Name)),
+                    ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Group)),
+                    ConsoleHelper.MeasureTableColumn("UUID", rows.Select(x => x.Uuid)),
+                    ConsoleHelper.MeasureTableColumn("Host", rows.Select(x => x.Host)),
+                    ConsoleHelper.MeasureTableColumn("Port", rows.Select(x => x.Port)),
+                    ConsoleHelper.MeasureTableColumn("Plugin", rows.Select(x => x.Plugin)),
+                    ConsoleHelper.MeasureTableColumn("Plugin Options", rows.Select(x => x.PluginOptions)),
+                ];
+                ReadOnlySpan<TableColumnAlignment> alignments = [
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Left,
+                    TableColumnAlignment.Left,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                    TableColumnAlignment.Right,
+                ];
                 Console.Out.WriteTableBorder(widths);
-                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "Plugin", "Plugin Options"]);
+                Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "Plugin", "Plugin Options"], alignments);
                 Console.Out.WriteTableBorder(widths);
-                foreach (var node in nodes)
-                {
-                    string plugin = $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}";
-                    Console.Out.WriteTableRow(widths, [
-                        node.Deactivated ? "🛑" : "✅",
-                        node.Name,
-                        node.Group,
-                        node.Uuid.ToString(),
-                        node.Host,
-                        node.Port.ToString(),
-                        plugin,
-                        node.PluginOptions ?? "",
-                    ]);
-                }
+                foreach (var row in rows)
+                    Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port, row.Plugin, row.PluginOptions], alignments);
                 Console.Out.WriteTableBorder(widths);
             }
             return 0;

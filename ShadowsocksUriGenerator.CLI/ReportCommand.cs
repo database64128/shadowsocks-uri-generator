@@ -45,9 +45,6 @@ namespace ShadowsocksUriGenerator.CLI
                 ? groups.Aggregate(0UL, (sum, x) => sum + x.BytesRemaining)
                 : 0UL;
 
-            int groupWidth = Math.Max(5, groups.Select(x => x.Name.Length).DefaultIfEmpty().Max()) + 2;
-            int userWidth = Math.Max(4, userUsage.Select(x => x.Name.Length).DefaultIfEmpty().Max()) + 2;
-
             var sortedGroups = (groupSortBy ?? settings.GroupDataUsageDefaultSortBy) switch
             {
                 SortBy.DefaultDescending => Enumerable.Reverse(groups),
@@ -79,10 +76,10 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"{"Total data remaining",-24}{InteractionHelper.HumanReadableDataString1024(totalBytesRemaining)}");
             Console.WriteLine();
             Console.WriteLine("Data usage by group");
-            PrintRows(sortedGroups, groupWidth, "Group");
+            PrintRows(sortedGroups, "Group");
             Console.WriteLine();
             Console.WriteLine("Data usage by user");
-            PrintRows(sortedUsers, userWidth, "User");
+            PrintRows(sortedUsers, "User");
 
             if (!string.IsNullOrEmpty(csvOutdir))
             {
@@ -112,7 +109,7 @@ namespace ShadowsocksUriGenerator.CLI
             return 0;
         }
 
-        private static void PrintRows(IEnumerable<UsageRow> rows, int nameWidth, string heading)
+        private static void PrintRows(IEnumerable<UsageRow> rows, string heading)
         {
             var records = rows.Select(record => (
                 record.Name,
@@ -123,14 +120,14 @@ namespace ShadowsocksUriGenerator.CLI
             bool showRemaining = records.Any(x => x.Remaining.Length != 0);
             int[] widths = showRemaining
                 ? [
-                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn(heading, records.Select(x => x.Name)),
                     ConsoleHelper.MeasureTableColumn("Total", records.Select(x => x.Total)),
                     ConsoleHelper.MeasureTableColumn("Download", records.Select(x => x.Download)),
                     ConsoleHelper.MeasureTableColumn("Upload", records.Select(x => x.Upload)),
                     ConsoleHelper.MeasureTableColumn("Remaining", records.Select(x => x.Remaining)),
                 ]
                 : [
-                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn(heading, records.Select(x => x.Name)),
                     ConsoleHelper.MeasureTableColumn("Total", records.Select(x => x.Total)),
                     ConsoleHelper.MeasureTableColumn("Download", records.Select(x => x.Download)),
                     ConsoleHelper.MeasureTableColumn("Upload", records.Select(x => x.Upload)),

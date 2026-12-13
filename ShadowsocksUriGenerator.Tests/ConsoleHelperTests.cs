@@ -25,17 +25,66 @@ public class ConsoleHelperTests
     }
 
     [Test]
-    public async Task WritesTableRowsWithOneSpaceOnBothSides()
+    public async Task WritesTableRowsWithLeftFirstColumnAndRightOtherColumnsByDefault()
     {
         using var writer = new StringWriter { NewLine = "\n" };
-        int[] widths = [5, 9];
+        int[] widths = [5, 9, 10];
 
         writer.WriteTableBorder(widths);
-        writer.WriteTableRow(widths, ["A", "1"]);
+        writer.WriteTableRow(widths, ["A", "Total", "Download"]);
+        writer.WriteTableRow(widths, ["u1", "1.5 GiB", "512 MiB"]);
         writer.WriteTableBorder(widths);
 
         await Assert.That(writer.ToString()).IsEqualTo(
-            "+-----+---------+\n| A   | 1       |\n+-----+---------+\n");
+            "+-----+---------+----------+\n" +
+            "| A   |   Total | Download |\n" +
+            "| u1  | 1.5 GiB |  512 MiB |\n" +
+            "+-----+---------+----------+\n");
+    }
+
+    [Test]
+    public async Task WritesTableRowsWithExplicitAlignments()
+    {
+        using var writer = new StringWriter { NewLine = "\n" };
+        int[] widths = [4, 7, 10];
+        ReadOnlySpan<TableColumnAlignment> alignments = [TableColumnAlignment.Right, TableColumnAlignment.Left, TableColumnAlignment.Right];
+
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["ID", "User", "Groups"], alignments);
+        writer.WriteTableRow(widths, ["1", "alice", "3"], alignments);
+        writer.WriteTableBorder(widths);
+
+        await Assert.That(writer.ToString()).IsEqualTo(
+            "+----+-------+----------+\n" +
+            "| ID | User  |   Groups |\n" +
+            "|  1 | alice |        3 |\n" +
+            "+----+-------+----------+\n");
+    }
+
+    [Test]
+    public async Task MeasuresAndAlignsWideEmojiCellsByDisplayWidth()
+    {
+        using var writer = new StringWriter { NewLine = "\n" };
+        int statusWidth = ConsoleHelper.MeasureTableColumn("Status", ["✅", "🛑"]);
+        int[] widths = [statusWidth, 6];
+        ReadOnlySpan<TableColumnAlignment> alignments = [TableColumnAlignment.Right, TableColumnAlignment.Left];
+
+        writer.WriteTableBorder(widths);
+        writer.WriteTableRow(widths, ["Status", "Node"], alignments);
+        writer.WriteTableRow(widths, ["✅", "n1"], alignments);
+        writer.WriteTableRow(widths, ["🛑", "n2"], alignments);
+        writer.WriteTableBorder(widths);
+
+        await Assert.That(statusWidth).IsEqualTo(8);
+        await Assert.That(ConsoleHelper.GetDisplayWidth("✅")).IsEqualTo(2);
+        await Assert.That(ConsoleHelper.GetDisplayWidth("🛑")).IsEqualTo(2);
+        await Assert.That(ConsoleHelper.GetDisplayWidth("中文")).IsEqualTo(4);
+        await Assert.That(writer.ToString()).IsEqualTo(
+            "+--------+------+\n" +
+            "| Status | Node |\n" +
+            "|     ✅ | n1   |\n" +
+            "|     🛑 | n2   |\n" +
+            "+--------+------+\n");
     }
 
     [Test]

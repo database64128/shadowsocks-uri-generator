@@ -152,21 +152,45 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Out.WriteNameList(groups.Select(x => x.Name), onePerLine);
                 return 0;
             }
-            int nameWidth = Math.Max(5, groups.Max(x => x.Name.Length)) + 2;
-            int ownerWidth = Math.Max(5, groups.Max(x => x.Owner.Length)) + 2;
-            int[] widths = [nameWidth, 10, ownerWidth, 9, 8, 9];
+            var rows = groups.Select(g => (
+                Id: g.Id.ToString(),
+                g.Name,
+                Members: g.MemberCount.ToString(),
+                g.Owner,
+                Type: g.IsPublic ? "public" : "private",
+                Ssmv1: g.HasSsmv1 ? "Yes" : "No",
+                Outline: g.HasOutline ? "Yes" : "No")).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("ID", rows.Select(x => x.Id)),
+                ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Name)),
+                ConsoleHelper.MeasureTableColumn("Members", rows.Select(x => x.Members)),
+                ConsoleHelper.MeasureTableColumn("Owner", rows.Select(x => x.Owner)),
+                ConsoleHelper.MeasureTableColumn("Type", rows.Select(x => x.Type)),
+                ConsoleHelper.MeasureTableColumn("SSMv1", rows.Select(x => x.Ssmv1)),
+                ConsoleHelper.MeasureTableColumn("Outline", rows.Select(x => x.Outline)),
+            ];
+            ReadOnlySpan<TableColumnAlignment> alignments = [
+                TableColumnAlignment.Right,
+                TableColumnAlignment.Left,
+                TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
+            ];
             Console.Out.WriteTableBorder(widths);
-            Console.Out.WriteTableRow(widths, ["Group", "Members", "Owner", "Type", "SSMv1", "Outline"]);
+            Console.Out.WriteTableRow(widths, ["ID", "Group", "Members", "Owner", "Type", "SSMv1", "Outline"], alignments);
             Console.Out.WriteTableBorder(widths);
-            foreach (var g in groups)
+            foreach (var row in rows)
                 Console.Out.WriteTableRow(widths, [
-                    g.Name,
-                    g.MemberCount.ToString(),
-                    g.Owner,
-                    g.IsPublic ? "public" : "private",
-                    g.HasSsmv1 ? "Yes" : "No",
-                    g.HasOutline ? "Yes" : "No",
-                ]);
+                    row.Id,
+                    row.Name,
+                    row.Members,
+                    row.Owner,
+                    row.Type,
+                    row.Ssmv1,
+                    row.Outline,
+                ], alignments);
             Console.Out.WriteTableBorder(widths);
             return 0;
         }
@@ -179,9 +203,10 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return -2;
             }
+            Console.WriteLine($"ID:    {g.Id}");
             Console.WriteLine($"Group: {g.Name}");
             Console.WriteLine($"Owner: {g.Owner}");
-            Console.WriteLine($"Type: {(g.IsPublic ? "public" : "private")}");
+            Console.WriteLine($"Type:  {(g.IsPublic ? "public" : "private")}");
             Console.WriteLine($"SSMv1: {(g.SsmBaseUri is null ? "N/A" : "Configured")}");
             if (g.SsmBaseUri is not null)
             {
@@ -221,10 +246,11 @@ namespace ShadowsocksUriGenerator.CLI
             Console.WriteLine($"Members: {members.Count}");
             if (members.Count == 0)
                 return 0;
-            int userWidth = Math.Max(4, members.Max(x => x.UserName.Length)) + 2;
-            int methodWidth = Math.Max(6, members.Max(x => x.Method.Length)) + 2;
-            int passwordWidth = Math.Max(8, members.Max(x => x.Password.Length)) + 2;
-            int[] widths = [userWidth, methodWidth, passwordWidth];
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("User", members.Select(x => x.UserName)),
+                ConsoleHelper.MeasureTableColumn("Method", members.Select(x => x.Method)),
+                ConsoleHelper.MeasureTableColumn("Password", members.Select(x => x.Password)),
+            ];
             Console.Out.WriteTableBorder(widths);
             Console.Out.WriteTableRow(widths, ["User", "Method", "Password"]);
             Console.Out.WriteTableBorder(widths);
@@ -243,6 +269,7 @@ namespace ShadowsocksUriGenerator.CLI
                 Indented = true,
                 IndentSize = 4,
             };
+            await Console.Out.FlushAsync(cancellationToken);
             await using (Stream stream = Console.OpenStandardOutput())
             {
                 await using Utf8JsonWriter writer = new(stream, options);
@@ -330,19 +357,18 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
                 _ => records,
             };
-            int nameWidth = Math.Max(4, records.Select(x => x.UserName.Length).DefaultIfEmpty().Max()) + 2;
-            Console.WriteLine($"{"Group",-16}{group,-32}");
-            Console.WriteLine($"{"Range",-16}{range.Describe(),-48}");
-            Console.WriteLine($"{"Total",-16}{InteractionHelper.HumanReadableDataString1024(usage.TotalBytes),-32}");
-            Console.WriteLine($"{"Download",-16}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.DownlinkBytes),-32}");
-            Console.WriteLine($"{"Upload",-16}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.UplinkBytes),-32}");
+            Console.WriteLine($"{"Group",-18}{group}");
+            Console.WriteLine($"{"Range",-18}{range.Describe()}");
+            Console.WriteLine($"{"Total",-18}{InteractionHelper.HumanReadableDataString1024(usage.TotalBytes)}");
+            Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.DownlinkBytes)}");
+            Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.UplinkBytes)}");
             if (usage.OutlineBytes != 0UL)
-                Console.WriteLine($"{"Outline current",-16}{InteractionHelper.HumanReadableDataString1024(usage.OutlineBytes),-32}");
-            Console.WriteLine($"{"Lifetime used",-16}{InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed),-32}");
+                Console.WriteLine($"{"Outline current",-18}{InteractionHelper.HumanReadableDataString1024(usage.OutlineBytes)}");
+            Console.WriteLine($"{"Lifetime used",-18}{InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed)}");
             if (usage.BytesRemaining != 0UL)
-                Console.WriteLine($"{"Data remaining",-16}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
+                Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining)}");
             if (usage.DataLimitInBytes != 0UL)
-                Console.WriteLine($"{"Data limit",-16}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
+                Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes)}");
             if (records.Count == 0)
                 return 0;
             var rows = records.Select(record => (
@@ -354,14 +380,14 @@ namespace ShadowsocksUriGenerator.CLI
             bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
             int[] widths = showRemaining
                 ? [
-                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.UserName)),
                     ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
                     ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
                     ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
                     ConsoleHelper.MeasureTableColumn("Data Remaining", rows.Select(x => x.Remaining)),
                 ]
                 : [
-                    nameWidth,
+                    ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.UserName)),
                     ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
                     ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
                     ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
@@ -391,11 +417,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"Error: group {group} doesn't exist.");
                 return -2;
             }
-            Console.WriteLine($"{"Group",-24}{group,-32}");
+            Console.WriteLine($"{"Group",-24}{group}");
             if (g.DataLimitInBytes != 0UL)
-                Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.DataLimitInBytes),-32}");
+                Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.DataLimitInBytes)}");
             if (g.PerUserDataLimitInBytes != 0UL)
-                Console.WriteLine($"{"Per-user data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.PerUserDataLimitInBytes),-32}");
+                Console.WriteLine($"{"Per-user data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.PerUserDataLimitInBytes)}");
             return 0;
         }
 

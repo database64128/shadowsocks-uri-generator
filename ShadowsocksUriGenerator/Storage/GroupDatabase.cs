@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ShadowsocksUriGenerator.Storage;
 
 public sealed record GroupSummary(
+    int Id,
     string Name,
     bool IsPublic,
     string Owner,
@@ -11,6 +12,7 @@ public sealed record GroupSummary(
     bool HasOutline);
 
 public sealed record GroupDetails(
+    int Id,
     string Name,
     bool IsPublic,
     string Owner,
@@ -60,6 +62,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             .Select(x => new { GroupId = x.Key, Count = x.Count() })
             .ToDictionaryAsync(x => x.GroupId, x => x.Count, cancellationToken);
         return [.. rows.Select(x => new GroupSummary(
+            x.Id,
             x.Name,
             x.IsPublic,
             x.OwnerUserId is int id && owners.TryGetValue(id, out string? owner) ? owner : "N/A",
@@ -77,6 +80,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         var owners = await GetOwnerNamesAsync(db, [g.OwnerUserId], cancellationToken);
         int members = await db.Memberships.CountAsync(x => x.GroupId == g.Id, cancellationToken);
         return new(
+            g.Id,
             g.Name,
             g.IsPublic,
             g.OwnerUserId is int id && owners.TryGetValue(id, out string? owner) ? owner : "N/A",

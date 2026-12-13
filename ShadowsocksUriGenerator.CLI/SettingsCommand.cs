@@ -7,22 +7,31 @@ namespace ShadowsocksUriGenerator.CLI
     {
         public static int Print(SettingsRecord settings)
         {
-            int[] widths = [44, 42];
+            (string Key, string Value)[] rows =
+            [
+                ("UserDataUsageDefaultSortBy", settings.UserDataUsageDefaultSortBy.ToString()),
+                ("GroupDataUsageDefaultSortBy", settings.GroupDataUsageDefaultSortBy.ToString()),
+                ("OutlineServerApplyDefaultUserOnAssociation", settings.OutlineServerApplyDefaultUserOnAssociation.ToString()),
+                ("OutlineServerApplyDataLimitOnAssociation", settings.OutlineServerApplyDataLimitOnAssociation.ToString()),
+                ("OutlineServerGlobalDefaultUser", settings.OutlineServerGlobalDefaultUser.ToString()),
+                ("ApiRequestConcurrency", settings.ApiRequestConcurrency.ToString()),
+                ("SsmTrafficRetentionDays", settings.SsmTrafficRetentionDays.ToString()),
+                ("ApiServerBaseUrl", settings.ApiServerBaseUrl.ToString()),
+                ("ApiServerSecretPath", settings.ApiServerSecretPath.ToString()),
+                ("ServiceRunIntervalSecs", settings.ServiceRunIntervalSecs.ToString()),
+                ("ServicePullFromServers", settings.ServicePullFromServers.ToString()),
+                ("ServiceDeployToServers", settings.ServiceDeployToServers.ToString()),
+            ];
+            int[] widths =
+            [
+                ConsoleHelper.MeasureTableColumn("Key", rows.Select(x => x.Key)),
+                ConsoleHelper.MeasureTableColumn("Value", rows.Select(x => x.Value)),
+            ];
             Console.Out.WriteTableBorder(widths);
             Console.Out.WriteTableRow(widths, ["Key", "Value"]);
             Console.Out.WriteTableBorder(widths);
-            Console.Out.WriteTableRow(widths, ["UserDataUsageDefaultSortBy", settings.UserDataUsageDefaultSortBy.ToString()]);
-            Console.Out.WriteTableRow(widths, ["GroupDataUsageDefaultSortBy", settings.GroupDataUsageDefaultSortBy.ToString()]);
-            Console.Out.WriteTableRow(widths, ["OutlineServerApplyDefaultUserOnAssociation", settings.OutlineServerApplyDefaultUserOnAssociation.ToString()]);
-            Console.Out.WriteTableRow(widths, ["OutlineServerApplyDataLimitOnAssociation", settings.OutlineServerApplyDataLimitOnAssociation.ToString()]);
-            Console.Out.WriteTableRow(widths, ["OutlineServerGlobalDefaultUser", settings.OutlineServerGlobalDefaultUser.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ApiRequestConcurrency", settings.ApiRequestConcurrency.ToString()]);
-            Console.Out.WriteTableRow(widths, ["SsmTrafficRetentionDays", settings.SsmTrafficRetentionDays.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ApiServerBaseUrl", settings.ApiServerBaseUrl.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ApiServerSecretPath", settings.ApiServerSecretPath.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ServiceRunIntervalSecs", settings.ServiceRunIntervalSecs.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ServicePullFromServers", settings.ServicePullFromServers.ToString()]);
-            Console.Out.WriteTableRow(widths, ["ServiceDeployToServers", settings.ServiceDeployToServers.ToString()]);
+            foreach (var (key, value) in rows)
+                Console.Out.WriteTableRow(widths, [key, value]);
             Console.Out.WriteTableBorder(widths);
             return 0;
         }

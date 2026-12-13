@@ -1,15 +1,35 @@
-﻿namespace ShadowsocksUriGenerator.Utils;
+﻿using System.Text;
+
+namespace ShadowsocksUriGenerator.Utils;
+
+public enum TableColumnAlignment
+{
+    Left,
+    Right,
+}
 
 public static class ConsoleHelper
 {
-    private const int DashBufferLength = 128;
+    private const int RepeatBufferLength = 128;
+
+    /// <summary>Gets the terminal display width of <paramref name="text"/>, counting wide runes and common status emojis as 2 columns.</summary>
+    public static int GetDisplayWidth(ReadOnlySpan<char> text)
+    {
+        int width = 0;
+        foreach (var rune in text.EnumerateRunes())
+            width += GetRuneDisplayWidth(rune);
+        return width;
+    }
 
     /// <summary>Gets the total width of a table column sized to its header and values, including the two padding characters.</summary>
     public static int MeasureTableColumn(string header, IEnumerable<string> values)
     {
         ArgumentNullException.ThrowIfNull(header);
         ArgumentNullException.ThrowIfNull(values);
-        return Math.Max(header.Length, values.Select(x => x.Length).DefaultIfEmpty(0).Max()) + 2;
+        int maxWidth = GetDisplayWidth(header);
+        foreach (string value in values)
+            maxWidth = Math.Max(maxWidth, GetDisplayWidth(value));
+        return maxWidth + 2;
     }
 
     /// <summary>Writes a table border to <paramref name="writer"/>.</summary>
@@ -20,13 +40,16 @@ public static class ConsoleHelper
         foreach (var columnWidth in columnWidths)
         {
             writer.Write('+');
-            WriteDashes(writer, columnWidth);
+            WriteRepeatedChar(writer, '-', columnWidth);
         }
 
         writer.WriteLine("+");
     }
 
-    /// <summary>Writes a table row with one space of padding on both sides of every cell.</summary>
+    /// <summary>
+    /// Writes a table row with one space of padding on both sides of every cell.
+    /// The first column is left-aligned and subsequent columns are right-aligned.
+    /// </summary>
     /// <param name="writer">The writer to write to.</param>
     /// <param name="columnWidths">Total width of each column, including the two padding characters.</param>
     /// <param name="cells">Cell values.</param>
@@ -37,15 +60,29 @@ public static class ConsoleHelper
             throw new ArgumentException("Table widths and cells must have the same length.");
 
         for (int i = 0; i < cells.Length; i++)
-        {
-            int contentWidth = columnWidths[i] - 2;
-            if (contentWidth < 0)
-                throw new ArgumentOutOfRangeException(nameof(columnWidths), "Table columns must be at least two characters wide.");
-            writer.Write('|');
-            writer.Write(' ');
-            writer.Write(cells[i].PadRight(contentWidth));
-            writer.Write(' ');
-        }
+            WriteTableCell(writer, columnWidths[i], cells[i], i == 0 ? TableColumnAlignment.Left : TableColumnAlignment.Right);
+        writer.WriteLine('|');
+    }
+
+    /// <summary>
+    /// Writes a table row with one space of padding on both sides of every cell using explicit column alignments.
+    /// </summary>
+    /// <param name="writer">The writer to write to.</param>
+    /// <param name="columnWidths">Total width of each column, including the two padding characters.</param>
+    /// <param name="cells">Cell values.</param>
+    /// <param name="alignments">Alignment for each column.</param>
+    public static void WriteTableRow(
+        this TextWriter writer,
+        ReadOnlySpan<int> columnWidths,
+        ReadOnlySpan<string> cells,
+        ReadOnlySpan<TableColumnAlignment> alignments)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        if (columnWidths.Length != cells.Length || alignments.Length != cells.Length)
+            throw new ArgumentException("Table widths, cells, and alignments must have the same length.");
+
+        for (int i = 0; i < cells.Length; i++)
+            WriteTableCell(writer, columnWidths[i], cells[i], alignments[i]);
         writer.WriteLine('|');
     }
 
@@ -83,18 +120,61 @@ public static class ConsoleHelper
             writer.WriteLine();
     }
 
-    private static void WriteDashes(TextWriter writer, int count)
+    private static void WriteTableCell(TextWriter writer, int columnWidth, string cell, TableColumnAlignment alignment)
+    {
+        int contentWidth = columnWidth - 2;
+        if (contentWidth < 0)
+            throw new ArgumentOutOfRangeException(nameof(columnWidth), "Table columns must be at least two characters wide.");
+        int padding = Math.Max(0, contentWidth - GetDisplayWidth(cell));
+        writer.Write('|');
+        writer.Write(' ');
+        if (alignment == TableColumnAlignment.Right)
+        {
+            WriteRepeatedChar(writer, ' ', padding);
+            writer.Write(cell);
+        }
+        else
+        {
+            writer.Write(cell);
+            WriteRepeatedChar(writer, ' ', padding);
+        }
+        writer.Write(' ');
+    }
+
+    private static int GetRuneDisplayWidth(Rune rune)
+    {
+        int value = rune.Value;
+        if (value is 0x200D or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF))
+            return 0;
+        if (value is 0x2705 or >= 0x1F000
+            or (>= 0x1100 and <= 0x115F)
+            or (>= 0x2329 and <= 0x232A)
+            or (>= 0x2E80 and <= 0x303E)
+            or (>= 0x3041 and <= 0x33FF)
+            or (>= 0x3400 and <= 0x4DBF)
+            or (>= 0x4E00 and <= 0xA4CF)
+            or (>= 0xAC00 and <= 0xD7A3)
+            or (>= 0xF900 and <= 0xFAFF)
+            or (>= 0xFE10 and <= 0xFE19)
+            or (>= 0xFE30 and <= 0xFE6F)
+            or (>= 0xFF01 and <= 0xFF60)
+            or (>= 0xFFE0 and <= 0xFFE6))
+            return 2;
+        return 1;
+    }
+
+    private static void WriteRepeatedChar(TextWriter writer, char ch, int count)
     {
         if (count <= 0)
             return;
 
-        Span<char> buffer = stackalloc char[Math.Min(count, DashBufferLength)];
-        buffer.Fill('-');
+        Span<char> buffer = stackalloc char[Math.Min(count, RepeatBufferLength)];
+        buffer.Fill(ch);
         while (count > buffer.Length)
         {
             writer.Write(buffer);
             count -= buffer.Length;
         }
-        writer.Write(buffer[..count]);
+        writer.Write(buffer.Slice(0, count));
     }
 }

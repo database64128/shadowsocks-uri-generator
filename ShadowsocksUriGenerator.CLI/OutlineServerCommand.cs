@@ -49,16 +49,16 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             var info = details.Info;
-            Console.WriteLine($"{"Name",-32}{info.Name,-36}");
-            Console.WriteLine($"{"ID",-32}{info.ServerId,-36}");
-            Console.WriteLine($"{"API key",-32}{details.ApiKey,-36}");
-            Console.WriteLine($"{"Date created",-32}{info.CreatedTimestampMs,-36}");
-            Console.WriteLine($"{"Version",-32}{info.Version,-36}");
-            Console.WriteLine($"{"Hostname",-32}{info.HostnameForAccessKeys,-36}");
-            Console.WriteLine($"{"Port for new keys",-32}{info.PortForNewAccessKeys,-36}");
-            Console.WriteLine($"{"Telemetry enabled",-32}{info.MetricsEnabled,-36}");
+            Console.WriteLine($"{"Name",-22}{info.Name}");
+            Console.WriteLine($"{"ID",-22}{info.ServerId}");
+            Console.WriteLine($"{"API key",-22}{details.ApiKey}");
+            Console.WriteLine($"{"Date created",-22}{info.CreatedTimestampMs}");
+            Console.WriteLine($"{"Version",-22}{info.Version}");
+            Console.WriteLine($"{"Hostname",-22}{info.HostnameForAccessKeys}");
+            Console.WriteLine($"{"Port for new keys",-22}{info.PortForNewAccessKeys}");
+            Console.WriteLine($"{"Telemetry enabled",-22}{info.MetricsEnabled}");
             if (details.DefaultUser is not null)
-                Console.WriteLine($"{"Admin key username",-32}{details.DefaultUser,-36}");
+                Console.WriteLine($"{"Admin key username",-22}{details.DefaultUser}");
             return 0;
         }
 

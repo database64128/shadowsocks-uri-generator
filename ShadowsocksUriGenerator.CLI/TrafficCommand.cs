@@ -24,19 +24,18 @@ internal static class TrafficCommand
         var usage = (await trafficDb.ListGroupUsageAsync(range, cancellationToken))
             .FirstOrDefault(x => string.Equals(x.Group, group, StringComparison.Ordinal));
 
-        Console.WriteLine($"{"Group",-18}{group,-32}");
-        Console.WriteLine($"{"Range",-18}{range.Describe(),-48}");
+        Console.WriteLine($"{"Group",-18}{group}");
+        Console.WriteLine($"{"Range",-18}{range.Describe()}");
         PrintCounters("Total", ssm.Totals, usage?.OutlineBytes ?? 0UL);
-        Console.WriteLine($"{"Samples",-18}{ssm.SampleCount,-32}");
+        Console.WriteLine($"{"Samples",-18}{ssm.SampleCount}");
         if (usage is not null && usage.DataLimitInBytes != 0UL)
         {
-            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes),-32}");
-            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining),-32}");
+            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes)}");
+            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining)}");
         }
         if (ssm.Users.Count == 0)
             return 0;
 
-        int nameWidth = Math.Max(4, ssm.Users.Max(x => x.UserName.Length)) + 2;
         var rows = ssm.Users.Select(user => (
             user.UserName,
             Total: Bytes(user.Counters.TotalBytes),
@@ -47,7 +46,7 @@ internal static class TrafficCommand
             Tcp: user.Counters.TcpSessions.ToString(),
             Udp: user.Counters.UdpSessions.ToString())).ToArray();
         int[] widths = [
-            nameWidth,
+            ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.UserName)),
             ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
             ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
             ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
@@ -116,25 +115,24 @@ internal static class TrafficCommand
         var total = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
         ulong outlineBytes = usage.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
 
-        Console.WriteLine($"{"User",-18}{user.Name,-32}");
-        Console.WriteLine($"{"Range",-18}{range.Describe(),-48}");
+        Console.WriteLine($"{"User",-18}{user.Name}");
+        Console.WriteLine($"{"Range",-18}{range.Describe()}");
         PrintCounters("Total", total, outlineBytes);
         if (user.DataLimitInBytes != 0UL)
         {
-            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes),-32}");
-            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes > user.BytesUsed ? user.DataLimitInBytes - user.BytesUsed : 0UL),-32}");
+            Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes)}");
+            Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes > user.BytesUsed ? user.DataLimitInBytes - user.BytesUsed : 0UL)}");
         }
         if (ssm.Count == 0)
             return 0;
 
-        int nameWidth = Math.Max(5, ssm.Max(x => x.Group.Length)) + 2;
         var rows = ssm.Select(row => (
             row.Group,
             Total: Bytes(row.Counters.TotalBytes),
             Download: Bytes(row.Counters.DownlinkBytes),
             Upload: Bytes(row.Counters.UplinkBytes))).ToArray();
         int[] widths = [
-            nameWidth,
+            ConsoleHelper.MeasureTableColumn("Group", rows.Select(x => x.Group)),
             ConsoleHelper.MeasureTableColumn("Total", rows.Select(x => x.Total)),
             ConsoleHelper.MeasureTableColumn("Download", rows.Select(x => x.Download)),
             ConsoleHelper.MeasureTableColumn("Upload", rows.Select(x => x.Upload)),
@@ -150,15 +148,15 @@ internal static class TrafficCommand
 
     private static void PrintCounters(string label, TrafficCounters counters, ulong outlineBytes)
     {
-        Console.WriteLine($"{label,-18}{InteractionHelper.HumanReadableDataString1024(counters.TotalBytes),-32}");
-        Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes),-32}");
-        Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes),-32}");
-        Console.WriteLine($"{"Downlink packets",-18}{counters.DownlinkPackets,-32}");
-        Console.WriteLine($"{"Uplink packets",-18}{counters.UplinkPackets,-32}");
-        Console.WriteLine($"{"TCP sessions",-18}{counters.TcpSessions,-32}");
-        Console.WriteLine($"{"UDP sessions",-18}{counters.UdpSessions,-32}");
+        Console.WriteLine($"{label,-18}{InteractionHelper.HumanReadableDataString1024(counters.TotalBytes)}");
+        Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes)}");
+        Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(counters.UplinkBytes)}");
+        Console.WriteLine($"{"Downlink packets",-18}{counters.DownlinkPackets}");
+        Console.WriteLine($"{"Uplink packets",-18}{counters.UplinkPackets}");
+        Console.WriteLine($"{"TCP sessions",-18}{counters.TcpSessions}");
+        Console.WriteLine($"{"UDP sessions",-18}{counters.UdpSessions}");
         if (outlineBytes != 0UL)
-            Console.WriteLine($"{"Outline current",-18}{InteractionHelper.HumanReadableDataString1024(outlineBytes),-32}");
+            Console.WriteLine($"{"Outline current",-18}{InteractionHelper.HumanReadableDataString1024(outlineBytes)}");
     }
 
     private static string Bytes(ulong bytes) => InteractionHelper.HumanReadableDataString1024(bytes);
