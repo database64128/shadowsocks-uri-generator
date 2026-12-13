@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
@@ -13,6 +12,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+// Capture the socket peer before our single trusted-proxy pass.
+builder.Configuration["ForwardedHeaders_Enabled"] = "false";
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
@@ -49,7 +50,6 @@ var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     : Path.GetFullPath(configuredDatabasePath, contentRoot);
 var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
 var sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
-var onlineConfigDatabase = new OnlineConfigDatabase(sqliteStore.Options);
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
 if (scheduledTasksEnabled)
@@ -75,29 +75,14 @@ builder.Services.AddOpenApi("v1", options =>
 // it does not suppress any other logging.
 builder.Services.AddSingleton<Microsoft.AspNetCore.Mvc.Infrastructure.IActionDescriptorCollectionProvider, EmptyActionDescriptorCollectionProvider>();
 
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.All;
-    options.ForwardLimit = null;
-    options.KnownProxies.Clear();
-    foreach (var proxy in managementCredentials.TrustedProxies)
-        options.KnownProxies.Add(proxy);
-    options.KnownIPNetworks.Clear();
-});
-
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(sqliteStore.Dispose);
 
+managementCredentials.UseTrustedProxyForwarding(app);
 app.MapOpenApi();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Shadowsocks URI Generator API Server v1"));
 app.UseReDoc(options => options.SpecUrl = "/openapi/v1.json");
 
-app.Use(async (context, next) =>
-{
-    context.Features.Set(new OriginalTransport(context.Request.IsHttps, context.Connection.RemoteIpAddress));
-    await next(context);
-});
-app.UseForwardedHeaders();
 app.UseRouting();
 app.Use(async (context, next) =>
 {
@@ -127,7 +112,7 @@ app.Use(async (context, next) =>
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();
 
-var onlineConfig = new OnlineConfigEndpoints(onlineConfigDatabase, app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
+var onlineConfig = new OnlineConfigEndpoints(sqliteStore.Options, app.Services.GetRequiredService<ILogger<OnlineConfigEndpoints>>(), app.Services.GetRequiredService<OnlineConfigSnakeCaseJsonSerializerContext>());
 app.MapGet("/ooc/v1/{id}", onlineConfig.GetOOCv1).WithTags("OOCv1").Produces<OOCv1ShadowsocksConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).WithTags("SIP008").Produces<SIP008Config>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);

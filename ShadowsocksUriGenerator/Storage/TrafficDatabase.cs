@@ -349,7 +349,24 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        return await ListGroupUsageAsync(db, null, range, cancellationToken);
+    }
+
+    internal static async Task<TrafficGroupUsage?> GetGroupUsageAsync(
+        StorageContext db,
+        int groupId,
+        TrafficRange range,
+        CancellationToken cancellationToken) =>
+        (await ListGroupUsageAsync(db, groupId, range, cancellationToken)).SingleOrDefault();
+
+    private static async Task<IReadOnlyList<TrafficGroupUsage>> ListGroupUsageAsync(
+        StorageContext db,
+        int? groupId,
+        TrafficRange range,
+        CancellationToken cancellationToken)
+    {
         var groups = await db.Groups.AsNoTracking()
+            .Where(x => groupId == null || x.Id == groupId)
             .OrderBy(x => x.Name)
             .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
             .ToArrayAsync(cancellationToken);
@@ -358,13 +375,17 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var groupNamesById = groups.ToDictionary(x => x.Id, x => x.Name);
 
         var membershipRows = await db.Memberships.AsNoTracking()
+            .Where(x => groupId == null || x.GroupId == groupId)
             .OrderBy(x => x.UserName)
             .Select(x => new { x.UserName, x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
         var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
+            .Where(x => groupId == null || x.GroupId == groupId)
             .Select(x => new { x.GroupId, x.Id, x.Name, x.DataLimit })
             .ToArrayAsync(cancellationToken);
-        var outlineUsageRows = await db.OutlineUsage.AsNoTracking().ToArrayAsync(cancellationToken);
+        var outlineUsageRows = await db.OutlineUsage.AsNoTracking()
+            .Where(x => groupId == null || x.GroupId == groupId)
+            .ToArrayAsync(cancellationToken);
 
         var memberships = membershipRows
             .Select(x => new { x.UserName, GroupName = groupNamesById[x.GroupId], x.DataLimitInBytes })
@@ -376,14 +397,14 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             x => (GroupName: groupNamesById[x.GroupId], x.KeyId),
             x => x.Bytes);
 
-        var periodSamples = await SampleRows(db, range, cancellationToken);
+        var periodSamples = await SampleRows(db, groupId, range, cancellationToken);
         var lifetimeSamples = range.From is null && range.ToExclusive is null
             ? periodSamples
-            : await SampleRows(db, TrafficRange.All, cancellationToken);
-        var periodUsers = await UserSampleRows(db, range, cancellationToken);
+            : await SampleRows(db, groupId, TrafficRange.All, cancellationToken);
+        var periodUsers = await UserSampleRows(db, groupId, range, cancellationToken);
         var lifetimeUsers = range.From is null && range.ToExclusive is null
             ? periodUsers
-            : await UserSampleRows(db, TrafficRange.All, cancellationToken);
+            : await UserSampleRows(db, groupId, TrafficRange.All, cancellationToken);
 
         var periodByGroup = SumByGroup(periodSamples);
         var lifetimeByGroup = SumByGroup(lifetimeSamples);
@@ -659,9 +680,9 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                    sample.UdpSessions);
     }
 
-    private static async Task<GroupSampleRow[]> SampleRows(StorageContext db, TrafficRange range, CancellationToken cancellationToken)
+    private static async Task<GroupSampleRow[]> SampleRows(StorageContext db, int? groupId, TrafficRange range, CancellationToken cancellationToken)
     {
-        var query = ApplyRange(db.SsmTrafficSamples.AsNoTracking(), range);
+        var query = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => groupId == null || x.GroupId == groupId), range);
         return await (from sample in query
                       join g in db.Groups.AsNoTracking() on sample.GroupId equals g.Id
                       select new GroupSampleRow(
@@ -675,13 +696,14 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .ToArrayAsync(cancellationToken);
     }
 
-    private static async Task<UserSampleRow[]> UserSampleRows(StorageContext db, TrafficRange range, CancellationToken cancellationToken)
+    private static async Task<UserSampleRow[]> UserSampleRows(StorageContext db, int? groupId, TrafficRange range, CancellationToken cancellationToken)
     {
         long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
         long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
         var query = from sample in db.SsmUserTrafficSamples.AsNoTracking()
                     join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
                     join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
+                    where groupId == null || parent.GroupId == groupId
                     where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
                     where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
                     select new UserSampleRow(
