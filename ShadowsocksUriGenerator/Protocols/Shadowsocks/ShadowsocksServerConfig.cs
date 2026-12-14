@@ -182,12 +182,24 @@ public class ShadowsocksServerConfig
 
         // Parse userinfo.
         var unescapedUserinfo = Uri.UnescapeDataString(uri.UserInfo);
-        var userinfoSplitArray = unescapedUserinfo.Split(':');
-        if (userinfoSplitArray.Length < 2)
+        int firstColon = unescapedUserinfo.IndexOf(':');
+        if (firstColon < 0)
             return false;
-        var method = userinfoSplitArray[0];
-        var iPSKs = userinfoSplitArray[1..^1];
-        var uPSK = userinfoSplitArray[^1];
+        var method = unescapedUserinfo[..firstColon];
+        var passwordPart = unescapedUserinfo[(firstColon + 1)..];
+        string[] iPSKs;
+        string uPSK;
+        if (ShadowsocksMethods.Is2022(method))
+        {
+            var passwordParts = passwordPart.Split(':');
+            iPSKs = passwordParts[..^1];
+            uPSK = passwordParts[^1];
+        }
+        else
+        {
+            iPSKs = [];
+            uPSK = passwordPart;
+        }
 
         // Parse host.
         var host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host[1..^1] : uri.Host;

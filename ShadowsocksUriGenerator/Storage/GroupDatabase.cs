@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -135,7 +136,11 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 IsPublic = isPublic ?? false,
                 SsmBaseUri = ssmv1BaseUri?.OriginalString,
                 SsmEndpointExempt = ssmv1BaseUri is not null,
-                SsmServerMethod = ssmv1ServerMethod,
+                SsmServerMethod = ssmv1BaseUri is null
+                    ? null
+                    : string.IsNullOrEmpty(ssmv1ServerMethod)
+                        ? ShadowsocksMethods.DefaultSsmv1ServerMethod
+                        : ssmv1ServerMethod,
             });
             if (isPublic is true)
             {
@@ -215,6 +220,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             {
                 g.SsmBaseUri = ssmv1BaseUri.OriginalString;
                 g.SsmEndpointExempt = true;
+                if (ssmv1ServerMethod is null && string.IsNullOrEmpty(g.SsmServerMethod))
+                    g.SsmServerMethod = ShadowsocksMethods.DefaultSsmv1ServerMethod;
             }
             if (ssmv1ServerMethod is not null)
                 g.SsmServerMethod = ssmv1ServerMethod;
@@ -225,6 +232,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 g.SsmServerMethod = null;
                 g.SsmServerName = null;
                 g.SsmApiVersion = null;
+                await db.SsmTrafficSamples.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
             }
             changed = true;
         }
@@ -305,12 +313,25 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 x => x.Key,
                 x => x.Aggregate(0UL, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId!.Value)),
                 StringComparer.Ordinal);
+        var userNames = memberships.Select(x => x.UserName).ToArray();
+        var userPerGroupLimits = userNames.Length == 0
+            ? new Dictionary<string, ulong>(StringComparer.Ordinal)
+            : await db.Users.AsNoTracking()
+                .Where(x => userNames.Contains(x.Name) && x.PerGroupDataLimitInBytes != 0UL)
+                .ToDictionaryAsync(x => x.Name, x => x.PerGroupDataLimitInBytes, StringComparer.Ordinal, cancellationToken);
         return [.. memberships.Select(membership =>
         {
-            ulong ssmBytes = ssm?.Users.FirstOrDefault(x => string.Equals(x.UserName, membership.UserName, StringComparison.Ordinal))?.Counters.TotalBytes ?? 0UL;
+            ulong ssmBytes = ssm?.Users
+                .Where(x => string.Equals(x.UserName, membership.UserName, StringComparison.Ordinal))
+                .Aggregate(0UL, (sum, x) => sum + x.Counters.TotalBytes) ?? 0UL;
             ulong outlineBytes = outlineByName.GetValueOrDefault(membership.UserName);
             ulong used = ssmBytes + outlineBytes;
-            ulong limit = membership.DataLimitInBytes > 0 ? membership.DataLimitInBytes : groupRecord.PerUserDataLimitInBytes;
+            ulong userPerGroupLimit = userPerGroupLimits.GetValueOrDefault(membership.UserName);
+            ulong limit = membership.DataLimitInBytes > 0
+                ? membership.DataLimitInBytes
+                : userPerGroupLimit > 0
+                    ? userPerGroupLimit
+                    : groupRecord.PerUserDataLimitInBytes;
             return new GroupMember(
                 membership.UserName,
                 membership.Method,

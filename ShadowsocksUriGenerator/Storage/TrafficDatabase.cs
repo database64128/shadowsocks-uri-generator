@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.SSMv1;
 using System.Globalization;
@@ -255,6 +256,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var readTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
+
         var sampleQuery = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => x.GroupId == groupId), range);
         var samples = await sampleQuery
             .Select(x => new
@@ -269,7 +276,10 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             })
             .ToArrayAsync(cancellationToken);
         if (samples.Length == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
             return new(groupName, range, TrafficCounters.Zero, [], 0);
+        }
 
         var sampleIdsQuery = sampleQuery.Select(x => new { x.Id });
         var userRows = await (from user in db.SsmUserTrafficSamples.AsNoTracking()
@@ -286,6 +296,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                                   user.UdpSessions,
                               })
             .ToArrayAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         TrafficCounters totals = TrafficCounters.Zero;
         foreach (var sample in samples)
@@ -312,6 +323,16 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        return await GetSsmUserAsync(db, userId, userName, range, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<SsmUserGroupTraffic>> GetSsmUserAsync(
+        StorageContext db,
+        int userId,
+        string userName,
+        TrafficRange range,
+        CancellationToken cancellationToken)
+    {
         var rows = await UserSamples(db, userId, userName, range)
             .Select(x => new
             {
@@ -349,7 +370,14 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        return await ListGroupUsageAsync(db, null, range, cancellationToken);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var readTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
+        var result = await ListGroupUsageAsync(db, null, range, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
     internal static async Task<TrafficGroupUsage?> GetGroupUsageAsync(
@@ -379,6 +407,9 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .OrderBy(x => x.UserName)
             .Select(x => new { x.UserName, x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
+        var userPerGroupLimits = await db.Users.AsNoTracking()
+            .Where(x => x.PerGroupDataLimitInBytes != 0UL)
+            .ToDictionaryAsync(x => x.Name, x => x.PerGroupDataLimitInBytes, StringComparer.Ordinal, cancellationToken);
         var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
             .Where(x => groupId == null || x.GroupId == groupId)
             .Select(x => new { x.GroupId, x.Id, x.Name, x.DataLimit })
@@ -449,9 +480,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                 ulong outlineBytes = outline
                     .Where(x => string.Equals(x.Name, userName, StringComparison.Ordinal))
                     .Aggregate(0UL, (sum, key) => sum + key.Bytes);
+                ulong userPerGroupLimit = userPerGroupLimits.GetValueOrDefault(userName);
                 ulong limit = membership is { DataLimitInBytes: > 0 }
                     ? membership.DataLimitInBytes
-                    : group.PerUserDataLimitInBytes;
+                    : userPerGroupLimit > 0
+                        ? userPerGroupLimit
+                        : group.PerUserDataLimitInBytes;
                 ulong used = lifetimeBytes + outlineBytes;
                 memberRows.Add(new(
                     userName,
@@ -485,13 +519,26 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var readTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
+
+        ulong userPerGroupLimit = await db.Users.AsNoTracking()
+            .Where(x => x.Id == userId)
+            .Select(x => x.PerGroupDataLimitInBytes)
+            .SingleOrDefaultAsync(cancellationToken);
         var memberships = await db.Memberships.AsNoTracking()
             .Where(x => x.UserName == userName)
             .OrderBy(x => x.GroupId)
             .Select(x => new { x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
         if (memberships.Length == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
             return [];
+        }
 
         int[] groupIds = [.. memberships.Select(x => x.GroupId).Distinct()];
         var groups = await db.Groups.AsNoTracking()
@@ -516,12 +563,13 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .GroupBy(x => x.GroupId)
             .ToDictionary(x => x.Key, x => x.Aggregate(0UL, (sum, row) => sum + row.Bytes));
 
-        var period = (await GetSsmUserAsync(userId, userName, range, cancellationToken))
+        var period = (await GetSsmUserAsync(db, userId, userName, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
         var lifetimeRange = range.From is null && range.ToExclusive is null
             ? period
-            : (await GetSsmUserAsync(userId, userName, TrafficRange.All, cancellationToken))
+            : (await GetSsmUserAsync(db, userId, userName, TrafficRange.All, cancellationToken))
                 .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
+        await transaction.CommitAsync(cancellationToken);
 
         return [.. memberships.Select(membership =>
         {
@@ -532,7 +580,9 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             ulong outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupId);
             ulong limit = membership.DataLimitInBytes > 0
                 ? membership.DataLimitInBytes
-                : group.PerUserDataLimitInBytes;
+                : userPerGroupLimit > 0
+                    ? userPerGroupLimit
+                    : group.PerUserDataLimitInBytes;
             ulong used = lifetimeBytes + outlineBytes;
             return new TrafficUserGroupUsage(
                 group.Name,
