@@ -2,6 +2,7 @@
 
 namespace ShadowsocksUriGenerator.Outline;
 
+/// <summary>Source-generated JSON serializer context for Outline API models.</summary>
 [JsonSerializable(typeof(OutlineApiKey))]
 [JsonSerializable(typeof(OutlineServerName))]
 [JsonSerializable(typeof(OutlineServerHostname))]

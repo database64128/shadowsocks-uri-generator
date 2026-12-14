@@ -2,23 +2,38 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Describes the outcome of a Telegram association operation.</summary>
 public enum TelegramAssociationResult
 {
+    /// <summary>The operation succeeded.</summary>
     Success,
+
+    /// <summary>Telegram linking is disabled.</summary>
     Disabled,
+
+    /// <summary>No matching user was found.</summary>
     UserNotFound,
+
+    /// <summary>The Telegram user is already linked.</summary>
     AlreadyLinked,
+
+    /// <summary>The Telegram user is not linked.</summary>
     NotLinked,
+
+    /// <summary>Multiple users matched the lookup criteria.</summary>
     AmbiguousUser,
 }
 
+/// <summary>Describes an association between a Telegram user and a local user.</summary>
 public sealed record TelegramAssociationInfo(long TelegramUserId, int UserId, string? UserName);
 
+/// <summary>Represents a user resolved from a Telegram association.</summary>
 public sealed record TelegramLinkedUser(int Id, string Name, string DeliverySecret);
 
 /// <summary>Applies Telegram associations and ownership checks directly against the database.</summary>
 public sealed class TelegramStore(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Resolves the user linked to a Telegram user ID.</summary>
     public async Task<ManagementTokenResult<TelegramLinkedUser>> GetLinkedUserAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -49,6 +64,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
                select new TelegramLinkedUser(candidate.Id, candidate.Name, candidate.DeliverySecret))
             .SingleOrDefaultAsync(cancellationToken);
 
+    /// <summary>Links a Telegram user to the user matching the given delivery secret.</summary>
     public async Task<TelegramAssociationResult> LinkAsync(long telegramUserId, string deliverySecret, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -74,6 +90,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
         return TelegramAssociationResult.Success;
     }
 
+    /// <summary>Links a Telegram user to a user by numeric user ID.</summary>
     public async Task<TelegramAssociationResult> LinkByUserIdAsync(long telegramUserId, int userId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -90,6 +107,7 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
         return TelegramAssociationResult.Success;
     }
 
+    /// <summary>Removes the association for a Telegram user.</summary>
     public async Task<TelegramAssociationResult> UnlinkAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

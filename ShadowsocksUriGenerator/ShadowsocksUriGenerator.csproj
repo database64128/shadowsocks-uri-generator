@@ -6,7 +6,6 @@
     <PackageIcon>ss-uri-gen.png</PackageIcon>
     <PackageTags>shadowsocks;online-config;open-online-config;outline-server</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -5,7 +5,7 @@ using Telegram.Bot.Types;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication, ChannelWriter<Update> writer, ILogger logger)
+internal sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication, ChannelWriter<Update> writer, ILogger logger)
 {
     public async Task<IResult> HandleAsync(HttpContext context, CancellationToken cancellationToken)
     {

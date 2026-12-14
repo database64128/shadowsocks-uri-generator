@@ -4,7 +4,7 @@ using Microsoft.OpenApi;
 namespace ShadowsocksUriGenerator.Server.Utils;
 
 /// <summary>Adds precise descriptions to management path and query parameters.</summary>
-public sealed class ManagementParameterOperationTransformer : IOpenApiOperationTransformer
+internal sealed class ManagementParameterOperationTransformer : IOpenApiOperationTransformer
 {
     public Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
     {

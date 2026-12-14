@@ -4,6 +4,7 @@ using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Administrative view of a user with usage and membership count.</summary>
 public sealed record AdminUser(
     int Id,
     string Name,
@@ -13,6 +14,7 @@ public sealed record AdminUser(
     ulong BytesUsed,
     int MembershipCount);
 
+/// <summary>Administrative view of a user's membership, credential, and usage in a group.</summary>
 public sealed record AdminMembership(
     string UserName,
     string GroupName,
@@ -22,44 +24,67 @@ public sealed record AdminMembership(
     ulong BytesUsed,
     ulong BytesRemaining);
 
+/// <summary>Outcome of adding, renaming, or removing a single user.</summary>
 public sealed record AdminUserMutation(string Name, bool Changed, string? Error = null);
 
+/// <summary>Outcome of mutating a single user-group membership or credential.</summary>
 public sealed record AdminMembershipMutation(string UserName, string GroupName, AdminMutationStatus Status, bool Changed);
 
+/// <summary>Outcome status of an administrative membership or credential mutation.</summary>
 public enum AdminMutationStatus
 {
+    /// <summary>The mutation succeeded.</summary>
     Success,
+    /// <summary>The requested entity was not found.</summary>
     NotFound,
+    /// <summary>The specified user does not exist.</summary>
     UserNotFound,
+    /// <summary>The specified group does not exist.</summary>
     GroupNotFound,
+    /// <summary>The operation conflicted with existing state.</summary>
     Conflict,
+    /// <summary>The user is not a member of the group.</summary>
     NotMember,
+    /// <summary>The user has no credential in the group.</summary>
     NoCredential,
+    /// <summary>The operation is not allowed on a public group.</summary>
     PublicGroup,
+    /// <summary>One or more input arguments were invalid.</summary>
     InvalidInput,
 }
 
+/// <summary>Summary of data used and remaining for a named entity.</summary>
 public sealed record AdminDataUsage(string Name, ulong BytesUsed, ulong BytesRemaining);
 
+/// <summary>Result of updating a user's global or per-group data limits.</summary>
 public sealed record UserDataLimitResult(
     AdminUser? User,
     IReadOnlyList<string> MissingGroups,
     IReadOnlyList<string> NotMemberGroups);
 
+/// <summary>Outcome status of assigning or revoking resource ownership.</summary>
 public enum OwnershipMutationStatus
 {
+    /// <summary>Ownership was updated.</summary>
     Success,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+    /// <summary>The resource is already owned and force was not specified.</summary>
     AlreadyOwned,
+    /// <summary>The resource is not owned by the specified user.</summary>
     NotOwnedByUser,
 }
 
+/// <summary>Outcome of updating ownership for a single group.</summary>
 public sealed record GroupOwnershipMutation(string GroupName, OwnershipMutationStatus Status);
 
+/// <summary>Result of updating ownership for one or more groups.</summary>
 public sealed record GroupOwnershipBatchResult(bool UserExists, IReadOnlyList<GroupOwnershipMutation> Items);
 
+/// <summary>Outcome of updating ownership for a single node.</summary>
 public sealed record NodeOwnershipMutation(string GroupName, string NodeName, OwnershipMutationStatus Status);
 
+/// <summary>Result of updating ownership for one or more nodes.</summary>
 public sealed record NodeOwnershipBatchResult(
     bool UserExists,
     IReadOnlyList<string> MissingGroups,
@@ -73,18 +98,21 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
 {
     private static string NewDeliverySecret() => DeliverySecretGenerator.Generate();
 
+    /// <summary>Lists all group names in alphabetical order.</summary>
     public async Task<IReadOnlyList<string>> ListGroupNamesAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         return await db.Groups.AsNoTracking().OrderBy(x => x.Name).Select(x => x.Name).ToArrayAsync(cancellationToken);
     }
 
+    /// <summary>Gets the singleton application settings record.</summary>
     public async Task<SettingsRecord> GetSettingsAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         return await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
     }
 
+    /// <summary>Lists all users with their lifetime usage and membership counts.</summary>
     public async Task<IReadOnlyList<AdminUser>> ListUsersAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -111,6 +139,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             user.MembershipCount))];
     }
 
+    /// <summary>Gets a single user by name, or <see langword="null"/> if not found.</summary>
     public async Task<AdminUser?> GetUserAsync(string name, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -139,6 +168,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             user.MembershipCount);
     }
 
+    /// <summary>Lists memberships, optionally filtered by user name and group names.</summary>
     public async Task<IReadOnlyList<AdminMembership>> ListMembershipsAsync(string? userName, IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -173,6 +203,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
+    /// <summary>Adds one or more users and enrolls them in all public groups.</summary>
     public async Task<IReadOnlyList<AdminUserMutation>> AddUsersAsync(IReadOnlyCollection<string> userNames, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -210,6 +241,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Renames a user and updates related memberships, traffic samples, and Outline keys.</summary>
     public async Task<AdminUserMutation> RenameUserAsync(string oldName, string newName, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(newName))
@@ -236,6 +268,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return new(newName, true);
     }
 
+    /// <summary>Removes one or more users and disowns any groups or nodes they owned.</summary>
     public async Task<IReadOnlyList<AdminUserMutation>> RemoveUsersAsync(IReadOnlyCollection<string> userNames, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -264,6 +297,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Adds a user to a group.</summary>
     public async Task<AdminMembershipMutation> JoinGroupAsync(string userName, string groupName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -282,6 +316,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return new(userName, groupName, AdminMutationStatus.Success, true);
     }
 
+    /// <summary>Removes a user from selected non-public groups or all non-public groups.</summary>
     public async Task<IReadOnlyList<AdminMembershipMutation>> LeaveGroupsAsync(string userName, IReadOnlyCollection<string> groups, bool allGroups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -353,6 +388,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
+    /// <summary>Sets a user's Shadowsocks credential in a group, creating membership if needed.</summary>
     public async Task<AdminMembershipMutation> SetCredentialAsync(string userName, string groupName, string method, string password, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(method) || string.IsNullOrEmpty(password))
@@ -383,6 +419,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return new(userName, groupName, AdminMutationStatus.Success, true);
     }
 
+    /// <summary>Clears a user's Shadowsocks credentials in selected groups or all groups.</summary>
     public async Task<IReadOnlyList<AdminMembershipMutation>> RemoveCredentialsAsync(string userName, IReadOnlyCollection<string> groups, bool allGroups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -455,6 +492,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Lists memberships that have a credential configured, optionally filtered by users and groups.</summary>
     public async Task<IReadOnlyList<AdminMembership>> ListCredentialsAsync(IReadOnlyCollection<string> userNames, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -490,6 +528,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
+    /// <summary>Gets lifetime data usage and remaining quota per group for a user.</summary>
     public async Task<IReadOnlyList<(string Group, ulong BytesUsed, ulong BytesRemaining)>> GetUserDataUsageAsync(string userName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -503,6 +542,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return [.. usage.Select(x => (x.Group, x.LifetimeBytesUsed, x.BytesRemaining))];
     }
 
+    /// <summary>Sets global, default per-group, or group-specific data limits for a user.</summary>
     public async Task<UserDataLimitResult> SetUserDataLimitAsync(
         string userName,
         ulong? global,
@@ -567,6 +607,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             notMemberGroups);
     }
 
+    /// <summary>Assigns or revokes ownership of selected groups or all groups for a user.</summary>
     public async Task<GroupOwnershipBatchResult> SetGroupOwnershipAsync(
         string userName,
         bool own,
@@ -616,6 +657,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return new(true, items);
     }
 
+    /// <summary>Assigns or revokes ownership of matching nodes for a user.</summary>
     public async Task<NodeOwnershipBatchResult> SetNodeOwnershipAsync(
         string userName,
         bool own,
@@ -682,6 +724,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return new(true, missingGroups, items);
     }
 
+    /// <summary>Lists the names of all groups owned by a user.</summary>
     public async Task<IReadOnlyList<string>> GetOwnedGroupsAsync(string userName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -692,6 +735,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                       select g.Name).ToArrayAsync(cancellationToken);
     }
 
+    /// <summary>Lists all nodes owned by a user, optionally filtered by group names.</summary>
     public async Task<IReadOnlyList<(string Group, string Node)>> GetOwnedNodesAsync(string userName, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -704,6 +748,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return [.. rows.Where(x => groups.Count == 0 || groups.Contains(x.GroupName, StringComparer.Ordinal)).Select(x => (x.GroupName, x.Name))];
     }
 
+    /// <summary>Gets active Shadowsocks server configurations accessible to a user, optionally filtered by groups.</summary>
     public async Task<IReadOnlyList<ShadowsocksServerConfig>> GetUserServersAsync(string userName, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

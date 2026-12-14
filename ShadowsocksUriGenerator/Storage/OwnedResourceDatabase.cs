@@ -6,10 +6,13 @@ using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Represents an authenticated owner user.</summary>
 public sealed record OwnedUser(int Id, string Name, string DeliverySecret);
 
+/// <summary>Summarizes a group owned by a user.</summary>
 public sealed record OwnedGroupInfo(int Id, string Name, bool IsPublic, int? OwnerUserId);
 
+/// <summary>Describes a member of an owned group, including credential and usage details.</summary>
 public sealed record OwnedMemberInfo(
     string UserName,
     bool HasCredential,
@@ -19,8 +22,10 @@ public sealed record OwnedMemberInfo(
     ulong BytesUsed,
     ulong BytesRemaining);
 
+/// <summary>Contains visibility and member details for an owned group.</summary>
 public sealed record OwnedGroupDetails(string Group, bool IsPublic, IReadOnlyList<OwnedMemberInfo> Members);
 
+/// <summary>Describes an owned node along with its group name and unique identifier.</summary>
 public sealed record OwnedNodeInfo(string Group, string Name, Guid Id, OwnedNodeDetails Details);
 
 /// <summary>
@@ -29,6 +34,7 @@ public sealed record OwnedNodeInfo(string Group, string Name, Guid Id, OwnedNode
 /// </summary>
 public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Resolves the owner user linked to a Telegram user ID.</summary>
     public async Task<OwnedUser?> ResolveTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -39,6 +45,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             .SingleOrDefaultAsync(cancellationToken);
     }
 
+    /// <summary>Resolves the owner user associated with a management token hash.</summary>
     public async Task<OwnedUser?> ResolveBearerAsync(string tokenHash, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -49,6 +56,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             .SingleOrDefaultAsync(cancellationToken);
     }
 
+    /// <summary>Removes the Telegram association for a Telegram user ID.</summary>
     public async Task<TelegramAssociationResult> UnlinkAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -61,6 +69,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return removed != 0 ? TelegramAssociationResult.Success : TelegramAssociationResult.NotLinked;
     }
 
+    /// <summary>Lists all groups owned by the specified user.</summary>
     public async Task<IReadOnlyList<OwnedGroupInfo>> ListGroupsAsync(int userId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -71,6 +80,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             .ToArrayAsync(cancellationToken);
     }
 
+    /// <summary>Lists all nodes owned by the specified user.</summary>
     public async Task<IReadOnlyList<OwnedNodeInfo>> ListNodesAsync(int userId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -88,12 +98,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return [.. rows.Select(row => ToNodeInfo(row.Node, row.GroupName, values))];
     }
 
+    /// <summary>Gets an owned group by name.</summary>
     public async Task<OwnedGroupInfo?> GetGroupAsync(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
         return groupId is null ? null : await GetGroupAsync(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Gets an owned group by numeric group ID.</summary>
     public async Task<OwnedGroupInfo?> GetGroupAsync(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -106,9 +118,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : throw new UnauthorizedAccessException("The group is owned by another user.");
     }
 
+    /// <summary>Creates a new group owned by the specified user.</summary>
     public async Task<OwnedResourceResult> CreateGroupAsync(int userId, string groupName, bool isPublic, CancellationToken cancellationToken = default) =>
         (await CreateGroupWithIdAsync(userId, groupName, isPublic, cancellationToken)).Result;
 
+    /// <summary>Creates a new group owned by the specified user and returns its allocated group ID.</summary>
     public async Task<(OwnedResourceResult Result, int? GroupId)> CreateGroupWithIdAsync(
         int userId,
         string groupName,
@@ -134,6 +148,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return (OwnedResourceResult.Success, groupId);
     }
 
+    /// <summary>Renames an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> RenameGroupAsync(int userId, string groupName, string newName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -142,6 +157,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await RenameGroupAsync(userId, groupId.Value, newName, cancellationToken);
     }
 
+    /// <summary>Renames an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> RenameGroupAsync(int userId, int groupId, string newName, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(newName))
@@ -163,6 +179,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Deletes an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> DeleteGroupAsync(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -171,6 +188,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await DeleteGroupAsync(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Deletes an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> DeleteGroupAsync(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -188,12 +206,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Gets membership and usage details for an owned group identified by name.</summary>
     public async Task<OwnedGroupDetails?> GetGroupMembersAsync(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
         return groupId is null ? null : await GetGroupMembersAsync(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Gets membership and usage details for an owned group identified by numeric group ID.</summary>
     public async Task<OwnedGroupDetails?> GetGroupMembersAsync(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -264,6 +284,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await GenerateCredentialsAsync(userId, groupId.Value, method, userNames, allUsers, overwriteExisting, cancellationToken);
     }
 
+    /// <summary>Generates credentials for the selected users in an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> GenerateCredentialsAsync(
         int userId,
         int groupId,
@@ -324,6 +345,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Lists user passwords for members with credentials in an owned group identified by name.</summary>
     public async Task<IReadOnlyDictionary<string, string>> ListUserPsksAsync(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -332,6 +354,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await ListUserPsksAsync(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Lists user passwords for members with credentials in an owned group identified by numeric group ID.</summary>
     public async Task<IReadOnlyDictionary<string, string>> ListUserPsksAsync(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -362,6 +385,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await SetMemberCredentialAsync(userId, groupId.Value, userName, method, password, cancellationToken);
     }
 
+    /// <summary>Sets a member's credential in an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> SetMemberCredentialAsync(
         int userId,
         int groupId,
@@ -398,6 +422,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Clears a member's credential in an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> RemoveMemberCredentialAsync(
         int userId,
         string groupName,
@@ -410,6 +435,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await RemoveMemberCredentialAsync(userId, groupId.Value, userName, cancellationToken);
     }
 
+    /// <summary>Clears a member's credential in an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> RemoveMemberCredentialAsync(
         int userId,
         int groupId,
@@ -443,6 +469,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Adds members to a private owned group identified by name.</summary>
     public async Task<OwnedResourceResult> AddMembersAsync(int userId, string groupName, IReadOnlyList<string> userNames, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -451,6 +478,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await AddMembersAsync(userId, groupId.Value, userNames, cancellationToken);
     }
 
+    /// <summary>Adds members to a private owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> AddMembersAsync(int userId, int groupId, IReadOnlyList<string> userNames, CancellationToken cancellationToken = default)
     {
         if (userNames is null)
@@ -491,6 +519,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Removes members from a private owned group identified by name.</summary>
     public async Task<OwnedResourceResult> RemoveMembersAsync(int userId, string groupName, IReadOnlyList<string> userNames, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -499,6 +528,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await RemoveMembersAsync(userId, groupId.Value, userNames, cancellationToken);
     }
 
+    /// <summary>Removes members from a private owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> RemoveMembersAsync(int userId, int groupId, IReadOnlyList<string> userNames, CancellationToken cancellationToken = default)
     {
         if (userNames is null)
@@ -527,6 +557,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Sets whether an owned group identified by name is public.</summary>
     public async Task<OwnedResourceResult> SetVisibilityAsync(int userId, string groupName, bool isPublic, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -535,6 +566,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await SetVisibilityAsync(userId, groupId.Value, isPublic, cancellationToken);
     }
 
+    /// <summary>Sets whether an owned group identified by numeric group ID is public.</summary>
     public async Task<OwnedResourceResult> SetVisibilityAsync(int userId, int groupId, bool isPublic, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -588,6 +620,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    /// <summary>Creates a node in an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> CreateNodeAsync(
         int userId,
         string groupName,
@@ -601,6 +634,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : (await CreateNodeAsync(userId, groupId.Value, nodeName, details, cancellationToken)).Result;
     }
 
+    /// <summary>Creates a node in an owned group identified by numeric group ID and returns its allocated UUID.</summary>
     public async Task<(OwnedResourceResult Result, Guid? NodeId)> CreateNodeAsync(
         int userId,
         int groupId,
@@ -640,6 +674,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return (OwnedResourceResult.Success, nodeId);
     }
 
+    /// <summary>Replaces all details of an owned node identified by group and node name.</summary>
     public async Task<OwnedResourceResult> UpdateNodeAsync(
         int userId,
         string groupName,
@@ -661,6 +696,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Applies a partial update to an owned node identified by group and node name.</summary>
     public async Task<OwnedResourceResult> UpdateNodeAsync(
         int userId,
         string groupName,
@@ -698,6 +734,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Renames an owned node identified by group and node name.</summary>
     public async Task<OwnedResourceResult> RenameNodeAsync(int userId, string groupName, string nodeName, string newName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName) || !ResourceNames.IsValidName(newName))
@@ -721,6 +758,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Deletes an owned node identified by group and node name.</summary>
     public async Task<OwnedResourceResult> DeleteNodeAsync(int userId, string groupName, string nodeName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(nodeName))
@@ -736,6 +774,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Gets an owned node identified by group and node name.</summary>
     public async Task<OwnedNodeInfo?> GetNodeAsync(int userId, string groupName, string nodeName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -749,12 +788,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return ToNodeInfo(node!, groupName, values);
     }
 
+    /// <summary>Gets the SSMv1 server settings for an owned group identified by name.</summary>
     public async Task<Ssmv1ServerDetails?> GetSsmv1Async(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
         return groupId is null ? null : await GetSsmv1Async(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Gets the SSMv1 server settings for an owned group identified by numeric group ID.</summary>
     public async Task<Ssmv1ServerDetails?> GetSsmv1Async(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -768,6 +809,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return new(group.SsmBaseUri, group.SsmServerMethod, group.SsmServerName, group.SsmApiVersion);
     }
 
+    /// <summary>Configures or updates the SSMv1 server settings for an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> SetSsmv1Async(
         int userId,
         string groupName,
@@ -781,6 +823,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await SetSsmv1Async(userId, groupId.Value, baseUri, serverMethod, cancellationToken);
     }
 
+    /// <summary>Configures or updates the SSMv1 server settings for an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> SetSsmv1Async(
         int userId,
         int groupId,
@@ -821,6 +864,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Removes the SSMv1 server configuration and its traffic samples from an owned group identified by name.</summary>
     public async Task<OwnedResourceResult> RemoveSsmv1Async(int userId, string groupName, CancellationToken cancellationToken = default)
     {
         int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
@@ -829,6 +873,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await RemoveSsmv1Async(userId, groupId.Value, cancellationToken);
     }
 
+    /// <summary>Removes the SSMv1 server configuration and its traffic samples from an owned group identified by numeric group ID.</summary>
     public async Task<OwnedResourceResult> RemoveSsmv1Async(int userId, int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -848,6 +893,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Deletes SSMv1 traffic samples in the given range for an owned group identified by name.</summary>
     public async Task<(OwnedResourceResult Result, int RemovedSamples)> DeleteGroupTrafficAsync(
         int userId,
         string groupName,
@@ -860,6 +906,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : await DeleteGroupTrafficAsync(userId, groupId.Value, range, cancellationToken);
     }
 
+    /// <summary>Deletes SSMv1 traffic samples in the given range for an owned group identified by numeric group ID.</summary>
     public async Task<(OwnedResourceResult Result, int RemovedSamples)> DeleteGroupTrafficAsync(
         int userId,
         int groupId,
@@ -878,6 +925,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return (OwnedResourceResult.Success, removed);
     }
 
+    /// <summary>Replaces all details of an owned node identified by UUID.</summary>
     public async Task<OwnedResourceResult> UpdateNodeAsync(
         int userId,
         Guid nodeId,
@@ -897,6 +945,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Renames an owned node identified by UUID.</summary>
     public async Task<OwnedResourceResult> RenameNodeAsync(int userId, Guid nodeId, string newName, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(newName))
@@ -920,6 +969,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return OwnedResourceResult.Success;
     }
 
+    /// <summary>Deletes an owned node identified by UUID.</summary>
     public async Task<OwnedResourceResult> DeleteNodeAsync(int userId, Guid nodeId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

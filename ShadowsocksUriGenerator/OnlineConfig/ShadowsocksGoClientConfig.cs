@@ -3,29 +3,50 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+/// <summary>Represents a client entry in a shadowsocks-go configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
 public class ShadowsocksGoClientConfig
 {
+    /// <summary>Gets or sets the client name.</summary>
     public string Name { get; set; } = "";
+
+    /// <summary>Gets or sets the server endpoint in host:port format.</summary>
     public string? Endpoint { get; set; }
+
+    /// <summary>Gets or sets the protocol or Shadowsocks encryption method.</summary>
     public string Protocol { get; set; } = "";
+
+    /// <summary>Gets or sets the socket fwmark for outgoing connections.</summary>
     public int DialerFwmark { get; set; }
+
+    /// <summary>Gets or sets the socket traffic class for outgoing connections.</summary>
     public int DialerTrafficClass { get; set; }
 
     #region TCP
+    /// <summary>Gets or sets whether TCP is enabled.</summary>
     public bool EnableTCP { get; set; } = true;
+
+    /// <summary>Gets or sets whether TCP Fast Open is enabled on the dialer.</summary>
     public bool DialerTFO { get; set; } = true;
     #endregion
 
     #region UDP
+    /// <summary>Gets or sets whether UDP is enabled.</summary>
     public bool EnableUDP { get; set; } = true;
+
+    /// <summary>Gets or sets the path MTU between client and server.</summary>
     public int MTU { get; set; } = 1500;
     #endregion
 
     #region Shadowsocks
+    /// <summary>Gets or sets the user pre-shared key.</summary>
     public string? PSK { get; set; }
+
+    /// <summary>Gets or sets the identity pre-shared keys.</summary>
     [JsonPropertyName("iPSKs")]
     public IEnumerable<string>? IdentityPSKs { get; set; }
+
+    /// <summary>Gets or sets the padding policy for outgoing Shadowsocks traffic.</summary>
     public string? PaddingPolicy { get; set; }
     #endregion
 

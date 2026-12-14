@@ -249,6 +249,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             : await GetSsmGroupAsync(groupId.Value, group, range, cancellationToken);
     }
 
+    /// <summary>Gets aggregated SSMv1 traffic for one group by numeric group ID.</summary>
     public async Task<SsmGroupTraffic?> GetSsmGroupAsync(
         int groupId,
         string groupName,
@@ -659,6 +660,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return groupId is null ? 0UL : await GetOutlineGroupBytesAsync(groupId.Value, cancellationToken);
     }
 
+    /// <summary>Gets the Outline access keys' current cumulative bytes for one group by numeric group ID.</summary>
     public async Task<ulong> GetOutlineGroupBytesAsync(int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -680,6 +682,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return groupId is null ? 0 : await DeleteSsmGroupRangeAsync(groupId.Value, range, cancellationToken);
     }
 
+    /// <summary>Deletes SSMv1 samples for a group by numeric group ID in a range.</summary>
     public async Task<int> DeleteSsmGroupRangeAsync(
         int groupId,
         TrafficRange range,

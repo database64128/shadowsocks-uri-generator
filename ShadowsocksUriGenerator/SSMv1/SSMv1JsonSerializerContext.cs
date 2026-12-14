@@ -2,6 +2,7 @@
 
 namespace ShadowsocksUriGenerator.SSMv1;
 
+/// <summary>Source-generated JSON serializer context for SSMv1 API models.</summary>
 [JsonSerializable(typeof(SSMv1Error))]
 [JsonSerializable(typeof(SSMv1ServerInfo))]
 [JsonSerializable(typeof(SSMv1Stats))]

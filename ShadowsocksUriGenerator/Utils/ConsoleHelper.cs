@@ -2,12 +2,17 @@
 
 namespace ShadowsocksUriGenerator.Utils;
 
+/// <summary>Specifies horizontal text alignment for a console table column.</summary>
 public enum TableColumnAlignment
 {
+    /// <summary>Aligns cell text to the left.</summary>
     Left,
+
+    /// <summary>Aligns cell text to the right.</summary>
     Right,
 }
 
+/// <summary>Provides helper methods for formatting console tables and lists.</summary>
 public static class ConsoleHelper
 {
     private const int RepeatBufferLength = 128;

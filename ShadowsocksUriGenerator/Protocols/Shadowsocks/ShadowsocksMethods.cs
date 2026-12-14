@@ -5,7 +5,9 @@ namespace ShadowsocksUriGenerator.Protocols.Shadowsocks;
 /// <summary>Validates and canonicalizes Shadowsocks encryption method names.</summary>
 public static class ShadowsocksMethods
 {
+    /// <summary>The maximum allowed length for a stored Shadowsocks password.</summary>
     public const int MaxPasswordLength = 1024;
+    /// <summary>The default Shadowsocks 2022 encryption method for SSMv1 servers.</summary>
     public const string DefaultSsmv1ServerMethod = "2022-blake3-aes-128-gcm";
 
     /// <summary>Canonicalizes a supported AEAD or Shadowsocks 2022 method name.</summary>

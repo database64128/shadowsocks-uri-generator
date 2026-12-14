@@ -3,6 +3,7 @@ using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Summary view of a group for listing operations.</summary>
 public sealed record GroupSummary(
     int Id,
     string Name,
@@ -12,6 +13,7 @@ public sealed record GroupSummary(
     bool HasSsmv1,
     bool HasOutline);
 
+/// <summary>Detailed configuration and integration metadata for a single group.</summary>
 public sealed record GroupDetails(
     int Id,
     string Name,
@@ -31,6 +33,7 @@ public sealed record GroupDetails(
     bool OutlineMetricsEnabled,
     int OutlineMemberCount);
 
+/// <summary>A user's membership, credential, and data usage within a group.</summary>
 public sealed record GroupMember(
     string UserName,
     string Method,
@@ -39,6 +42,7 @@ public sealed record GroupMember(
     ulong BytesUsed,
     ulong BytesRemaining);
 
+/// <summary>Aggregated data usage for a group and its members.</summary>
 public sealed record GroupDataUsage(
     string Name,
     ulong BytesUsed,
@@ -46,72 +50,108 @@ public sealed record GroupDataUsage(
     ulong DataLimitInBytes,
     IReadOnlyList<(string UserName, ulong BytesUsed, ulong BytesRemaining)> Members);
 
+/// <summary>Outcome of attempting to add a single group.</summary>
 public sealed record GroupAddResult(string Name, bool Added);
 
+/// <summary>Outcome status of renaming a group.</summary>
 public enum GroupRenameStatus
 {
+    /// <summary>The group was renamed.</summary>
     Success,
+    /// <summary>The source group does not exist.</summary>
     GroupNotFound,
+    /// <summary>A group with the new name already exists.</summary>
     NameConflict,
 }
 
+/// <summary>Outcome status of editing a group.</summary>
 public enum GroupEditStatus
 {
+    /// <summary>The group was updated.</summary>
     Success,
+    /// <summary>The specified owner user does not exist.</summary>
     OwnerNotFound,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+    /// <summary>An SSMv1 server method was supplied without an SSMv1 base URI.</summary>
     MissingSsmv1BaseUri,
 }
 
+/// <summary>Outcome of editing a single group.</summary>
 public sealed record GroupEditResult(string Name, GroupEditStatus Status);
 
+/// <summary>Outcome status of a batch group membership operation.</summary>
 public enum GroupMembershipBatchStatus
 {
+    /// <summary>The batch operation completed.</summary>
     Success,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+    /// <summary>The operation is not allowed on a public group.</summary>
     PublicGroup,
 }
 
+/// <summary>Result of adding or removing members from a group in batch.</summary>
 public sealed record GroupMembershipBatchResult(
     GroupMembershipBatchStatus Status,
     IReadOnlyList<string> MissingUsers,
     IReadOnlyList<string> NotMembers,
     int ChangedCount);
 
+/// <summary>Overall outcome status of a batch group credential operation.</summary>
 public enum GroupCredentialBatchStatus
 {
+    /// <summary>The batch operation completed.</summary>
     Success,
+    /// <summary>The supplied method or password input was invalid.</summary>
     InvalidInput,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
 }
 
+/// <summary>Per-user outcome status of a batch group credential operation.</summary>
 public enum GroupCredentialUserStatus
 {
+    /// <summary>The user's credential was updated or cleared.</summary>
     Applied,
+    /// <summary>The user does not exist.</summary>
     UserNotFound,
+    /// <summary>The user already had a credential and overwrite was not enabled.</summary>
     AlreadyExistsSkipped,
+    /// <summary>The user is not a member of the group.</summary>
     NotMember,
+    /// <summary>The user had no credential to remove.</summary>
     NoCredential,
 }
 
+/// <summary>Per-user result in a batch group credential operation.</summary>
 public sealed record GroupCredentialUserResult(string UserName, GroupCredentialUserStatus Status);
 
+/// <summary>Result of setting or removing credentials for users in a group.</summary>
 public sealed record GroupCredentialBatchResult(
     GroupCredentialBatchStatus Status,
     IReadOnlyList<GroupCredentialUserResult> Users);
 
+/// <summary>Outcome status of updating a data limit on a group or member.</summary>
 public enum GroupDataLimitTargetStatus
 {
+    /// <summary>The data limit was updated.</summary>
     Success,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+    /// <summary>The target user does not exist.</summary>
     UserNotFound,
+    /// <summary>The target user is not a member of the group.</summary>
     NotMember,
 }
 
+/// <summary>Result of updating a data limit for a group or a specific member.</summary>
 public sealed record GroupDataLimitResult(string GroupName, string? UserName, GroupDataLimitTargetStatus Status);
 
+/// <summary>SQLite operations for managing groups, memberships, credentials, and group data limits.</summary>
 public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Lists group summaries, optionally filtered to the specified group names.</summary>
     public async Task<IReadOnlyList<GroupSummary>> ListAsync(IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -136,6 +176,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             x.OutlineApiUrl is not null))];
     }
 
+    /// <summary>Gets detailed information for a single group by name, or <see langword="null"/> if not found.</summary>
     public async Task<GroupDetails?> GetAsync(string name, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -164,6 +205,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             members);
     }
 
+    /// <summary>Creates one or more groups with optional owner, visibility, and SSMv1 settings.</summary>
     public async Task<IReadOnlyList<GroupAddResult>> AddAsync(
         IReadOnlyCollection<string> groups,
         string? owner,
@@ -224,6 +266,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Edits owner, visibility, and SSMv1 settings on one or more groups.</summary>
     public async Task<IReadOnlyList<GroupEditResult>> EditAsync(
         IReadOnlyCollection<string> groups,
         string? owner,
@@ -310,6 +353,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Renames a group.</summary>
     public async Task<GroupRenameStatus> RenameAsync(string oldName, string newName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -325,6 +369,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return GroupRenameStatus.Success;
     }
 
+    /// <summary>Removes one or more groups and all associated memberships, nodes, and traffic data.</summary>
     public async Task<IReadOnlyList<(string Name, bool Changed)>> RemoveAsync(IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -355,6 +400,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Lists all members of a group along with their credentials and data usage.</summary>
     public async Task<IReadOnlyList<GroupMember>> ListMembersAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -415,6 +461,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
+    /// <summary>Adds selected users or all users to a non-public group.</summary>
     public async Task<GroupMembershipBatchResult> AddMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -450,6 +497,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return new(GroupMembershipBatchStatus.Success, missingUsers, [], changedCount);
     }
 
+    /// <summary>Removes selected users or all users from a non-public group.</summary>
     public async Task<GroupMembershipBatchResult> RemoveMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -496,6 +544,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return new(GroupMembershipBatchStatus.Success, missingUsers, notMembers, memberships.Length);
     }
 
+    /// <summary>Sets or generates Shadowsocks credentials for selected users or all users in a group.</summary>
     public async Task<GroupCredentialBatchResult> SetCredentialAsync(
         string group,
         string method,
@@ -550,6 +599,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return new(GroupCredentialBatchStatus.Success, userResults);
     }
 
+    /// <summary>Clears Shadowsocks credentials for selected users or all users in a group.</summary>
     public async Task<GroupCredentialBatchResult> RemoveCredentialsAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -621,6 +671,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return new(GroupCredentialBatchStatus.Success, userResults);
     }
 
+    /// <summary>Gets custom per-user data limits configured on memberships or Outline keys in a group.</summary>
     public async Task<IReadOnlyList<(string UserName, ulong DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -645,6 +696,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return [.. byUser.Select(x => (x.Key, x.Value))];
     }
 
+    /// <summary>Gets aggregated data usage for a group and its members, or <see langword="null"/> if the group does not exist.</summary>
     public async Task<GroupDataUsage?> GetDataUsageAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -664,6 +716,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             [.. members.Select(x => (x.UserName, x.BytesUsed, x.BytesRemaining))]);
     }
 
+    /// <summary>Sets global, default per-user, or member-specific data limits on one or more groups.</summary>
     public async Task<IReadOnlyList<GroupDataLimitResult>> SetDataLimitAsync(
         IReadOnlyCollection<string> groups,
         ulong? global,

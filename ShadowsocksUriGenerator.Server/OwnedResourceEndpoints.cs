@@ -8,12 +8,12 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed record RenameResourceRequest(string Name);
-public sealed record OwnedGroupView(int Id, string Name, bool IsPublic);
-public sealed record CreateGroupRequest(string Name);
-public sealed record CreatedGroupView(int Id);
-public sealed record CreateNodeRequest(string Name, NodeDetailsRequest Details);
-public sealed record NodeDetailsRequest(
+internal sealed record RenameResourceRequest(string Name);
+internal sealed record OwnedGroupView(int Id, string Name, bool IsPublic);
+internal sealed record CreateGroupRequest(string Name);
+internal sealed record CreatedGroupView(int Id);
+internal sealed record CreateNodeRequest(string Name, NodeDetailsRequest Details);
+internal sealed record NodeDetailsRequest(
     string Host,
     int Port,
     string? Plugin = null,
@@ -27,14 +27,14 @@ public sealed record NodeDetailsRequest(
     public OwnedNodeDetails ToDetails() =>
         new(Host, Port, Plugin, PluginVersion, PluginOptions, PluginArguments, Deactivated, Tags ?? [], IdentityPsks ?? []);
 }
-public sealed record CreatedNodeView(Guid Id);
-public sealed record OwnedNodeView(string Group, string Name, Guid Id, OwnedNodeDetails Details);
-public sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
-public sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
-public sealed record GroupTypeRequest(string? Type);
-public sealed record GroupMembersRequest(string[]? Users);
-public sealed record GroupMemberCredentialRequest(string? Method, string? Password);
-public sealed record GroupMemberView(
+internal sealed record CreatedNodeView(Guid Id);
+internal sealed record OwnedNodeView(string Group, string Name, Guid Id, OwnedNodeDetails Details);
+internal sealed record Ssmv1ServerRequest(string? BaseUri, string? ServerMethod);
+internal sealed record Ssmv1ServerView(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
+internal sealed record GroupTypeRequest(string? Type);
+internal sealed record GroupMembersRequest(string[]? Users);
+internal sealed record GroupMemberCredentialRequest(string? Method, string? Password);
+internal sealed record GroupMemberView(
     string UserName,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool HasCredential,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Method,
@@ -42,10 +42,10 @@ public sealed record GroupMemberView(
     ulong DataLimitInBytes,
     ulong BytesUsed,
     ulong BytesRemaining);
-public sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
-public sealed record GroupSyncRequest(int[]? Groups);
-public sealed record GroupSyncView(int[] Groups, int[] FailedGroups);
-public sealed record SsmTrafficCountersView(
+internal sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
+internal sealed record GroupSyncRequest(int[]? Groups);
+internal sealed record GroupSyncView(int[] Groups, int[] FailedGroups);
+internal sealed record SsmTrafficCountersView(
     ulong DownlinkPackets,
     ulong DownlinkBytes,
     ulong UplinkPackets,
@@ -53,8 +53,8 @@ public sealed record SsmTrafficCountersView(
     ulong TcpSessions,
     ulong UdpSessions,
     ulong TotalBytes);
-public sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
-public sealed record GroupTrafficView(
+internal sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
+internal sealed record GroupTrafficView(
     int GroupId,
     string Group,
     DateTimeOffset? From,
@@ -63,9 +63,9 @@ public sealed record GroupTrafficView(
     ulong OutlineBytes,
     SsmUserTrafficView[] Users,
     int SampleCount);
-public sealed record TrafficDeletionView(int RemovedSamples);
+internal sealed record TrafficDeletionView(int RemovedSamples);
 
-public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
+internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials, ILogger<OwnedResourceEndpoints> logger)
 {
     private readonly OwnedResourceDatabase _database = new(databaseOptions);
 

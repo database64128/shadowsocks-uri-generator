@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Storage;
@@ -8,7 +8,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed partial class TelegramBotWebhookService(
+internal sealed partial class TelegramBotWebhookService(
     ILogger<TelegramBotWebhookService> logger,
     IOptions<TelegramBotWebhookOptions> options,
     IOptionsMonitor<BotConfig> botConfigOptions,

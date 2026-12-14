@@ -2,14 +2,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Reads and updates singleton application settings in SQLite.</summary>
 public sealed class SettingsDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Gets the current application settings record.</summary>
     public async Task<SettingsRecord> GetAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         return await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
     }
 
+    /// <summary>Applies an update to the application settings record and bumps the storage revision.</summary>
     public async Task SetAsync(Action<SettingsRecord> update, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

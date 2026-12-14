@@ -1,15 +1,28 @@
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Describes the outcome of an owner-scoped resource operation.</summary>
 public enum OwnedResourceResult
 {
+    /// <summary>The operation succeeded.</summary>
     Success,
+
+    /// <summary>One or more input values were invalid.</summary>
     InvalidInput,
+
+    /// <summary>The authenticated owner user does not exist.</summary>
     UserNotFound,
+
+    /// <summary>The target resource was not found.</summary>
     NotFound,
+
+    /// <summary>The target resource is not owned by the authenticated user.</summary>
     Forbidden,
+
+    /// <summary>The operation conflicted with existing state.</summary>
     Conflict,
 }
 
+/// <summary>Describes the configuration and metadata of an owned node.</summary>
 public sealed record OwnedNodeDetails(
     string Host,
     int Port,
@@ -35,6 +48,7 @@ public sealed record OwnedNodePatch(
     IReadOnlyList<string>? Tags = null,
     IReadOnlyList<string>? IdentityPsks = null);
 
+/// <summary>Describes the SSMv1 server settings configured for a group.</summary>
 public sealed record Ssmv1ServerDetails(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);
 
 /// <summary>A group member visible to the group owner.</summary>

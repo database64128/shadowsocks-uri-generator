@@ -1,9 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class ScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<ScheduledTaskService> logger) : BackgroundService
+internal sealed class ScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<ScheduledTaskService> logger) : BackgroundService
 {
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
 

@@ -1,14 +1,14 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed record RegisterUserRequest(string? Username, string? RegistrationToken);
-public sealed record RegisteredUserResponse(int UserId, string AccessToken);
-public sealed record IssuedBotLinkResponse(string Token, DateTimeOffset ExpiresAt);
-public sealed record DeliverySecretResponse(string DeliverySecret);
+internal sealed record RegisterUserRequest(string? Username, string? RegistrationToken);
+internal sealed record RegisteredUserResponse(int UserId, string AccessToken);
+internal sealed record IssuedBotLinkResponse(string Token, DateTimeOffset ExpiresAt);
+internal sealed record DeliverySecretResponse(string DeliverySecret);
 
-public sealed class RegistrationEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials)
+internal sealed class RegistrationEndpoints(DbContextOptions<StorageContext> databaseOptions, ManagementCredentials credentials)
 {
     public async Task<IResult> Register(HttpContext context, RegisterUserRequest request, CancellationToken cancellationToken)
     {
