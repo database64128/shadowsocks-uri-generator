@@ -2,40 +2,20 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsAotCompatible>false</IsAotCompatible>
+    <IsPackable>false</IsPackable>
     <AssemblyName>ss-uri-gen-rescue</AssemblyName>
     <ApplicationIcon>ss-uri-gen-rescue.ico</ApplicationIcon>
-    <PackageId>ShadowsocksUriGenerator.Rescue.CLI</PackageId>
-    <Version>5.2.0</Version>
-    <Authors>database64128</Authors>
     <Product>Shadowsocks URI Generator Rescue CLI</Product>
     <Description>A rescue tool CLI for importing legacy JSON config into SQLite.</Description>
-    <Copyright>© 2023 database64128</Copyright>
-    <PackageLicenseFile>LICENSE</PackageLicenseFile>
-    <PackageProjectUrl>https://github.com/database64128/shadowsocks-uri-generator</PackageProjectUrl>
-    <PackageIcon>ss-uri-gen-rescue.png</PackageIcon>
-    <RepositoryUrl>https://github.com/database64128/shadowsocks-uri-generator</RepositoryUrl>
-    <RepositoryType>Public</RepositoryType>
-    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+    <PackageReference Include="System.CommandLine" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\ShadowsocksUriGenerator\ShadowsocksUriGenerator.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="..\LICENSE">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
-    <None Include="..\ShadowsocksUriGenerator.Rescue\ss-uri-gen-rescue.png">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
   </ItemGroup>
 
 </Project>

@@ -1,33 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <IsAotCompatible>false</IsAotCompatible>
-    <Version>5.2.0</Version>
-    <Authors>database64128</Authors>
     <Product>Shadowsocks URI Generator - Telegram Chatbot</Product>
     <Description>A Telegram bot for user interactions with Shadowsocks URI Generator.</Description>
-    <Copyright>© 2023 database64128</Copyright>
-    <PackageLicenseFile>LICENSE</PackageLicenseFile>
-    <PackageProjectUrl>https://github.com/database64128/shadowsocks-uri-generator</PackageProjectUrl>
     <PackageIcon>ss-uri-gen-chatbot-telegram.png</PackageIcon>
-    <RepositoryUrl>https://github.com/database64128/shadowsocks-uri-generator</RepositoryUrl>
-    <RepositoryType>Public</RepositoryType>
-    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\LICENSE">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
-    <None Include="ss-uri-gen-chatbot-telegram.png">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
+    <None Include="ss-uri-gen-chatbot-telegram.png" Pack="true" PackagePath="" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Telegram.Bot" Version="22.10.5.2" />
+    <PackageReference Include="Telegram.Bot" />
   </ItemGroup>
 
   <ItemGroup>
