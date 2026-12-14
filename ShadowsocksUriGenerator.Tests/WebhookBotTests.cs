@@ -15,7 +15,7 @@ namespace ShadowsocksUriGenerator.Tests;
 public class WebhookBotTests
 {
     [Test]
-    public async Task HostedBotLoadsDatabaseConfigurationAndProcessesUpdates()
+    public async Task HostedBotLoadsConfigurationAndProcessesUpdates()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -59,7 +59,7 @@ public class WebhookBotTests
     }
 
     [Test]
-    public async Task PollingBotUsesDatabaseConfigurationAndAssociations()
+    public async Task PollingBotUsesConfigurationAndAssociations()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();

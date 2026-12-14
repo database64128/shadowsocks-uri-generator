@@ -105,11 +105,21 @@ public class MinimalApiIntegrationTests
                     {
                         var parameter = parameters.Single(p => p.GetProperty("name").GetString() == name);
                         await Assert.That(parameter.GetProperty("in").GetString()).IsEqualTo("query");
-                        await Assert.That(parameter.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                        string description = parameter.GetProperty("description").GetString()!;
+                        await Assert.That(description).IsNotNullOrEmpty();
+                        if (method == "delete")
+                            await Assert.That(description).StartsWith("Required ");
+                        else
+                            await Assert.That(description).StartsWith("Optional ");
                         await Assert.That(parameter.TryGetProperty("required", out var required) && required.GetBoolean()).IsFalse();
                     }
                     var groupIdParameter = parameters.Single(p => p.GetProperty("name").GetString() == "groupId");
                     await Assert.That(groupIdParameter.GetProperty("description").GetString()).Contains("group ID");
+                }
+                foreach (var syncRoute in new[] { "/manage/v1/pull", "/manage/v1/deploy" })
+                {
+                    var syncOp = swagger.RootElement.GetProperty("paths").GetProperty(syncRoute).GetProperty("post");
+                    await Assert.That(syncOp.GetProperty("description").GetString()).Contains("\"groups\"");
                 }
                 foreach (var path in swagger.RootElement.GetProperty("paths").EnumerateObject()
                              .Where(path => path.Name.StartsWith("/manage/v1", StringComparison.Ordinal)))
@@ -154,9 +164,11 @@ public class MinimalApiIntegrationTests
             var redocHtml = await redoc.Content.ReadAsStringAsync(timeout.Token);
             await Assert.That(redocHtml).Contains("redoc");
             var redocScript = await client.GetStringAsync("/api-docs/index.js", timeout.Token);
-            await Assert.That(redocScript).Contains("/openapi/v1.json");
+            await Assert.That(redocScript).Contains("../openapi/v1.json");
             using var swaggerUi = await client.GetAsync("/swagger/", timeout.Token);
             await Assert.That(swaggerUi.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var swaggerScript = await client.GetStringAsync("/swagger/index.js", timeout.Token);
+            await Assert.That(swaggerScript).Contains("../openapi/v1.json");
             using var ooc = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{alice!.DeliverySecret}", timeout.Token));
             await Assert.That(ooc.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
             await Assert.That(ooc.RootElement.GetProperty("shadowsocks")[0].GetProperty("password").GetString()).IsEqualTo("test-password");

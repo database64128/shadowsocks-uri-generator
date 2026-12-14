@@ -121,7 +121,7 @@ public class ManagementTokenStorageTests
     }
 
     [Test]
-    public async Task AmbiguousUserIdsDenyAuthenticationAndAdministration()
+    public async Task DuplicateDeliverySecretDeniesLegacyTelegramLinkWithoutBreakingUserIdAuth()
     {
         await using var db = new Database();
         await db.InitializeAsync();
@@ -157,13 +157,21 @@ public class ManagementTokenStorageTests
             await release.Task;
             return true;
         }));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var revoke = Task.Run(() => tokens.RevokeAsync(owner, name));
-        await Task.Delay(100);
-        release.SetResult();
-        await Assert.That((await mutation).Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(await revoke).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var revoke = Task.Run(() => tokens.RevokeAsync(owner, name));
+            await Task.Delay(100);
+            await Assert.That(revoke.IsCompleted).IsFalse();
+            release.SetResult();
+            await Assert.That((await mutation).Status).IsEqualTo(ManagementTokenStatus.Success);
+            await Assert.That(await revoke).IsEqualTo(ManagementTokenStatus.Success);
+            await Assert.That((await tokens.ReadAuthorizedAsync(HashA)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Test]
@@ -272,13 +280,21 @@ public class ManagementTokenStorageTests
             await release.Task;
             return true;
         }));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var unlink = Task.Run(() => telegram.UnlinkAsync(42));
-        await Task.Delay(100);
-        release.SetResult();
-        await Assert.That((await operation).Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(await unlink).IsEqualTo(TelegramAssociationResult.Success);
-        await Assert.That((await telegram.GetLinkedUserAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var unlink = Task.Run(() => telegram.UnlinkAsync(42));
+            await Task.Delay(100);
+            await Assert.That(unlink.IsCompleted).IsFalse();
+            release.SetResult();
+            await Assert.That((await operation).Status).IsEqualTo(ManagementTokenStatus.Success);
+            await Assert.That(await unlink).IsEqualTo(TelegramAssociationResult.Success);
+            await Assert.That((await telegram.GetLinkedUserAsync(42)).Status).IsEqualTo(ManagementTokenStatus.NotLinked);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Test]

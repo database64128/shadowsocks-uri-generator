@@ -139,6 +139,7 @@ public class IdentityMigrationTests
     }
 
     [Test]
+    [Arguments("legacy-secret", "legacy-secret")]
     [Arguments("second-secret", "missing-secret")]
     public async Task UpgradeRejectsAmbiguousOrOrphanedReferencesWithoutExposingSecrets(string secondSecret, string owner)
     {

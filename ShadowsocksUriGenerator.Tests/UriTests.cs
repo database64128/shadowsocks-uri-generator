@@ -70,6 +70,8 @@ public class UriTests
         if (result)
         {
             await Assert.That(server!.GetPassword()).IsEqualTo(expectedPassword);
+            await Assert.That(server.UserPSK).IsEqualTo(expectedPassword);
+            await Assert.That(server.IdentityPSKs.Any()).IsFalse();
             await Assert.That(server.Method).IsEqualTo(expectedMethod);
             await Assert.That(server.Host).IsEqualTo(expectedHost);
             await Assert.That(server.Port).IsEqualTo(expectedPort);
@@ -79,5 +81,25 @@ public class UriTests
             await Assert.That(server.PluginOptions).IsEqualTo(expectedPluginOptions);
             await Assert.That(server.PluginArguments).IsEqualTo(expectedPluginArguments);
         }
+    }
+
+    [Test]
+    public async Task Server_TryParse_SplitsIdentityPsksOnlyForShadowsocks2022()
+    {
+        bool parsed2022 = ShadowsocksServerConfig.TryParse(
+            "ss://2022-blake3-aes-128-gcm:ipsk1:ipsk2:upsk@github.com:443/",
+            out var server2022);
+        await Assert.That(parsed2022).IsTrue();
+        await Assert.That(server2022!.UserPSK).IsEqualTo("upsk");
+        await Assert.That(server2022.IdentityPSKs.ToArray()).IsEquivalentTo(["ipsk1", "ipsk2"]);
+        await Assert.That(server2022.GetPassword()).IsEqualTo("ipsk1:ipsk2:upsk");
+
+        bool parsedLegacy = ShadowsocksServerConfig.TryParse(
+            "ss://aes-128-gcm:vAAn%268kR%3A%24iAE4@github.com:443/",
+            out var serverLegacy);
+        await Assert.That(parsedLegacy).IsTrue();
+        await Assert.That(serverLegacy!.UserPSK).IsEqualTo("vAAn&8kR:$iAE4");
+        await Assert.That(serverLegacy.IdentityPSKs.Any()).IsFalse();
+        await Assert.That(serverLegacy.GetPassword()).IsEqualTo("vAAn&8kR:$iAE4");
     }
 }
