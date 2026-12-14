@@ -1,5 +1,6 @@
 ﻿namespace ShadowsocksUriGenerator.Utils;
 
+/// <summary>Provides helper methods for parsing and formatting user-facing data sizes.</summary>
 public static class InteractionHelper
 {
     /// <summary>

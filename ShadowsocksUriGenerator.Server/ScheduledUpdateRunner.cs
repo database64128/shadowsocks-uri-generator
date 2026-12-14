@@ -3,7 +3,7 @@ using ShadowsocksUriGenerator.Storage;
 namespace ShadowsocksUriGenerator.Server;
 
 /// <summary>Runs one scheduled pull-and-deploy pass for the SQLite-backed server worker.</summary>
-public static class ScheduledUpdateRunner
+internal static class ScheduledUpdateRunner
 {
     public static async Task<bool> RunOnceAsync(
         SettingsRecord settings,

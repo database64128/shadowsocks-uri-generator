@@ -6,9 +6,11 @@ namespace ShadowsocksUriGenerator.Storage;
 /// <summary>Opens the application database without silently ignoring legacy data.</summary>
 public static class ApplicationDatabase
 {
+    /// <summary>The default SQLite database file name.</summary>
     public const string DefaultFileName = "data.db";
     private static readonly string[] s_legacyFiles = ["Users.json", "Nodes.json", "Settings.json", "TelegramBotConfig.json"];
 
+    /// <summary>Opens the default database in the specified data directory.</summary>
     public static Task<StorageDatabase> OpenAsync(string directory, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);

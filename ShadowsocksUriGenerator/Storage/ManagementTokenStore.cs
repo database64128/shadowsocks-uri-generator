@@ -2,11 +2,32 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Describes the outcome of a management token operation.</summary>
 public enum ManagementTokenStatus
 {
-    Success, UserNotFound, AmbiguousUser, NotLinked, TokenNotFound, DuplicateName, DuplicateHash
+    /// <summary>The operation succeeded.</summary>
+    Success,
+
+    /// <summary>No matching user was found.</summary>
+    UserNotFound,
+
+    /// <summary>Multiple users matched the lookup criteria.</summary>
+    AmbiguousUser,
+
+    /// <summary>The Telegram user is not linked to any local user.</summary>
+    NotLinked,
+
+    /// <summary>No matching management token was found.</summary>
+    TokenNotFound,
+
+    /// <summary>A token with the same name already exists for the user.</summary>
+    DuplicateName,
+
+    /// <summary>A token with the same hash already exists.</summary>
+    DuplicateHash,
 }
 
+/// <summary>Represents the outcome and optional payload of a management token operation.</summary>
 public sealed record ManagementTokenResult<T>(ManagementTokenStatus Status, T? Value = default);
 
 /// <summary>Stores only canonical lowercase SHA-256 hashes. Callers must never pass plaintext tokens.</summary>
@@ -21,6 +42,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
 
     private static void ValidateName(string name) => ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
+    /// <summary>Creates a named management token hash for a user.</summary>
     public async Task<ManagementTokenStatus> CreateAsync(string userName, string name, string hash, CancellationToken cancellationToken = default)
     {
         ValidateName(userName); ValidateName(name); ValidateHash(hash);
@@ -35,6 +57,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return result;
     }
 
+    /// <summary>Revokes a named management token for a user.</summary>
     public async Task<ManagementTokenStatus> RevokeAsync(string userName, string name, CancellationToken cancellationToken = default)
     {
         ValidateName(userName); ValidateName(name);
@@ -49,6 +72,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return result;
     }
 
+    /// <summary>Lists management token names belonging to a user.</summary>
     public async Task<ManagementTokenResult<IReadOnlyList<string>>> ListAsync(string userName, CancellationToken cancellationToken = default)
     {
         ValidateName(userName);
@@ -59,6 +83,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
             : null);
     }
 
+    /// <summary>Creates a named management token hash for the user linked to a Telegram account.</summary>
     public async Task<ManagementTokenStatus> CreateForTelegramAsync(long telegramUserId, string name, string hash, CancellationToken cancellationToken = default)
     {
         ValidateName(name); ValidateHash(hash);
@@ -73,6 +98,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return result;
     }
 
+    /// <summary>Revokes a named management token for the user linked to a Telegram account.</summary>
     public async Task<ManagementTokenStatus> RevokeForTelegramAsync(long telegramUserId, string name, CancellationToken cancellationToken = default)
     {
         ValidateName(name);
@@ -87,6 +113,7 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
         return result;
     }
 
+    /// <summary>Lists management token names for the user linked to a Telegram account.</summary>
     public async Task<ManagementTokenResult<IReadOnlyList<string>>> ListForTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

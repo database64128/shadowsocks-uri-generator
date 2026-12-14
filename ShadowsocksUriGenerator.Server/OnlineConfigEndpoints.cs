@@ -5,7 +5,7 @@ using System.Net;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed partial class OnlineConfigEndpoints(
+internal sealed partial class OnlineConfigEndpoints(
     DbContextOptions<StorageContext> databaseOptions,
     ILogger<OnlineConfigEndpoints> logger)
 {

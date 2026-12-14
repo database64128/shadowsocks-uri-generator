@@ -3,6 +3,7 @@ using System.Text;
 
 namespace ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
+/// <summary>Represents a Shadowsocks server configuration and supports SIP002 URI conversion.</summary>
 public class ShadowsocksServerConfig
 {
     /// <summary>

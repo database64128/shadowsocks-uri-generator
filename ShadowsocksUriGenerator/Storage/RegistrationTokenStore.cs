@@ -5,13 +5,50 @@ using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Describes the outcome of a registration, bot-link, or delivery-secret operation.</summary>
 public enum RegistrationTokenStatus
 {
-    Success, InvalidToken, Expired, UserNotFound, InvalidUsername, UsernameTaken, ChatAlreadyLinked, UserAlreadyLinked, NotLinked, Disabled, InvalidTelegramId
+    /// <summary>The operation succeeded.</summary>
+    Success,
+
+    /// <summary>The provided token was malformed or not found.</summary>
+    InvalidToken,
+
+    /// <summary>The provided token has expired.</summary>
+    Expired,
+
+    /// <summary>The target user does not exist.</summary>
+    UserNotFound,
+
+    /// <summary>The requested username is invalid.</summary>
+    InvalidUsername,
+
+    /// <summary>The requested username is already in use.</summary>
+    UsernameTaken,
+
+    /// <summary>The Telegram chat is already linked to another user.</summary>
+    ChatAlreadyLinked,
+
+    /// <summary>The user is already linked to a Telegram chat.</summary>
+    UserAlreadyLinked,
+
+    /// <summary>The Telegram chat is not linked to any user.</summary>
+    NotLinked,
+
+    /// <summary>The requested operation is disabled.</summary>
+    Disabled,
+
+    /// <summary>The provided Telegram user ID is invalid.</summary>
+    InvalidTelegramId,
 }
 
+/// <summary>Represents a newly issued registration or bot-link token and its expiration time.</summary>
 public sealed record IssuedRegistrationToken(string Token, DateTimeOffset ExpiresAt);
+
+/// <summary>Represents the result of redeeming a registration or bot-link token.</summary>
 public sealed record RegistrationTokenResult(RegistrationTokenStatus Status, int? UserId = null, string? ManagementToken = null);
+
+/// <summary>Represents the result of rotating a user's delivery secret.</summary>
 public sealed record DeliverySecretRotationResult(RegistrationTokenStatus Status, string? DeliverySecret = null);
 
 /// <summary>Single-use registration and Telegram linking credentials. Authorization of administrator operations is the caller's responsibility.</summary>
@@ -244,4 +281,5 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     }
 }
 
+/// <summary>Represents the result of issuing a registration or bot-link token.</summary>
 public sealed record RegistrationTokenResultWithToken(RegistrationTokenStatus Status, IssuedRegistrationToken? Value = null);

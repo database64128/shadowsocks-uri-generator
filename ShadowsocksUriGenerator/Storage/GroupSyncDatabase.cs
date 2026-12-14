@@ -18,14 +18,23 @@ public sealed record PasswordRotationReport(
     IReadOnlyList<string> NonOutlineGroups,
     IReadOnlyDictionary<string, string> Failures);
 
+/// <summary>Describes the outcome of associating an Outline server with a group.</summary>
 public enum OutlineAssociationStatus
 {
+    /// <summary>The Outline server was associated with the group.</summary>
     Success,
+
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+
+    /// <summary>The provided Outline API key was malformed or invalid.</summary>
     InvalidApiKey,
+
+    /// <summary>Communication with the Outline server failed.</summary>
     RequestFailed,
 }
 
+/// <summary>Represents the outcome of an Outline server association request.</summary>
 public sealed record OutlineAssociationResult(OutlineAssociationStatus Status, string? Detail = null);
 
 /// <summary>
@@ -34,6 +43,7 @@ public sealed record OutlineAssociationResult(OutlineAssociationStatus Status, s
 /// </summary>
 public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Pulls from or deploys to the specified groups owned by a user, or all groups owned by that user when none are specified.</summary>
     public async Task<OwnedGroupSyncOutcome> SyncForUserAsync(int userId, IReadOnlyList<string>? requestedGroups, bool pull, CancellationToken cancellationToken = default)
     {
         var (resolution, groups) = await ResolveGroupsAsync(userId, requestedGroups, cancellationToken);
@@ -44,6 +54,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(OwnedResourceResult.Success, await SyncTargetsAsync(groups, pull, cancellationToken));
     }
 
+    /// <summary>Pulls from or deploys to the specified group IDs owned by a user, or all groups owned by that user when none are specified.</summary>
     public async Task<OwnedGroupSyncOutcome> SyncForUserByIdsAsync(int userId, IReadOnlyList<int>? requestedGroupIds, bool pull, CancellationToken cancellationToken = default)
     {
         var (resolution, groups) = await ResolveGroupsByIdsAsync(userId, requestedGroupIds, cancellationToken);
@@ -54,6 +65,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(OwnedResourceResult.Success, await SyncTargetsAsync(groups, pull, cancellationToken));
     }
 
+    /// <summary>Pulls from or deploys to every group in the database.</summary>
     public async Task<GroupSyncReport> SyncAllAsync(bool pull, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -61,6 +73,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return await SyncTargetsAsync(groups, pull, cancellationToken);
     }
 
+    /// <summary>Pulls from or deploys to the specified groups by name.</summary>
     public async Task<GroupSyncReport> SyncAsync(IReadOnlyList<string> groups, bool pull, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(groups);
@@ -140,6 +153,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             [.. targets.Where(x => failures.ContainsKey(x.Name)).Select(x => x.Id)]);
     }
 
+    /// <summary>Associates an Outline server with a group and pulls its initial state.</summary>
     public async Task<OutlineAssociationResult> AssociateOutlineServerAsync(
         string groupName,
         string apiKey,
@@ -231,6 +245,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(OutlineAssociationStatus.Success);
     }
 
+    /// <summary>Gets the cached Outline server configuration and metadata for a group.</summary>
     public async Task<GroupOutlineDetails?> GetOutlineServerAsync(string groupName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -256,6 +271,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(JsonSerializer.Serialize(apiKey, OutlineJsonSerializerContext.Default.OutlineApiKey), info, defaultUser);
     }
 
+    /// <summary>Updates settings on a group's associated Outline server and refreshes the cached state.</summary>
     public async Task<OutlineServerInfo?> SetOutlineServerAsync(
         string groupName,
         string? name,
@@ -298,6 +314,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return data.Info;
     }
 
+    /// <summary>Disassociates the Outline server from a group and optionally clears member credentials.</summary>
     public async Task<bool> RemoveOutlineServerAsync(string groupName, bool removeCredentials, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -329,6 +346,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return true;
     }
 
+    /// <summary>Rotates Outline access keys and passwords for the selected groups and users.</summary>
     public async Task<PasswordRotationReport> RotatePasswordsAsync(
         bool allGroups,
         IReadOnlyList<string> groups,

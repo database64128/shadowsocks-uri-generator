@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+/// <summary>Represents a Shadowsocks server entry in an OOCv1 configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
 public class OOCv1ShadowsocksServer
 {
@@ -48,10 +49,12 @@ public class OOCv1ShadowsocksServer
     /// <inheritdoc cref="ShadowsocksServerConfig.Tags"/>
     public IEnumerable<string>? Tags { get; set; }
 
+    /// <summary>Initializes an empty OOCv1 Shadowsocks server entry.</summary>
     public OOCv1ShadowsocksServer()
     {
     }
 
+    /// <summary>Initializes an OOCv1 Shadowsocks server entry from a <see cref="ShadowsocksServerConfig"/>.</summary>
     public OOCv1ShadowsocksServer(ShadowsocksServerConfig server)
     {
         Id = server.Id;

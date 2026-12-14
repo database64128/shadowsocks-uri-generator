@@ -4,7 +4,7 @@ using Microsoft.OpenApi;
 namespace ShadowsocksUriGenerator.Server.Utils;
 
 /// <summary>Documents the management bearer scheme and applies it to owner-management operations.</summary>
-public sealed class ManagementSecurityDocumentTransformer : IOpenApiDocumentTransformer
+internal sealed class ManagementSecurityDocumentTransformer : IOpenApiDocumentTransformer
 {
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
     {

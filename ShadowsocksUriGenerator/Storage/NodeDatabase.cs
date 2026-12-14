@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Represents a node and its resolved owner, tags, and identity PSKs.</summary>
 public sealed record NodeInfo(
     string Group,
     string Name,
@@ -18,22 +19,33 @@ public sealed record NodeInfo(
     IReadOnlyList<string> Tags,
     IReadOnlyList<string> IdentityPsks);
 
+/// <summary>Represents the outcome of a single node mutation.</summary>
 public sealed record NodeMutation(string Group, string Name, NodeMutationStatus Status);
 
+/// <summary>Represents the outcome of activating or deactivating nodes in a group.</summary>
 public sealed record NodeActivationResult(bool GroupExists, IReadOnlyList<string> MissingNodes);
 
+/// <summary>Outcome status of a node mutation.</summary>
 public enum NodeMutationStatus
 {
+    /// <summary>The mutation succeeded.</summary>
     Success,
+    /// <summary>The target group does not exist.</summary>
     GroupNotFound,
+    /// <summary>The target node does not exist.</summary>
     NodeNotFound,
+    /// <summary>A node with the target name already exists in the group.</summary>
     Conflict,
+    /// <summary>One or more input arguments were invalid.</summary>
     InvalidInput,
+    /// <summary>The specified owner user does not exist.</summary>
     OwnerNotFound,
 }
 
+/// <summary>SQLite operations for managing nodes, tags, and node ownership.</summary>
 public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Lists nodes, optionally filtered to the specified group names.</summary>
     public async Task<IReadOnlyList<NodeInfo>> ListAsync(IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -71,12 +83,14 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
+    /// <summary>Gets a single node by group and node name, or <see langword="null"/> if not found.</summary>
     public async Task<NodeInfo?> GetAsync(string group, string name, CancellationToken cancellationToken = default)
     {
         var nodes = await ListAsync([group], cancellationToken);
         return nodes.SingleOrDefault(x => x.Name == name);
     }
 
+    /// <summary>Adds a new node to a group.</summary>
     public async Task<NodeMutation> AddAsync(
         string group,
         string name,
@@ -132,6 +146,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return new(group, name, NodeMutationStatus.Success);
     }
 
+    /// <summary>Edits an existing node's connection, plugin, ownership, tags, and identity PSKs.</summary>
     public async Task<NodeMutation> EditAsync(
         string group,
         string name,
@@ -233,6 +248,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return new(group, name, NodeMutationStatus.Success);
     }
 
+    /// <summary>Renames a node within a group.</summary>
     public async Task<NodeMutation> RenameAsync(string group, string oldName, string newName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -255,6 +271,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return new(group, newName, NodeMutationStatus.Success);
     }
 
+    /// <summary>Removes one or more nodes from a group.</summary>
     public async Task<IReadOnlyList<NodeMutation>> RemoveAsync(string group, IReadOnlyCollection<string> names, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -283,6 +300,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
+    /// <summary>Activates or deactivates selected nodes in a group.</summary>
     public async Task<NodeActivationResult> SetActiveAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -312,6 +330,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return new(true, missingNodes);
     }
 
+    /// <summary>Clears, adds, or removes tags on matching nodes across selected groups.</summary>
     public async Task EditTagsAsync(
         IReadOnlyCollection<string> groups,
         bool allGroups,
@@ -369,6 +388,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         await transaction.CommitAsync(cancellationToken);
     }
 
+    /// <summary>Assigns or clears the owner of matching nodes across selected groups.</summary>
     public async Task<bool> SetOwnerAsync(
         IReadOnlyCollection<string> groups,
         bool allGroups,

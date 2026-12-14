@@ -6,15 +6,19 @@ using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Manages initialization, schema upgrades, and connection pooling for the application SQLite database.</summary>
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
+    /// <summary>The current SQLite schema version.</summary>
     public const int CurrentSchemaVersion = 11;
 
+    /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
 
     /// <summary>Releases pooled SQLite connections when the host shuts down.</summary>
     public void Dispose() => SqliteConnection.ClearAllPools();
 
+    /// <summary>Creates the database schema if it does not exist, or upgrades an existing database to the current schema.</summary>
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);

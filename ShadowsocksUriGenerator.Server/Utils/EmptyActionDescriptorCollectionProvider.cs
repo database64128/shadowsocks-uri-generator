@@ -8,7 +8,7 @@ namespace ShadowsocksUriGenerator.Server.Utils;
 /// ApiExplorer from querying the MVC action descriptor provider, which logs a misleading
 /// "No action descriptors found" message for applications that only use endpoint routing.
 /// </summary>
-public sealed class EmptyActionDescriptorCollectionProvider : IActionDescriptorCollectionProvider
+internal sealed class EmptyActionDescriptorCollectionProvider : IActionDescriptorCollectionProvider
 {
     private static readonly ActionDescriptorCollection s_empty = new([], 0);
 

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+/// <summary>Represents a Shadowsocks server entry in a SIP008 configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
 public class SIP008Server
 {
@@ -51,10 +52,12 @@ public class SIP008Server
     /// <inheritdoc cref="ShadowsocksServerConfig.Tags"/>
     public IEnumerable<string>? Tags { get; set; }
 
+    /// <summary>Initializes an empty SIP008 server entry.</summary>
     public SIP008Server()
     {
     }
 
+    /// <summary>Initializes a SIP008 server entry from a <see cref="ShadowsocksServerConfig"/>.</summary>
     public SIP008Server(ShadowsocksServerConfig server)
     {
         Id = server.Id;

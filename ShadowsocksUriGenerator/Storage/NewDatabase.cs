@@ -6,6 +6,7 @@ namespace ShadowsocksUriGenerator.Storage;
 /// <summary>Creates a complete database before publishing it at its final path.</summary>
 public static class NewDatabase
 {
+    /// <summary>Creates, initializes, populates, and atomically publishes a new SQLite database at the specified path.</summary>
     public static async Task CreateAsync(string databasePath, Func<StorageDatabase, CancellationToken, Task> populate, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(populate);

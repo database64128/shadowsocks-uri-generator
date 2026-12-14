@@ -7,9 +7,9 @@ using System.Net.Sockets;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed record OriginalTransport(bool IsHttps, IPAddress? RemoteAddress, bool IsUnixDomainSocket = false);
+internal sealed record OriginalTransport(bool IsHttps, IPAddress? RemoteAddress, bool IsUnixDomainSocket = false);
 
-public sealed class ManagementCredentials
+internal sealed class ManagementCredentials
 {
     private readonly HashSet<IPAddress> _trustedProxies = [];
     private readonly bool _trustUnixSockets;

@@ -3,7 +3,7 @@ using System.Text;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class WebhookAuthentication
+internal sealed class WebhookAuthentication
 {
     private readonly byte[] _secret;
 

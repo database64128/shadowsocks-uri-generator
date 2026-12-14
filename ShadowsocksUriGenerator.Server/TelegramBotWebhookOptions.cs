@@ -1,6 +1,6 @@
-﻿namespace ShadowsocksUriGenerator.Server;
+namespace ShadowsocksUriGenerator.Server;
 
-public sealed class TelegramBotWebhookOptions
+internal sealed class TelegramBotWebhookOptions
 {
     public const string SectionName = "TelegramBotWebhook";
 

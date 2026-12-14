@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class DatabaseBusyMiddleware(RequestDelegate next, ILogger<DatabaseBusyMiddleware> logger)
+internal sealed class DatabaseBusyMiddleware(RequestDelegate next, ILogger<DatabaseBusyMiddleware> logger)
 {
     public async Task InvokeAsync(HttpContext context)
     {

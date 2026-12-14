@@ -2,8 +2,10 @@
 
 namespace ShadowsocksUriGenerator.Utils
 {
+    /// <summary>Provides helper methods for generating usage reports.</summary>
     public static class ReportHelper
     {
+        /// <summary>Generates CSV reports of data usage grouped by group and by user.</summary>
         public static (string dataUsageByGroup, string dataUsageByUser) GenerateDataUsageCSV(
             IEnumerable<(string group, ulong bytesUsed, ulong bytesRemaining)> recordsByGroup,
             IEnumerable<(string username, ulong bytesUsed, ulong bytesRemaining)> recordsByUser)

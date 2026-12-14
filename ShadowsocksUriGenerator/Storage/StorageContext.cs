@@ -4,27 +4,43 @@ using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Entity Framework Core context for the application SQLite database.</summary>
 public sealed class StorageContext(DbContextOptions<StorageContext> options) : DbContext(options)
 {
+    /// <summary>Gets the revisions table.</summary>
     public DbSet<RevisionRecord> Revisions => Set<RevisionRecord>();
+    /// <summary>Gets the users table.</summary>
     public DbSet<UserRecord> Users => Set<UserRecord>();
+    /// <summary>Gets the group memberships table.</summary>
     public DbSet<MembershipRecord> Memberships => Set<MembershipRecord>();
+    /// <summary>Gets the groups table.</summary>
     public DbSet<GroupRecord> Groups => Set<GroupRecord>();
+    /// <summary>Gets the nodes table.</summary>
     public DbSet<NodeRecord> Nodes => Set<NodeRecord>();
+    /// <summary>Gets the node values (tags and identity PSKs) table.</summary>
     public DbSet<NodeValueRecord> NodeValues => Set<NodeValueRecord>();
+    /// <summary>Gets the cached Outline access keys table.</summary>
     public DbSet<OutlineKeyRecord> OutlineKeys => Set<OutlineKeyRecord>();
+    /// <summary>Gets the cached Outline data usage table.</summary>
     public DbSet<OutlineUsageRecord> OutlineUsage => Set<OutlineUsageRecord>();
+    /// <summary>Gets the SSMv1 group traffic samples table.</summary>
     public DbSet<SsmTrafficSampleRecord> SsmTrafficSamples => Set<SsmTrafficSampleRecord>();
+    /// <summary>Gets the SSMv1 per-user traffic samples table.</summary>
     public DbSet<SsmUserTrafficSampleRecord> SsmUserTrafficSamples => Set<SsmUserTrafficSampleRecord>();
+    /// <summary>Gets the singleton application settings table.</summary>
     public DbSet<SettingsRecord> Settings => Set<SettingsRecord>();
+    /// <summary>Gets the Telegram bot user associations table.</summary>
     public DbSet<BotAssociationRecord> BotAssociations => Set<BotAssociationRecord>();
+    /// <summary>Gets the management API tokens table.</summary>
     public DbSet<ManagementTokenRecord> ManagementTokens => Set<ManagementTokenRecord>();
 
+    /// <summary>Configures model-wide value conventions for the storage context.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<ulong>().HaveConversion<UnsignedLongConverter>();
     }
 
+    /// <summary>Configures entity keys, indexes, relationships, and constraints for the SQLite schema.</summary>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<RevisionRecord>().HasKey(x => x.Id);
@@ -69,6 +85,7 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     }
 }
 
+/// <summary>Converts <see cref="ulong"/> values to and from invariant decimal strings for SQLite storage.</summary>
 public sealed class UnsignedLongConverter() : ValueConverter<ulong, string>(
     value => value.ToString(CultureInfo.InvariantCulture),
     value => ulong.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture));

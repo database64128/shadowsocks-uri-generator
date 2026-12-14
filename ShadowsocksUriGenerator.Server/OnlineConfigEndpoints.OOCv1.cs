@@ -3,7 +3,7 @@ using ShadowsocksUriGenerator.OnlineConfig;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed partial class OnlineConfigEndpoints
+internal sealed partial class OnlineConfigEndpoints
 {
 
     /// <summary>

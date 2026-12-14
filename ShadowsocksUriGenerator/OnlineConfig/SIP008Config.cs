@@ -2,6 +2,7 @@
 
 namespace ShadowsocksUriGenerator.OnlineConfig;
 
+/// <summary>Represents a SIP008 online configuration document.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
 public class SIP008Config
 {

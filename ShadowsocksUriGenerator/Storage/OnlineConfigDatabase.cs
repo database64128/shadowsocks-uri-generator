@@ -4,17 +4,29 @@ using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Describes the outcome of an online configuration lookup.</summary>
 public enum OnlineConfigLookupStatus
 {
+    /// <summary>The lookup succeeded.</summary>
     Success,
+
+    /// <summary>No unique user matched the delivery secret.</summary>
     UserNotFound,
+
+    /// <summary>One or more requested group filters do not exist.</summary>
     InvalidGroup,
+
+    /// <summary>One or more requested group owner filters do not exist.</summary>
     InvalidGroupOwner,
+
+    /// <summary>One or more requested node owner filters do not exist.</summary>
     InvalidNodeOwner,
 }
 
+/// <summary>Summarizes a user's identity and data usage for online configuration delivery.</summary>
 public sealed record OnlineConfigUser(int Id, ulong BytesUsed, ulong BytesRemaining);
 
+/// <summary>Represents the result of resolving online configuration for a delivery request.</summary>
 public sealed record OnlineConfigLookupResult(
     OnlineConfigLookupStatus Status,
     string? UserName = null,
@@ -27,6 +39,7 @@ public sealed record OnlineConfigLookupResult(
 /// </summary>
 public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> options)
 {
+    /// <summary>Looks up a user and matching Shadowsocks servers by delivery secret and optional filters.</summary>
     public async Task<OnlineConfigLookupResult> LookupAsync(
         string deliverySecret,
         IReadOnlyList<string> groups,

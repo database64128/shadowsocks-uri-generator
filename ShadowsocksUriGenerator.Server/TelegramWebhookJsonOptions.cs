@@ -2,12 +2,12 @@ using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Server;
 
-public sealed class TelegramWebhookJsonOptions
+internal sealed class TelegramWebhookJsonOptions
 {
     public JsonSerializerOptions SerializerOptions { get; } = new(JsonSerializerDefaults.Web);
 }
 
-public static class TelegramWebhookJsonOptionsServiceCollectionExtensions
+internal static class TelegramWebhookJsonOptionsServiceCollectionExtensions
 {
     public static IServiceCollection AddTelegramWebhookJsonOptions(this IServiceCollection services)
     {
