@@ -7,8 +7,9 @@ public static class RegistrationCommands
 {
     public static async Task<string> RegisterAsync(CommandContext context, CancellationToken cancellationToken = default)
     {
-        var parts = Split(context.Argument);
-        if (parts.Length != 2)
+        if (!CommandArguments.TryTokenize(context.Argument, out var parts, out var tokenError))
+            return await context.ReplyPlainAsync(tokenError!, cancellationToken, "invalid arguments");
+        if (parts.Count != 2 || string.IsNullOrEmpty(parts[0]) || string.IsNullOrEmpty(parts[1]))
             return await context.ReplyPlainAsync("Invalid request. Use /register <username> <registration-token>.", cancellationToken, "invalid arguments");
         if (!context.Config.AllowChatAssociation)
             return await context.ReplyPlainAsync(Describe(RegistrationTokenStatus.Disabled), cancellationToken, "handled");

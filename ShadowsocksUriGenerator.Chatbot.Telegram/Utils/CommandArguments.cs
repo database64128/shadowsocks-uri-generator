@@ -17,6 +17,7 @@ public static class CommandArguments
 
         var current = new StringBuilder();
         bool quoted = false;
+        bool hasToken = false;
         for (int i = 0; i < argument.Length; i++)
         {
             char c = argument[i];
@@ -25,29 +26,33 @@ public static class CommandArguments
                 if (quoted && i + 1 < argument.Length && argument[i + 1] == '"')
                 {
                     current.Append('"');
+                    hasToken = true;
                     i++;
                     continue;
                 }
                 quoted = !quoted;
+                hasToken = true;
                 continue;
             }
             if (!quoted && char.IsWhiteSpace(c))
             {
-                if (current.Length > 0)
+                if (hasToken)
                 {
                     tokens.Add(current.ToString());
                     current.Clear();
+                    hasToken = false;
                 }
                 continue;
             }
             current.Append(c);
+            hasToken = true;
         }
         if (quoted)
         {
             error = "Unbalanced quotes in command arguments.";
             return false;
         }
-        if (current.Length > 0)
+        if (hasToken)
             tokens.Add(current.ToString());
         return true;
     }

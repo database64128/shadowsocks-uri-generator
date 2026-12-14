@@ -14,7 +14,7 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, allowTimestamps: false, out string? requestedName, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: false, defaultToLast30Days: true, out string? requestedName, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
         BotUser target = user;
@@ -31,6 +31,11 @@ public static class DataCommands
         var trafficDb = new TrafficDatabase(context.DatabaseOptions);
         var ssm = await trafficDb.GetSsmUserAsync(target.Id, target.Name, range, cancellationToken);
         var groups = await trafficDb.GetUserUsageAsync(target.Id, target.Name, range, cancellationToken);
+        var visibleGroups = target.Id != user.Id && !context.Config.UsersCanSeeAllGroups
+            ? (await context.Database.ListVisibleGroupsAsync(user, allGroups: false, cancellationToken))
+                .Select(x => x.Name)
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
         var ssmByGroup = ssm.ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
         var totalCounters = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
         ulong outlineBytes = groups.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
@@ -49,6 +54,7 @@ public static class DataCommands
         }
 
         var records = groups
+            .Where(x => visibleGroups is null || visibleGroups.Contains(x.Group))
             .OrderByDescending(x => x.CombinedBytes)
             .Select(x =>
             {
@@ -96,16 +102,24 @@ public static class DataCommands
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
         BotUser? target = user;
-        if (!string.IsNullOrEmpty(context.Argument) && !string.Equals(user.Name, context.Argument, StringComparison.Ordinal))
+        string? requestedName = string.IsNullOrEmpty(context.Argument) ? null : ChatHelper.NormalizeGroupArgument(context.Argument);
+        if (!string.IsNullOrEmpty(requestedName) && !string.Equals(user.Name, requestedName, StringComparison.Ordinal))
         {
             if (!context.Config.UsersCanSeeAllUsers)
                 return await context.ReplyAsync(@"The admin won't let you view other user's data limit\.", cancellationToken, "permission denied");
-            target = await context.Database.GetUserAsync(context.Argument, cancellationToken);
+            target = await context.Database.GetUserAsync(requestedName, cancellationToken);
             if (target is null)
                 return await context.ReplyAsync(@"The specified user doesn't exist\.", cancellationToken, "target user not found");
         }
 
         var customLimits = await context.Database.GetUserCustomLimitsAsync(target.Name, cancellationToken);
+        if (target.Id != user.Id && !context.Config.UsersCanSeeAllGroups)
+        {
+            var visibleGroups = (await context.Database.ListVisibleGroupsAsync(user, allGroups: false, cancellationToken))
+                .Select(x => x.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            customLimits = [.. customLimits.Where(x => visibleGroups.Contains(x.Name))];
+        }
         var builder = new StringBuilder();
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         if (target.DataLimitInBytes != 0UL)
@@ -144,13 +158,13 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, defaultToLast30Days: true, out string? requestedGroup, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
 
         var trafficDb = new TrafficDatabase(context.DatabaseOptions);
-        var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
         if (string.IsNullOrEmpty(requestedGroup))
         {
+            var groupUsages = await trafficDb.ListGroupUsageAsync(range, cancellationToken);
             var ownedGroups = (await context.OwnedDatabase.ListGroupsAsync(user.Id, cancellationToken)).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
             var summary = new StringBuilder();
             summary.AppendLine($"Owned Groups: {ownedGroups.Count}");
@@ -166,16 +180,21 @@ public static class DataCommands
         }
 
         string groupName = requestedGroup;
-        var group = await context.Database.GetGroupAsync(groupName, cancellationToken);
-        if (group is null)
+        if (!context.Config.UsersCanSeeAllGroups)
+        {
+            if (!await context.Database.CanSeeGroupAsync(user, groupName, allGroups: false, cancellationToken))
+                return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+        }
+        else if (await context.Database.GetGroupAsync(groupName, cancellationToken) is null)
+        {
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
-        if (!await context.Database.CanSeeGroupAsync(user, groupName, context.Config.UsersCanSeeAllGroups, cancellationToken))
-            return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+        }
 
         var ssmGroup = await trafficDb.GetSsmGroupAsync(groupName, range, cancellationToken);
         if (ssmGroup is null)
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
-        var usage = groupUsages.FirstOrDefault(x => string.Equals(x.Group, groupName, StringComparison.Ordinal));
+        var usage = (await trafficDb.ListGroupUsageAsync(range, cancellationToken))
+            .FirstOrDefault(x => string.Equals(x.Group, groupName, StringComparison.Ordinal));
 
         var builder = new StringBuilder();
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}*");
@@ -221,7 +240,7 @@ public static class DataCommands
             return await context.ReplyAsync(@"Can't determine your Telegram user ID\. Are you sending from a channel?", cancellationToken, "missing message sender");
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
-        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, out string? requestedGroup, out var range, out string? argumentError))
+        if (!TryParseUsageArguments(context.Argument, allowTimestamps: true, defaultToLast30Days: false, out string? requestedGroup, out var range, out string? argumentError))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(argumentError!), cancellationToken, "invalid arguments");
         if (string.IsNullOrEmpty(requestedGroup))
             return await context.ReplyAsync(ChatHelper.EscapeMarkdownV2Plaintext(context.Usage("<group> from=yyyy-MM-dd to=yyyy-MM-dd; timestamps may append THH:mm:ss")), cancellationToken, "missing argument");
@@ -229,20 +248,17 @@ public static class DataCommands
             return await context.ReplyAsync(@"Both from and to are required for deletion\.", cancellationToken, "missing time range");
 
         string groupName = requestedGroup;
-        try
+        var (deleteResult, removed) = await context.OwnedDatabase.DeleteGroupTrafficAsync(user.Id, groupName, range, cancellationToken);
+        return deleteResult switch
         {
-            if (await context.OwnedDatabase.GetGroupAsync(user.Id, groupName, cancellationToken) is null)
-                return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return await context.ReplyAsync(@"You are not authorized to delete this group's traffic data\.", cancellationToken, "permission denied");
-        }
-
-        int removed = await new TrafficDatabase(context.DatabaseOptions).DeleteSsmGroupRangeAsync(groupName, range, cancellationToken);
-        return await context.ReplyAsync(
-            $"Deleted {removed} traffic sample\\(s\\) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
-            cancellationToken);
+            OwnedResourceResult.NotFound => await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group"),
+            OwnedResourceResult.Forbidden => await context.ReplyAsync(@"You are not authorized to delete this group's traffic data\.", cancellationToken, "permission denied"),
+            OwnedResourceResult.UserNotFound => await context.ReplyAsync(@"Your linked user no longer exists\.", cancellationToken, "user not found"),
+            OwnedResourceResult.Success => await context.ReplyAsync(
+                $"Deleted {removed} traffic sample\\(s\\) for *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}* in {ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}\\.",
+                cancellationToken),
+            _ => throw new InvalidOperationException($"Unexpected ownership result: {deleteResult}."),
+        };
     }
 
     public static async Task<string> GetGroupDataLimitAsync(CommandContext context, CancellationToken cancellationToken = default)
@@ -257,10 +273,15 @@ public static class DataCommands
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
         string groupName = ChatHelper.NormalizeGroupArgument(context.Argument);
-        if (await context.Database.GetGroupAsync(groupName, cancellationToken) is null)
+        if (!context.Config.UsersCanSeeAllGroups)
+        {
+            if (!await context.Database.CanSeeGroupAsync(user, groupName, allGroups: false, cancellationToken))
+                return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+        }
+        else if (await context.Database.GetGroupAsync(groupName, cancellationToken) is null)
+        {
             return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
-        if (!await context.Database.CanSeeGroupAsync(user, groupName, context.Config.UsersCanSeeAllGroups, cancellationToken))
-            return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+        }
 
         var limits = await context.Database.GetGroupLimitsAsync(groupName, cancellationToken);
         if (limits is null)
@@ -299,12 +320,13 @@ public static class DataCommands
     private static bool TryParseUsageArguments(
         string? argument,
         bool allowTimestamps,
+        bool defaultToLast30Days,
         out string? name,
         out TrafficRange range,
         out string? error)
     {
         name = null;
-        range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
+        range = defaultToLast30Days ? TrafficRange.Last30Days(DateTimeOffset.UtcNow) : TrafficRange.All;
         error = null;
         string? from = null;
         string? to = null;
@@ -316,9 +338,27 @@ public static class DataCommands
         foreach (string token in tokens)
         {
             if (token.StartsWith("from=", StringComparison.Ordinal))
+            {
                 from = token["from=".Length..];
+                if (string.IsNullOrWhiteSpace(from))
+                {
+                    error = allowTimestamps
+                        ? "Invalid range. Use from=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant to is exclusive."
+                        : "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
+                    return false;
+                }
+            }
             else if (token.StartsWith("to=", StringComparison.Ordinal))
+            {
                 to = token["to=".Length..];
+                if (string.IsNullOrWhiteSpace(to))
+                {
+                    error = allowTimestamps
+                        ? "Invalid range. Use from=yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant to is exclusive."
+                        : "Invalid date range. Use from=yyyy-MM-dd and to=yyyy-MM-dd; dates are UTC.";
+                    return false;
+                }
+            }
             else if (name is null)
                 name = token;
             else

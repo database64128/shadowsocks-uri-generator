@@ -18,7 +18,7 @@ public sealed partial class LongPollingBotService(
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        (TelegramBotClient bot, CancellationTokenSource cts) = await StartBotAsync(cancellationToken);
+        (TelegramBotClient bot, UpdateHandler updateHandler) = await InitializeBotAsync(cancellationToken);
 
         // Disable webhook.
         while (true)
@@ -35,6 +35,8 @@ public sealed partial class LongPollingBotService(
             }
         }
 
+        CancellationTokenSource cts = BeginLifecycle();
+        StartHandlingUpdates(updateHandler);
         _pollUpdatesTask = PollUpdatesAsync(bot, cts.Token);
     }
 
@@ -90,16 +92,19 @@ public sealed partial class LongPollingBotService(
             return;
         }
 
+        var pollUpdatesTask = _pollUpdatesTask;
         try
         {
-            await base.StopAsync(cancellationToken);
+            Cts.Cancel();
+            if (pollUpdatesTask is not null)
+            {
+                await pollUpdatesTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
         finally
         {
-            if (_pollUpdatesTask is not null)
-            {
-                await _pollUpdatesTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            }
+            _pollUpdatesTask = null;
+            await base.StopAsync(cancellationToken);
         }
     }
 }

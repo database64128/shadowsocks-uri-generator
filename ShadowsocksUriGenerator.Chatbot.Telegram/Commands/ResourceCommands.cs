@@ -327,9 +327,10 @@ public static class ResourceCommands
 
         var group = tokens[0];
         var method = tokens[1];
-        var allUsers = tokens.Contains("--all", StringComparer.Ordinal);
-        var overwrite = tokens.Contains("--force", StringComparer.Ordinal);
-        var userNames = tokens.Skip(2)
+        var optionTokens = tokens.Skip(2).ToArray();
+        var allUsers = optionTokens.Contains("--all", StringComparer.Ordinal);
+        var overwrite = optionTokens.Contains("--force", StringComparer.Ordinal);
+        var userNames = optionTokens
             .Where(token => token is not "--all" and not "--force")
             .ToArray();
         if (!allUsers && userNames.Length == 0)

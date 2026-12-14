@@ -187,7 +187,15 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Utils
 
             // Split command and argument
             ReadOnlySpan<char> command, argument;
-            var spacePos = text.IndexOf(' ');
+            int spacePos = -1;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (char.IsWhiteSpace(text[i]))
+                {
+                    spacePos = i;
+                    break;
+                }
+            }
             if (spacePos == -1)
             {
                 command = text;
@@ -208,13 +216,13 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Utils
             var atSignIndex = command.IndexOf('@');
             if (atSignIndex != -1)
             {
-                if (atSignIndex != command.Length - 1)
+                if (atSignIndex == command.Length - 1)
+                    return (null, null);
+
+                var atUsername = command[(atSignIndex + 1)..];
+                if (!atUsername.Equals(botUsername, StringComparison.OrdinalIgnoreCase))
                 {
-                    var atUsername = command[(atSignIndex + 1)..];
-                    if (!atUsername.SequenceEqual(botUsername))
-                    {
-                        return (null, null);
-                    }
+                    return (null, null);
                 }
 
                 command = command[..atSignIndex];

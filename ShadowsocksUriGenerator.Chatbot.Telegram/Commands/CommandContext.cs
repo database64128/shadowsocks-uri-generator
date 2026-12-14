@@ -48,7 +48,7 @@ public sealed class CommandContext(
 
     public async Task<string> ReplyPlainAsync(string text, CancellationToken cancellationToken, string result = "success")
     {
-        _ = await BotClient.SendMessage(
+        _ = await BotClient.SendPossiblyLongTextMessageAsync(
             Message.Chat.Id,
             text,
             replyParameters: Message,

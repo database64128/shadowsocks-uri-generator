@@ -23,7 +23,11 @@ public static class CredCommands
         var lookup = await new OnlineConfigDatabase(context.DatabaseOptions).LookupAsync(
             user.DeliverySecret, groups, [], [], [], cancellationToken);
         if (lookup.Status == OnlineConfigLookupStatus.InvalidGroup)
-            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+        {
+            if (context.Config.UsersCanSeeAllGroups)
+                return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+            return await context.ReplyAsync(@"No links are available for you\.", cancellationToken);
+        }
         if (lookup.Status != OnlineConfigLookupStatus.Success)
             return await context.ReplyAsync(@"No links are available for you\.", cancellationToken);
 
@@ -31,7 +35,7 @@ public static class CredCommands
         var reply = uris.Length == 0
             ? "No links are available for you."
             : string.Join(Environment.NewLine, uris);
-        _ = await context.BotClient.SendMessage(
+        _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
             context.Message.Chat.Id,
             reply,
             linkPreviewOptions: new() { IsDisabled = true, },

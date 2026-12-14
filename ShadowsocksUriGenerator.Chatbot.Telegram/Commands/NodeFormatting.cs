@@ -18,22 +18,22 @@ internal static class NodeFormatting
         builder.AppendLine($"Host: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Host)}`");
         builder.AppendLine($"Port: {node.Port}");
 
-        if (node.Plugin is not null)
+        if (!string.IsNullOrEmpty(node.Plugin))
         {
             builder.AppendLine($"Plugin: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Plugin)}`");
         }
 
-        if (node.PluginVersion is not null)
+        if (!string.IsNullOrEmpty(node.PluginVersion))
         {
             builder.AppendLine($"Plugin Version: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginVersion)}`");
         }
 
-        if (node.PluginOptions is not null)
+        if (!string.IsNullOrEmpty(node.PluginOptions))
         {
             builder.AppendLine($"Plugin Options: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginOptions)}`");
         }
 
-        if (node.PluginArguments is not null)
+        if (!string.IsNullOrEmpty(node.PluginArguments))
         {
             builder.AppendLine($"Plugin Arguments: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.PluginArguments)}`");
         }
@@ -54,7 +54,8 @@ internal static class NodeFormatting
 
         foreach (var iPSK in node.IdentityPsks)
         {
-            builder.AppendLine($"\\- `{ChatHelper.EscapeMarkdownV2CodeBlock(iPSK)}`");
+            if (!string.IsNullOrEmpty(iPSK))
+                builder.AppendLine($"\\- `{ChatHelper.EscapeMarkdownV2CodeBlock(iPSK)}`");
         }
     }
 
