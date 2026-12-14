@@ -15,13 +15,13 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 - Manage users, nodes, and groups with intuitive commands.
 - API Server for management and online config.
 - Deploy and manage [Outline servers](https://github.com/Jigsaw-Code/outline-server).
-- Retrieve user credentials automatically from Outline servers, or add credentials manually in plaintext or `base64url`.
+- Retrieve user credentials automatically from Outline or SSMv1 servers, or add credentials manually.
 - Gather data usage statistics from Outline servers.
 - Generate data usage report and export as CSV.
 - Manage data usage limit on users and groups. Enforce data limit on Outline servers.
 - Generate [SIP002](https://shadowsocks.org/en/spec/SIP002-URI-Scheme.html) `ss://` URLs for users.
 - Support for [SIP003](https://shadowsocks.org/en/spec/Plugin.html) plugins.
-- Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), and V2Ray outbound files.
+- Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), `shadowsocks-go` client configs, and `sing-box` outbound configs.
 - Run as a service to execute scheduled tasks.
 - Easy user interactions via [Telegram bots](https://core.telegram.org/bots).
 
@@ -51,7 +51,7 @@ $ dotnet publish ShadowsocksUriGenerator.CLI -c Release \
 
 The API Server provides an API endpoint for basic management tasks and online config.
 
-To start the server, simple run the binary or start the systemd service:
+To start the server, simply run the binary or start the systemd service:
 
 ```console
 $ ss-uri-gen-server
@@ -81,14 +81,13 @@ stop and disable the old `ss-uri-gen.service` before enabling it in the server.
 For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
 `ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
 Enable the worker on only one server instance; multiple workers can repeat the
-same remote operations even when they share a database. The worker holds a SQLite
-write transaction during remote operations, so slow servers can delay other
-writers or cause them to time out; management requests return 503 on lock
-contention. Failed worker iterations are logged and retried after 30 seconds
-without stopping the HTTP server.
-A database transaction cannot undo remote calls or generated files; in particular,
-SSMv1 statistics cleared remotely can be lost if a request or database commit
-fails. Monitor worker errors and maintain independent backups.
+same remote operations even when they share a database. The worker performs
+remote API calls before committing updates in a short SQLite write transaction;
+management requests return 503 on lock contention. Failed worker iterations are
+logged and retried after 30 seconds without stopping the HTTP server.
+A database transaction cannot undo remote calls; in particular, SSMv1 statistics
+cleared remotely can be lost if a request or database commit fails. Monitor
+worker errors and maintain independent backups.
 
 To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`.
 The secret path is a **URL-generation setting**, not an access-control rule in the
@@ -143,7 +142,7 @@ $ # Add a new node.
 $ ss-uri-gen node add MyGroupA MyNodeA 1.1.1.1 853
 
 $ # Add a new node with v2ray-plugin.
-$ ss-uri-gen node add MyGroupB MyNodeB 1.1.1.1 853 --plugin v2ray-plugin --plugin-opts "tls;host=cloudflare-dns.com"
+$ ss-uri-gen node add MyGroupB MyNodeB 1.1.1.1 853 --plugin-name v2ray-plugin --plugin-options "tls;host=cloudflare-dns.com"
 
 $ # Deactivate a node to exclude it from delivery.
 $ ss-uri-gen node deactivate MyGroupB MyNodeB
@@ -152,13 +151,10 @@ $ # Join a group.
 $ ss-uri-gen user join MyUserB MyGroupB
 
 $ # Add multiple users to a group.
-$ ss-uri-gen group add-user MyGroupA MyUserA MyUserB
+$ ss-uri-gen group add-users MyGroupA MyUserA MyUserB
 
 $ # Add a credential associating MyGroupA with MyUserA.
-$ ss-uri-gen user add-credential MyUserA MyGroupA --method aes-256-gcm --password MyPassword
-
-$ # Add a credential in base64url.
-$ ss-uri-gen user add-credential MyUserB MyGroupA --userinfo-base64url eGNoYWNoYTIwLWlldGYtcG9seTEzMDU6TXlQYXNzd29yZA
+$ ss-uri-gen user add-credential MyUserA aes-256-gcm MyPassword MyGroupA
 
 $ # Print a user's ss:// links.
 $ ss-uri-gen user get-ss-links MyUserA
@@ -179,10 +175,10 @@ $ # Change Outline server settings.
 $ ss-uri-gen outline-server set MyGroupA --name MyOutlineA --hostname github.com --metrics true
 
 $ # Pull updates from Outline server.
-$ ss-uri-gen outline-server pull MyGroupA
+$ ss-uri-gen group pull MyGroupA
 
 $ # Deploy local configuration to Outline server.
-$ ss-uri-gen outline-server deploy MyGroupA
+$ ss-uri-gen group deploy MyGroupA
 
 $ # Generate data usage report and export as CSV to current directory.
 $ ss-uri-gen report --csv-outdir .
@@ -302,9 +298,9 @@ The `add` command accepts uppercase or lowercase hexadecimal. Backups and export
 hashes must remain protected.
 
 Protect tokens, database backups, proxy logs and telemetry; never put bearer
-tokens in URLs or logs. Server audit logs record mutation results, resource
-names, the socket peer and a hash of the user ID; protect those logs as
-potentially sensitive operational data.
+tokens in URLs or logs. Server audit logs record mutation results, resource IDs
+(numeric group IDs and node UUIDs), the client/peer IP address, and a hash of
+the user ID; protect those logs as potentially sensitive operational data.
 
 Example `appsettings.json` for a reverse proxy:
 
@@ -317,14 +313,13 @@ Example `appsettings.json` for a reverse proxy:
 ```
 
 Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
-For TLS termination at a reverse proxy, list each proxy's actual socket IP in
+For TLS termination at a reverse proxy, list each proxy's actual socket IP (or `"unix"` for a Unix domain socket) in
 `Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
 headers** and set its own `X-Forwarded-Proto` based on the client connection;
-restrict direct access to the server and trusted proxy ports. Forwarded HTTPS
-headers from unlisted peers do not authorize management requests. The server's
-existing general forwarded-header behavior trusts all proxies, so restricting
-network access remains essential for the rest of the application too. Configure
-the actual proxy address; IPv4 loopback and IPv6 loopback are distinct.
+restrict direct access to the server and trusted proxy ports. Forwarded headers
+are ignored by default (`ForwardedHeaders_Enabled` is disabled) and are only
+honored from peers listed in `Management:TrustedProxies`. Configure the actual
+proxy address; IPv4 loopback and IPv6 loopback are distinct.
 
 Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
 and ReDoc):
@@ -396,7 +391,9 @@ operations as unlinked groups; group rename/delete is rejected only if it would
 affect another owner's nodes. Note that nodes added to an externally managed group
 can collide with credentials synchronized from that server, so review such
 changes before relying on per-user traffic accounting. Successful creates return
-201 with the new ID; successful updates and deletes return 204; invalid input 400,
+201 with the new ID; successful updates and deletes return 204 (except
+`DELETE /manage/v1/groups/{groupId}/traffic`, which returns 200 with
+`{ "removedSamples": ... }`); invalid input 400,
 unauthenticated requests 401, unauthorized ownership 403, missing resources 404,
 and conflicts 409. Keep older JSON-based writers stopped and maintain independent
 backups.
@@ -422,7 +419,7 @@ and Telegram bot chats are not end-to-end encrypted. The command displays this
 warning without generating a token if `confirm` is omitted. If delivery fails,
 revoke the name before trying again. Never submit the plaintext to `/token_add`.
 
-See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/Commands/CommandRegistry.cs) for what the bot can do. Some commands can be disabled in the config.
+See the full [command list](ShadowsocksUriGenerator.Chatbot.Telegram/UpdateHandler.cs) for what the bot can do. Some commands can be disabled in the config.
 
 `/list_users` lists account names only. `/list_groups` lists every public group
 plus the private groups you own or belong to; group owners are shown, and node
@@ -542,6 +539,6 @@ $ ss-uri-gen-chatbot-telegram-long-polling
 - This project is licensed under [GPLv3](LICENSE).
 - The icons are from [Material Design Icons](https://materialdesignicons.com/) and are licensed under the [Pictogrammers Free License](https://dev.materialdesignicons.com/license).
 - [`System.CommandLine`](https://github.com/dotnet/command-line-api) is licensed under the MIT license.
-- [`Telegram.Bot`](https://github.com/TelegramBots/Telegram.Bot) and [`Telegram.Bot.Extensions.Polling`](https://github.com/TelegramBots/Telegram.Bot.Extensions.Polling) are licensed under the MIT license.
+- [`Telegram.Bot`](https://github.com/TelegramBots/Telegram.Bot) is licensed under the MIT license.
 
 © 2025 database64128

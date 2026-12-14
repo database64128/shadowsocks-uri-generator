@@ -5,6 +5,7 @@ After=network-online.target
 
 [Service]
 Type=exec
+Environment=DOTNET_ENVIRONMENT=systemd
 WorkingDirectory=/etc/shadowsocks-uri-generator
 ExecStart=/usr/bin/ss-uri-gen-chatbot-telegram-long-polling
 

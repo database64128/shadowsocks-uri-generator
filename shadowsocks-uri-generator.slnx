@@ -17,14 +17,12 @@
   </Folder>
   <Folder Name="/Solution Items/systemd/" />
   <Folder Name="/Solution Items/systemd/system/">
-    <File Path="systemd/system/ss-uri-gen-chatbot-telegram.service" />
+    <File Path="systemd/system/ss-uri-gen-chatbot-telegram-long-polling.service" />
     <File Path="systemd/system/ss-uri-gen-server.service" />
-    <File Path="systemd/system/ss-uri-gen.service" />
   </Folder>
   <Folder Name="/Solution Items/systemd/user/">
-    <File Path="systemd/user/ss-uri-gen-chatbot-telegram.service" />
+    <File Path="systemd/user/ss-uri-gen-chatbot-telegram-long-polling.service" />
     <File Path="systemd/user/ss-uri-gen-server.service" />
-    <File Path="systemd/user/ss-uri-gen.service" />
   </Folder>
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" Id="950ca89f-19de-4ce2-b9ee-e26f7e6055a4" />
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram/ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />

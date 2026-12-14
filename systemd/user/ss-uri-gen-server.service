@@ -5,6 +5,7 @@ After=network-online.target
 
 [Service]
 Type=exec
+Environment=ASPNETCORE_ENVIRONMENT=systemd
 WorkingDirectory=%E/shadowsocks-uri-generator
 ExecStart=/usr/bin/ss-uri-gen-server
 
