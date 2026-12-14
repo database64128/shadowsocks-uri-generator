@@ -20,7 +20,7 @@ public sealed class DatabaseBusyMiddleware(RequestDelegate next, ILogger<Databas
         }
     }
 
-    private static bool IsDatabaseBusy(Exception exception) => exception switch
+    internal static bool IsDatabaseBusy(Exception exception) => exception switch
     {
         SqliteException sqlite => sqlite.SqliteErrorCode is 5 or 6,
         AggregateException aggregate => aggregate.InnerExceptions.Any(IsDatabaseBusy),

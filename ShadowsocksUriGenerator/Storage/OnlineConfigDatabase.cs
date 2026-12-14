@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 
@@ -35,6 +36,11 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        await using var readTransaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
+            ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
 
         var users = await db.Users.AsNoTracking()
             .Where(x => x.DeliverySecret == deliverySecret)
@@ -44,7 +50,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         if (users.Length != 1)
             return new(OnlineConfigLookupStatus.UserNotFound);
         var userRow = users[0];
-        ulong bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(userRow.Id, userRow.Name, cancellationToken);
+        ulong bytesUsed = await TrafficDatabase.GetLifetimeUserBytesAsync(db, userRow.Id, userRow.Name, cancellationToken);
         var onlineConfigUser = new OnlineConfigUser(
             userRow.Id,
             bytesUsed,
@@ -133,7 +139,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             valuesByNode.TryGetValue((node.GroupId, node.Name), out var values);
             var identityPsks = values?.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
             var nodeTags = values?.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
-            if (tags.Count > 0 && tags.Any(tag => !nodeTags.Contains(tag, StringComparer.Ordinal)))
+            if (tags.Count > 0 && tags.Any(tag => !nodeTags.Contains(tag, StringComparer.OrdinalIgnoreCase)))
                 continue;
 
             if (!membershipByGroup.TryGetValue(node.GroupId, out var membership))
@@ -158,6 +164,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             });
         }
 
+        await transaction.CommitAsync(cancellationToken);
         return new(OnlineConfigLookupStatus.Success, userRow.Name, onlineConfigUser, servers);
     }
 

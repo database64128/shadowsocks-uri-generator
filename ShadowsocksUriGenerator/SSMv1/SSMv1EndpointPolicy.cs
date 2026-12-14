@@ -52,13 +52,14 @@ public static class SSMv1EndpointPolicy
         ArgumentNullException.ThrowIfNull(uri);
         if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 || uri.IsLoopback)
             return false;
-        string host = uri.IdnHost.TrimEnd('.');
+        string host = uri.IdnHost.Trim('[', ']').TrimEnd('.');
         if (host.Length == 0 ||
             host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
             return false;
-        return uri.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6)
-            || IPAddress.TryParse(uri.DnsSafeHost, out var address) && IsPublicAddress(address);
+        if (IPAddress.TryParse(host, out var address))
+            return IsPublicAddress(address);
+        return uri.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6);
     }
 
     /// <summary>

@@ -50,9 +50,12 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     public async Task<RegistrationTokenResultWithToken> IssueBotLinkAsync(int authenticatedUserId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == authenticatedUserId, cancellationToken))
             return new(RegistrationTokenStatus.UserNotFound);
-        return new(RegistrationTokenStatus.Success, await IssueCoreAsync(db, BotLink, authenticatedUserId, BotLinkLifetime, cancellationToken));
+        var issued = await IssueCoreAsync(db, BotLink, authenticatedUserId, BotLinkLifetime, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(RegistrationTokenStatus.Success, issued);
     }
 
     /// <summary>Authenticates a management bearer and issues a link credential under the same writer lock.</summary>

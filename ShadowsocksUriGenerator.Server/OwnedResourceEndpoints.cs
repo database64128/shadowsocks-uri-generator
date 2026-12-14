@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
 using System.Globalization;
@@ -92,7 +91,10 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
+        {
+            LogMutation(context, null, "unauthorized");
             return failure;
+        }
         int userId = user!.Id;
         try
         {
@@ -138,7 +140,10 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
+        {
+            LogMutation(context, null, "unauthorized");
             return failure;
+        }
         int userId = user!.Id;
         if (request.Details is null)
         {
@@ -288,24 +293,55 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
+        {
+            LogMutation(context, null, "unauthorized");
             return failure;
+        }
+        int userId = user!.Id;
         if (!TrafficRange.TryParseRange(from, to, out var range))
+        {
+            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
+        }
         if (range.From is null || range.ToExclusive is null)
+        {
+            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
             return Results.BadRequest("Both from and to are required.");
+        }
         try
         {
-            if (await _database.GetGroupAsync(user!.Id, groupId, context.RequestAborted) is null)
-                return Results.NotFound();
+            var (result, removed) = await _database.DeleteGroupTrafficAsync(userId, groupId, range, context.RequestAborted);
+            if (result == OwnedResourceResult.Success)
+            {
+                LogMutation(context, userId, $"deleted {removed} traffic sample(s)");
+                return Results.Ok(new TrafficDeletionView(removed));
+            }
+            LogMutation(context, userId, result.ToString());
+            return result switch
+            {
+                OwnedResourceResult.UserNotFound => Results.Unauthorized(),
+                OwnedResourceResult.NotFound => Results.NotFound(),
+                OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+                _ => throw new InvalidOperationException($"Unexpected ownership result: {result}."),
+            };
         }
-        catch (UnauthorizedAccessException)
+        catch (DbUpdateConcurrencyException)
         {
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+            LogMutation(context, userId, "concurrency conflict");
+            return Results.Conflict("The database changed concurrently; retry the operation.");
         }
-
-        int removed = await new TrafficDatabase(databaseOptions).DeleteSsmGroupRangeAsync(groupId, range, context.RequestAborted);
-        LogMutation(context, user.Id, $"deleted {removed} traffic sample(s)");
-        return Results.Ok(new TrafficDeletionView(removed));
+        catch (Exception ex) when (IsDatabaseBusy(ex))
+        {
+            LogMutation(context, userId, "database busy");
+            context.Response.Headers.RetryAfter = "30";
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (Exception ex)
+        {
+            LogMutation(context, userId, "error");
+            logger.LogError(ex, "Owner management traffic deletion failed.");
+            throw;
+        }
     }
 
     public Task<IResult> RemoveGroupMember(HttpContext context, int groupId, string user, CancellationToken cancellationToken) =>
@@ -450,7 +486,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
     }
 
     private static bool IsDatabaseBusy(Exception exception) =>
-        (exception is DbUpdateException ? exception.InnerException : exception) is SqliteException { SqliteErrorCode: 5 or 6 };
+        DatabaseBusyMiddleware.IsDatabaseBusy(exception);
 
     private async Task<(OwnedUser? User, IResult? Failure)> AuthenticateAsync(HttpContext context)
     {
@@ -466,7 +502,7 @@ public sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> data
         if (!logger.IsEnabled(LogLevel.Information))
             return;
         var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(CultureInfo.InvariantCulture))));
-        var remote = context.Features.Get<OriginalTransport>()?.RemoteAddress;
+        var remote = context.Connection.RemoteIpAddress;
         logger.LogInformation("Owner mutation {Method} group {GroupId} node {NodeId} by user hash {UserHash} from {RemoteAddress}: {Result}.",
             context.Request.Method, context.Request.RouteValues["groupId"], context.Request.RouteValues["nodeId"], identity, remote, result);
     }

@@ -14,13 +14,15 @@ public sealed class TelegramWebhookEndpoint(WebhookAuthentication authentication
             logger.LogWarning("Rejected unauthenticated Telegram webhook request from {RemoteAddress}.", context.Connection.RemoteIpAddress);
             return Results.Unauthorized();
         }
+        if (!context.Request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         var jsonOptions = context.RequestServices.GetRequiredService<IOptions<TelegramWebhookJsonOptions>>().Value;
         Update? update;
         try
         {
             update = await context.Request.ReadFromJsonAsync<Update>(jsonOptions.SerializerOptions, cancellationToken);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return Results.BadRequest();
         }

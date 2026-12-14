@@ -70,7 +70,7 @@ public sealed class ManagementCredentials
     public bool IsSecure(HttpContext context)
     {
         var transport = context.Features.Get<OriginalTransport>();
-        return transport is not null && (transport.IsHttps || (context.Request.IsHttps && IsTrustedProxy(transport)));
+        return transport is not null && (IsTrustedProxy(transport) ? context.Request.IsHttps : transport.IsHttps);
     }
 
     public string? GetBearerToken(HttpContext context)

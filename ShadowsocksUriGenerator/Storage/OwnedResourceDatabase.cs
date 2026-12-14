@@ -810,7 +810,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         // the existing base URI and its exemption, which may have been granted by the administrator.
         if (baseUri is not null)
         {
-            ownedGroup.SsmBaseUri = uri!.ToString();
+            ownedGroup.SsmBaseUri = uri!.AbsoluteUri;
             ownedGroup.SsmEndpointExempt = false;
         }
         if (serverMethod is not null)
@@ -846,6 +846,36 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
+    }
+
+    public async Task<(OwnedResourceResult Result, int RemovedSamples)> DeleteGroupTrafficAsync(
+        int userId,
+        string groupName,
+        TrafficRange range,
+        CancellationToken cancellationToken = default)
+    {
+        int? groupId = await ResolveGroupIdAsync(groupName, cancellationToken);
+        return groupId is null
+            ? (OwnedResourceResult.NotFound, 0)
+            : await DeleteGroupTrafficAsync(userId, groupId.Value, range, cancellationToken);
+    }
+
+    public async Task<(OwnedResourceResult Result, int RemovedSamples)> DeleteGroupTrafficAsync(
+        int userId,
+        int groupId,
+        TrafficRange range,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var (result, _) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
+        if (result != OwnedResourceResult.Success)
+            return (result, 0);
+        int removed = await TrafficDatabase.DeleteSsmGroupRangeAsync(db, groupId, range, cancellationToken);
+        if (removed > 0)
+            await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (OwnedResourceResult.Success, removed);
     }
 
     public async Task<OwnedResourceResult> UpdateNodeAsync(

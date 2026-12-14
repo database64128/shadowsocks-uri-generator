@@ -548,6 +548,15 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     public async Task<ulong> GetLifetimeUserBytesAsync(int userId, string userName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        return await GetLifetimeUserBytesAsync(db, userId, userName, cancellationToken);
+    }
+
+    internal static async Task<ulong> GetLifetimeUserBytesAsync(
+        StorageContext db,
+        int userId,
+        string userName,
+        CancellationToken cancellationToken = default)
+    {
         var ssmBytes = (await UserSamples(db, userId, userName, TrafficRange.All)
             .Select(x => new { x.DownlinkBytes, x.UplinkBytes })
             .ToArrayAsync(cancellationToken))
@@ -612,6 +621,21 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        int removed = await DeleteSsmGroupRangeAsync(db, groupId, range, cancellationToken);
+        if (removed == 0)
+            return 0;
+        await db.Revisions.Where(x => x.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return removed;
+    }
+
+    internal static async Task<int> DeleteSsmGroupRangeAsync(
+        StorageContext db,
+        int groupId,
+        TrafficRange range,
+        CancellationToken cancellationToken = default)
+    {
         var sampleQuery = ApplyRange(db.SsmTrafficSamples.Where(x => x.GroupId == groupId), range);
         int removed = await sampleQuery.CountAsync(cancellationToken);
         if (removed == 0)
@@ -621,9 +645,6 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .Where(x => sampleIds.Contains(x.SampleId))
             .ExecuteDeleteAsync(cancellationToken);
         await sampleQuery.ExecuteDeleteAsync(cancellationToken);
-        await db.Revisions.Where(x => x.Id == 1)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
         return removed;
     }
 
