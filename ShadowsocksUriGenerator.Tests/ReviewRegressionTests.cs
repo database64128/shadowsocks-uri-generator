@@ -293,7 +293,9 @@ public class ReviewRegressionTests
         await using var fixture = await CreateTeamFixtureAsync();
         var groups = new GroupDatabase(fixture.Store.Options);
 
-        await Assert.That(await groups.AddMembersAsync("team", ["alice", "alice"], allUsers: false)).IsEqualTo(0);
+        var addResult = await groups.AddMembersAsync("team", ["alice", "alice"], allUsers: false);
+        await Assert.That(addResult.Status).IsEqualTo(GroupMembershipBatchStatus.Success);
+        await Assert.That(addResult.MissingUsers.Count).IsEqualTo(0);
 
         await Assert.That(await fixture.Store.ReadAsync(db => db.Memberships.CountAsync(x => x.UserName == "alice"))).IsEqualTo(1);
     }
@@ -304,7 +306,9 @@ public class ReviewRegressionTests
         await using var fixture = await CreateTeamFixtureAsync();
         var groups = new GroupDatabase(fixture.Store.Options);
 
-        await Assert.That(await groups.SetCredentialAsync("team", "aes-256-gcm", "secret", ["bob", "bob"], allUsers: false, generate: false, overwrite: false)).IsEqualTo(0);
+        var credResult = await groups.SetCredentialAsync("team", "aes-256-gcm", "secret", ["bob", "bob"], allUsers: false, generate: false, overwrite: false);
+        await Assert.That(credResult.Status).IsEqualTo(GroupCredentialBatchStatus.Success);
+        await Assert.That(credResult.Users.Single().Status).IsEqualTo(GroupCredentialUserStatus.Applied);
 
         var bob = await fixture.Store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserName == "bob"));
         await Assert.That(bob.Method).IsEqualTo("aes-256-gcm");

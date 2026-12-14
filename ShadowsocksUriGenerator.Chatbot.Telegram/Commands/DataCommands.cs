@@ -29,7 +29,7 @@ public static class DataCommands
         }
 
         var trafficDb = new TrafficDatabase(context.DatabaseOptions);
-        var ssm = await trafficDb.GetSsmUserAsync(target.Id, target.Name, range, cancellationToken);
+        var ssm = await trafficDb.GetSsmUserAsync(target.Id, range, cancellationToken);
         var groups = await trafficDb.GetUserUsageAsync(target.Id, target.Name, range, cancellationToken);
         var visibleGroups = target.Id != user.Id && !context.Config.UsersCanSeeAllGroups
             ? (await context.Database.ListVisibleGroupsAsync(user, allGroups: false, cancellationToken))

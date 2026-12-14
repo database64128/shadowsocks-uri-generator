@@ -18,6 +18,16 @@ public sealed record PasswordRotationReport(
     IReadOnlyList<string> NonOutlineGroups,
     IReadOnlyDictionary<string, string> Failures);
 
+public enum OutlineAssociationStatus
+{
+    Success,
+    GroupNotFound,
+    InvalidApiKey,
+    RequestFailed,
+}
+
+public sealed record OutlineAssociationResult(OutlineAssociationStatus Status, string? Detail = null);
+
 /// <summary>
 /// Synchronizes selected groups with their Outline or SSMv1 servers.
 /// Every operation reads only the rows it needs and writes in a short transaction.
@@ -130,7 +140,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             [.. targets.Where(x => failures.ContainsKey(x.Name)).Select(x => x.Id)]);
     }
 
-    public async Task<string?> AssociateOutlineServerAsync(
+    public async Task<OutlineAssociationResult> AssociateOutlineServerAsync(
         string groupName,
         string apiKey,
         bool applyDefaultUser,
@@ -142,7 +152,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         await using (var readDb = new StorageContext(options))
             existingGroup = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
         if (existingGroup is null)
-            return $"Error: Group {groupName} doesn't exist.";
+            return new(OutlineAssociationStatus.GroupNotFound);
 
         OutlineApiKey? key;
         try
@@ -151,14 +161,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         }
         catch (JsonException)
         {
-            return "Error: Invalid API key: deserialization failed.";
+            return new(OutlineAssociationStatus.InvalidApiKey, "deserialization failed.");
         }
         if (key is null)
-            return "Error: Invalid API key: deserialization returned null.";
+            return new(OutlineAssociationStatus.InvalidApiKey, "deserialization returned null.");
         if (key.ApiUrl is null || !key.ApiUrl.IsAbsoluteUri || (key.ApiUrl.Scheme != Uri.UriSchemeHttp && key.ApiUrl.Scheme != Uri.UriSchemeHttps))
-            return "Error: Invalid API key: missing or invalid apiUrl.";
+            return new(OutlineAssociationStatus.InvalidApiKey, "missing or invalid apiUrl.");
         if (key.CertSha256 is { Length: > 0 } cert && cert.Length != 64)
-            return "Error: Malformed CertSha256: length is not 64.";
+            return new(OutlineAssociationStatus.InvalidApiKey, "malformed CertSha256: length is not 64.");
 
         var probeGroup = new GroupRecord
         {
@@ -204,21 +214,21 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         }
         catch (Exception ex) when (ex is GroupApiRequestException or HttpRequestException or JsonException)
         {
-            return $"Error: {ex.Message}";
+            return new(OutlineAssociationStatus.RequestFailed, ex.Message);
         }
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var group = await db.Groups.SingleOrDefaultAsync(x => x.Id == existingGroup.Id, cancellationToken);
         if (group is null)
-            return $"Error: Group {groupName} doesn't exist.";
+            return new(OutlineAssociationStatus.GroupNotFound);
         group.OutlineApiUrl = key.ApiUrl.OriginalString;
         group.OutlineCertSha256 = key.CertSha256;
         await ApplyOutlinePullAsync(db, group, data, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return null;
+        return new(OutlineAssociationStatus.Success);
     }
 
     public async Task<GroupOutlineDetails?> GetOutlineServerAsync(string groupName, CancellationToken cancellationToken = default)

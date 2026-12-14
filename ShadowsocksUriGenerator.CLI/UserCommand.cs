@@ -10,18 +10,18 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Add(string[] usernames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var results = await new AdminDatabase(store.Options).AddUsersAsync(usernames, cancellationToken);
-            int commandResult = 0;
+            bool hasError = false;
             foreach (var result in results)
             {
                 if (result.Changed)
                     Console.WriteLine($"Added {result.Name}.");
                 else
                 {
-                    Console.WriteLine(result.Error == "already exists" ? $"{result.Name} already exists." : $"Error: invalid username {result.Name}.");
-                    commandResult++;
+                    Console.Error.WriteLine(result.Error == "already exists" ? $"Error: {result.Name} already exists." : $"Error: invalid username {result.Name}.");
+                    hasError = true;
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> Rename(string oldName, string newName, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -29,8 +29,8 @@ namespace ShadowsocksUriGenerator.CLI
             var result = await new AdminDatabase(store.Options).RenameUserAsync(oldName, newName, cancellationToken);
             if (!result.Changed)
             {
-                Console.WriteLine($"Error: {result.Error}.");
-                return -1;
+                Console.Error.WriteLine($"Error: {result.Error}.");
+                return 1;
             }
             Console.WriteLine($"Successfully renamed {oldName} to {newName}.");
             return 0;
@@ -39,20 +39,20 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Remove(string[] usernames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var results = await new AdminDatabase(store.Options).RemoveUsersAsync(usernames, cancellationToken);
-            int commandResult = 0;
+            bool hasError = false;
             foreach (var result in results)
             {
                 if (!result.Changed)
                 {
-                    Console.WriteLine($"Error: User {result.Name} doesn't exist.");
-                    commandResult--;
+                    Console.Error.WriteLine($"Error: User {result.Name} doesn't exist.");
+                    hasError = true;
                     continue;
                 }
                 if (result.Error is not null)
                     Console.WriteLine($"{result.Name}: {result.Error}.");
                 Console.WriteLine($"Removed user {result.Name}.");
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> List(bool namesOnly, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -98,12 +98,12 @@ namespace ShadowsocksUriGenerator.CLI
             var admin = new AdminDatabase(store.Options);
             if (await admin.GetUserAsync(username, cancellationToken) is null)
             {
-                Console.WriteLine($"User not found: {username}");
-                return -2;
+                Console.Error.WriteLine($"Error: User not found: {username}");
+                return 1;
             }
             if (allGroups)
                 groups = [.. await admin.ListGroupNamesAsync(cancellationToken)];
-            int commandResult = 0;
+            bool hasError = false;
             foreach (string group in groups)
             {
                 var result = await admin.JoinGroupAsync(username, group, cancellationToken);
@@ -116,23 +116,23 @@ namespace ShadowsocksUriGenerator.CLI
                         Console.WriteLine($"The user is already in group {group}.");
                         break;
                     case AdminMutationStatus.UserNotFound:
-                        Console.WriteLine($"User not found: {username}");
-                        return -2;
+                        Console.Error.WriteLine($"Error: User not found: {username}");
+                        return 1;
                     case AdminMutationStatus.GroupNotFound:
                     case AdminMutationStatus.NotFound:
-                        Console.WriteLine($"Group not found: {group}");
-                        commandResult -= 2;
+                        Console.Error.WriteLine($"Error: Group not found: {group}");
+                        hasError = true;
                         break;
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> LeaveGroups(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var admin = new AdminDatabase(store.Options);
             var results = await admin.LeaveGroupsAsync(username, groups, allGroups, cancellationToken);
-            int commandResult = 0;
+            bool hasError = false;
             foreach (var result in results)
             {
                 switch (result.Status)
@@ -142,25 +142,25 @@ namespace ShadowsocksUriGenerator.CLI
                             Console.WriteLine($"Successfully removed {username} from {result.GroupName}.");
                         break;
                     case AdminMutationStatus.PublicGroup:
-                        Console.WriteLine($"Error: Group {result.GroupName} is public; users cannot leave it. Switch it to private first.");
-                        commandResult--;
+                        Console.Error.WriteLine($"Error: Group {result.GroupName} is public; users cannot leave it. Switch it to private first.");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.UserNotFound:
                     case AdminMutationStatus.NotFound:
-                        Console.WriteLine($"User not found: {username}");
-                        commandResult -= 2;
+                        Console.Error.WriteLine($"Error: User not found: {username}");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.GroupNotFound:
-                        Console.WriteLine($"Group not found: {result.GroupName}");
-                        commandResult -= 2;
+                        Console.Error.WriteLine($"Error: Group not found: {result.GroupName}");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.NotMember:
-                        Console.WriteLine($"User {username} is not in group {result.GroupName}.");
-                        commandResult--;
+                        Console.Error.WriteLine($"Error: User {username} is not in group {result.GroupName}.");
+                        hasError = true;
                         break;
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> AddCredential(
@@ -179,15 +179,15 @@ namespace ShadowsocksUriGenerator.CLI
             string? missingGroup = groups.FirstOrDefault(x => !knownGroups.Contains(x));
             if (missingGroup is not null)
             {
-                Console.WriteLine($"Error: Group {missingGroup} doesn't exist.");
-                return -1;
+                Console.Error.WriteLine($"Error: Group {missingGroup} doesn't exist.");
+                return 1;
             }
             if (await admin.GetUserAsync(username, cancellationToken) is null)
             {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -1;
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
-            int commandResult = 0;
+            bool hasError = false;
             foreach (string group in groups)
             {
                 var result = await admin.SetCredentialAsync(username, group, method, password, cancellationToken);
@@ -199,27 +199,31 @@ namespace ShadowsocksUriGenerator.CLI
                     case AdminMutationStatus.Conflict:
                         Console.WriteLine("The user already has a credential for the group.");
                         break;
+                    case AdminMutationStatus.UserNotFound:
+                        Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                        return 1;
                     case AdminMutationStatus.NotMember:
-                        Console.WriteLine($"Error: user {username} doesn't exist or is not in group {group}.");
-                        commandResult--;
+                        Console.Error.WriteLine($"Error: user {username} doesn't exist or is not in group {group}.");
+                        hasError = true;
                         break;
+                    case AdminMutationStatus.GroupNotFound:
                     case AdminMutationStatus.NotFound:
-                        Console.WriteLine($"Error: Group {group} doesn't exist.");
-                        commandResult--;
+                        Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.InvalidInput:
-                        Console.WriteLine("Error: The provided credential is invalid.");
-                        commandResult--;
+                        Console.Error.WriteLine("Error: The provided credential is invalid.");
+                        hasError = true;
                         break;
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> RemoveCredentials(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var results = await new AdminDatabase(store.Options).RemoveCredentialsAsync(username, groups, allGroups, cancellationToken);
-            int commandResult = 0;
+            bool hasError = false;
             foreach (var result in results)
             {
                 switch (result.Status)
@@ -232,20 +236,20 @@ namespace ShadowsocksUriGenerator.CLI
                         break;
                     case AdminMutationStatus.UserNotFound:
                     case AdminMutationStatus.NotFound:
-                        Console.WriteLine($"Error: user {username} doesn't exist.");
-                        commandResult -= 2;
+                        Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.GroupNotFound:
-                        Console.WriteLine($"Error: group {result.GroupName} doesn't exist.");
-                        commandResult -= 2;
+                        Console.Error.WriteLine($"Error: group {result.GroupName} doesn't exist.");
+                        hasError = true;
                         break;
                     case AdminMutationStatus.NotMember:
-                        Console.WriteLine($"Error: user {username} is not in group {result.GroupName}.");
-                        commandResult--;
+                        Console.Error.WriteLine($"Error: user {username} is not in group {result.GroupName}.");
+                        hasError = true;
                         break;
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> ListCredentials(string[] usernames, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -283,8 +287,8 @@ namespace ShadowsocksUriGenerator.CLI
                 var user = await new AdminDatabase(store.Options).GetUserAsync(username, cancellationToken);
                 if (user is null)
                 {
-                    Console.WriteLine($"Error: user {username} doesn't exist.");
-                    return -2;
+                    Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                    return 1;
                 }
             }
             foreach (var server in servers)
@@ -296,15 +300,15 @@ namespace ShadowsocksUriGenerator.CLI
         {
             if (!TrafficRange.TryParseRange(from, to, out var range))
             {
-                Console.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
-                return -1;
+                Console.Error.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
+                return 1;
             }
             var admin = new AdminDatabase(store.Options);
             var user = await admin.GetUserAsync(username, cancellationToken);
             if (user is null)
             {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
             var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, user.Name, range, cancellationToken)).ToList();
             var settings = await admin.GetSettingsAsync(cancellationToken);
@@ -384,8 +388,8 @@ namespace ShadowsocksUriGenerator.CLI
             var user = await admin.GetUserAsync(username, cancellationToken);
             if (user is null)
             {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
             Console.WriteLine($"{"User",-24}{username}");
             if (user.DataLimitInBytes != 0UL)
@@ -429,14 +433,14 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var admin = new AdminDatabase(store.Options);
-            int commandResult = 0;
+            bool hasError = false;
             foreach (string username in usernames)
             {
-                var (user, missingGroups, notMemberGroups) = await admin.SetUserDataLimitDetailedAsync(username, global, perGroup, groups, cancellationToken);
-                if (user is null)
+                var result = await admin.SetUserDataLimitAsync(username, global, perGroup, groups, cancellationToken);
+                if (result.User is null)
                 {
-                    Console.WriteLine($"Error: user {username} doesn't exist.");
-                    commandResult -= 2;
+                    Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                    hasError = true;
                     continue;
                 }
                 if (global is not null)
@@ -447,19 +451,19 @@ namespace ShadowsocksUriGenerator.CLI
                         Console.WriteLine($"Per-group data limit set on {username}.");
                     else
                     {
-                        var missingSet = missingGroups.ToHashSet(StringComparer.Ordinal);
-                        var notMemberSet = notMemberGroups.ToHashSet(StringComparer.Ordinal);
+                        var missingSet = result.MissingGroups.ToHashSet(StringComparer.Ordinal);
+                        var notMemberSet = result.NotMemberGroups.ToHashSet(StringComparer.Ordinal);
                         foreach (string group in groups.Distinct(StringComparer.Ordinal))
                         {
                             if (missingSet.Contains(group))
                             {
-                                Console.WriteLine($"Error: group {group} doesn't exist.");
-                                commandResult -= 2;
+                                Console.Error.WriteLine($"Error: group {group} doesn't exist.");
+                                hasError = true;
                             }
                             else if (notMemberSet.Contains(group))
                             {
-                                Console.WriteLine($"Error: user {username} is not in group {group}.");
-                                commandResult -= 2;
+                                Console.Error.WriteLine($"Error: user {username} is not in group {group}.");
+                                hasError = true;
                             }
                             else
                             {
@@ -469,7 +473,7 @@ namespace ShadowsocksUriGenerator.CLI
                     }
                 }
             }
-            return commandResult;
+            return hasError ? 1 : 0;
         }
 
         public static Task<int> OwnGroups(string username, string[] groups, bool allGroups, bool force, StorageDatabase store, CancellationToken cancellationToken = default) =>
@@ -480,10 +484,34 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (messages, exitCode) = await new AdminDatabase(store.Options).SetGroupOwnershipDetailedAsync(username, own, groups, allGroups, force, cancellationToken);
-            foreach (string message in messages)
-                Console.WriteLine(message);
-            return exitCode;
+            var result = await new AdminDatabase(store.Options).SetGroupOwnershipAsync(username, own, groups, allGroups, force, cancellationToken);
+            if (!result.UserExists)
+            {
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
+            }
+            bool hasError = false;
+            foreach (var item in result.Items)
+            {
+                switch (item.Status)
+                {
+                    case OwnershipMutationStatus.Success:
+                        Console.WriteLine(own ? $"Owned group {item.GroupName}." : $"Disowned group {item.GroupName}.");
+                        break;
+                    case OwnershipMutationStatus.GroupNotFound:
+                        Console.Error.WriteLine($"Error: group {item.GroupName} doesn't exist.");
+                        hasError = true;
+                        break;
+                    case OwnershipMutationStatus.AlreadyOwned:
+                        Console.Error.WriteLine($"Error: group {item.GroupName} already has an owner. Use --force to transfer ownership.");
+                        hasError = true;
+                        break;
+                    case OwnershipMutationStatus.NotOwnedByUser:
+                        Console.WriteLine($"Warning: group {item.GroupName} is not owned by user {username}. Skipping.");
+                        break;
+                }
+            }
+            return hasError ? 1 : 0;
         }
 
         public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default) =>
@@ -494,10 +522,35 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (messages, exitCode) = await new AdminDatabase(store.Options).SetNodeOwnershipDetailedAsync(username, own, groups, allGroups, nodenames, allNodes, force, cancellationToken);
-            foreach (string message in messages)
-                Console.WriteLine(message);
-            return exitCode;
+            var result = await new AdminDatabase(store.Options).SetNodeOwnershipAsync(username, own, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+            if (!result.UserExists)
+            {
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
+            }
+            bool hasError = false;
+            foreach (string missingGroup in result.MissingGroups)
+            {
+                Console.Error.WriteLine($"Error: group {missingGroup} doesn't exist.");
+                hasError = true;
+            }
+            foreach (var item in result.Items)
+            {
+                switch (item.Status)
+                {
+                    case OwnershipMutationStatus.Success:
+                        Console.WriteLine(own ? $"Owned node {item.NodeName}." : $"Disowned node {item.NodeName}.");
+                        break;
+                    case OwnershipMutationStatus.AlreadyOwned:
+                        Console.Error.WriteLine($"Error: node {item.NodeName} already has an owner. Use --force to transfer ownership.");
+                        hasError = true;
+                        break;
+                    case OwnershipMutationStatus.NotOwnedByUser:
+                        Console.WriteLine($"Warning: node {item.NodeName} is not owned by user {username}. Skipping.");
+                        break;
+                }
+            }
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> ListOwnedGroups(string username, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -506,8 +559,8 @@ namespace ShadowsocksUriGenerator.CLI
             var user = await admin.GetUserAsync(username, cancellationToken);
             if (user is null)
             {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
             var groups = await admin.GetOwnedGroupsAsync(username, cancellationToken);
             Console.WriteLine($"Owned groups: {groups.Count}");
@@ -522,8 +575,8 @@ namespace ShadowsocksUriGenerator.CLI
             var user = await admin.GetUserAsync(username, cancellationToken);
             if (user is null)
             {
-                Console.WriteLine($"Error: user {username} doesn't exist.");
-                return -2;
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
             var nodes = await admin.GetOwnedNodesAsync(username, groups, cancellationToken);
             Console.WriteLine($"Owned nodes: {nodes.Count}");

@@ -102,7 +102,7 @@ namespace ShadowsocksUriGenerator.CLI
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    Console.WriteLine($"Error when saving CSV: {ex.Message}");
+                    Console.Error.WriteLine($"Error when saving CSV: {ex.Message}");
                     return 1;
                 }
             }

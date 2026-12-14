@@ -318,22 +318,20 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     /// <summary>Gets aggregated SSMv1 traffic for one user across all groups.</summary>
     public async Task<IReadOnlyList<SsmUserGroupTraffic>> GetSsmUserAsync(
         int userId,
-        string userName,
         TrafficRange range,
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        return await GetSsmUserAsync(db, userId, userName, range, cancellationToken);
+        return await GetSsmUserAsync(db, userId, range, cancellationToken);
     }
 
     private static async Task<IReadOnlyList<SsmUserGroupTraffic>> GetSsmUserAsync(
         StorageContext db,
         int userId,
-        string userName,
         TrafficRange range,
         CancellationToken cancellationToken)
     {
-        var rows = await UserSamples(db, userId, userName, range)
+        var rows = await UserSamples(db, userId, range)
             .Select(x => new
             {
                 x.GroupName,
@@ -407,9 +405,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .OrderBy(x => x.UserName)
             .Select(x => new { x.UserName, x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
-        var userPerGroupLimits = await db.Users.AsNoTracking()
-            .Where(x => x.PerGroupDataLimitInBytes != 0UL)
-            .ToDictionaryAsync(x => x.Name, x => x.PerGroupDataLimitInBytes, StringComparer.Ordinal, cancellationToken);
+        var userRows = await db.Users.AsNoTracking()
+            .Select(x => new { x.Id, x.Name, x.PerGroupDataLimitInBytes })
+            .ToArrayAsync(cancellationToken);
+        var usersByName = userRows.ToDictionary(x => x.Name, StringComparer.Ordinal);
+        var userNamesById = userRows.ToDictionary(x => x.Id, x => x.Name);
         var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
             .Where(x => groupId == null || x.GroupId == groupId)
             .Select(x => new { x.GroupId, x.Id, x.Name, x.DataLimit })
@@ -439,8 +439,10 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
         var periodByGroup = SumByGroup(periodSamples);
         var lifetimeByGroup = SumByGroup(lifetimeSamples);
-        var periodByUser = SumByUser(periodUsers);
-        var lifetimeByUser = SumByUser(lifetimeUsers);
+        var periodByUserId = SumByUserId(periodUsers);
+        var lifetimeByUserId = SumByUserId(lifetimeUsers);
+        var periodByUnlinkedName = SumByUnlinkedName(periodUsers);
+        var lifetimeByUnlinkedName = SumByUnlinkedName(lifetimeUsers);
 
         var keysByGroup = outlineKeys
             .Select(key => new OutlineKeyRow(
@@ -466,8 +468,10 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             var outline = keysByGroup.GetValueOrDefault(group.Name) ?? [];
             var memberNames = members.Select(x => x.UserName)
                 .Concat(outline.Select(x => x.Name))
-                .Concat(periodByUser.Where(x => x.Key.Group == group.Name).Select(x => x.Key.User))
-                .Concat(lifetimeByUser.Where(x => x.Key.Group == group.Name).Select(x => x.Key.User))
+                .Concat(periodByUserId.Where(x => x.Key.Group == group.Name && userNamesById.ContainsKey(x.Key.UserId)).Select(x => userNamesById[x.Key.UserId]))
+                .Concat(lifetimeByUserId.Where(x => x.Key.Group == group.Name && userNamesById.ContainsKey(x.Key.UserId)).Select(x => userNamesById[x.Key.UserId]))
+                .Concat(periodByUnlinkedName.Where(x => x.Key.Group == group.Name && !usersByName.ContainsKey(x.Key.User)).Select(x => x.Key.User))
+                .Concat(lifetimeByUnlinkedName.Where(x => x.Key.Group == group.Name && !usersByName.ContainsKey(x.Key.User)).Select(x => x.Key.User))
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(x => x, StringComparer.Ordinal)
                 .ToArray();
@@ -475,12 +479,24 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             foreach (string userName in memberNames)
             {
                 var membership = members.FirstOrDefault(x => string.Equals(x.UserName, userName, StringComparison.Ordinal));
-                var periodCounters = periodByUser.GetValueOrDefault((group.Name, userName));
-                ulong lifetimeBytes = lifetimeByUser.GetValueOrDefault((group.Name, userName)).TotalBytes;
+                TrafficCounters periodCounters;
+                ulong lifetimeBytes;
+                ulong userPerGroupLimit;
+                if (usersByName.TryGetValue(userName, out var existingUser))
+                {
+                    periodCounters = periodByUserId.GetValueOrDefault((group.Name, existingUser.Id));
+                    lifetimeBytes = lifetimeByUserId.GetValueOrDefault((group.Name, existingUser.Id)).TotalBytes;
+                    userPerGroupLimit = existingUser.PerGroupDataLimitInBytes;
+                }
+                else
+                {
+                    periodCounters = periodByUnlinkedName.GetValueOrDefault((group.Name, userName));
+                    lifetimeBytes = lifetimeByUnlinkedName.GetValueOrDefault((group.Name, userName)).TotalBytes;
+                    userPerGroupLimit = 0UL;
+                }
                 ulong outlineBytes = outline
                     .Where(x => string.Equals(x.Name, userName, StringComparison.Ordinal))
                     .Aggregate(0UL, (sum, key) => sum + key.Bytes);
-                ulong userPerGroupLimit = userPerGroupLimits.GetValueOrDefault(userName);
                 ulong limit = membership is { DataLimitInBytes: > 0 }
                     ? membership.DataLimitInBytes
                     : userPerGroupLimit > 0
@@ -563,11 +579,11 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .GroupBy(x => x.GroupId)
             .ToDictionary(x => x.Key, x => x.Aggregate(0UL, (sum, row) => sum + row.Bytes));
 
-        var period = (await GetSsmUserAsync(db, userId, userName, range, cancellationToken))
+        var period = (await GetSsmUserAsync(db, userId, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
         var lifetimeRange = range.From is null && range.ToExclusive is null
             ? period
-            : (await GetSsmUserAsync(db, userId, userName, TrafficRange.All, cancellationToken))
+            : (await GetSsmUserAsync(db, userId, TrafficRange.All, cancellationToken))
                 .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
         await transaction.CommitAsync(cancellationToken);
 
@@ -607,7 +623,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         string userName,
         CancellationToken cancellationToken = default)
     {
-        var ssmBytes = (await UserSamples(db, userId, userName, TrafficRange.All)
+        var ssmBytes = (await UserSamples(db, userId, TrafficRange.All)
             .Select(x => new { x.DownlinkBytes, x.UplinkBytes })
             .ToArrayAsync(cancellationToken))
             .Aggregate(0UL, (sum, row) => sum + row.DownlinkBytes + row.UplinkBytes);
@@ -728,14 +744,14 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return query;
     }
 
-    private static IQueryable<UserSampleRow> UserSamples(StorageContext db, int userId, string userName, TrafficRange range)
+    private static IQueryable<UserSampleRow> UserSamples(StorageContext db, int userId, TrafficRange range)
     {
         long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
         long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
         return from sample in db.SsmUserTrafficSamples.AsNoTracking()
                join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
                join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
-               where sample.UserId == userId || (sample.UserId == null && sample.UserName == userName)
+               where sample.UserId == userId
                where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
                where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
                select new UserSampleRow(
@@ -810,11 +826,33 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return result;
     }
 
-    private static Dictionary<(string Group, string User), TrafficCounters> SumByUser(UserSampleRow[] rows)
+    private static Dictionary<(string Group, int UserId), TrafficCounters> SumByUserId(UserSampleRow[] rows)
+    {
+        var result = new Dictionary<(string, int), TrafficCounters>();
+        foreach (var row in rows)
+        {
+            if (row.UserId is not int userId)
+                continue;
+            var key = (row.GroupName, userId);
+            var counters = new TrafficCounters(
+                row.DownlinkPackets,
+                row.DownlinkBytes,
+                row.UplinkPackets,
+                row.UplinkBytes,
+                row.TcpSessions,
+                row.UdpSessions);
+            result[key] = result.TryGetValue(key, out var current) ? current.Add(counters) : counters;
+        }
+        return result;
+    }
+
+    private static Dictionary<(string Group, string User), TrafficCounters> SumByUnlinkedName(UserSampleRow[] rows)
     {
         var result = new Dictionary<(string, string), TrafficCounters>();
         foreach (var row in rows)
         {
+            if (row.UserId is not null)
+                continue;
             var key = (row.GroupName, row.UserName);
             var counters = new TrafficCounters(
                 row.DownlinkPackets,

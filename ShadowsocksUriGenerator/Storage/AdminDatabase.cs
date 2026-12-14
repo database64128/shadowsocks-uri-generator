@@ -41,6 +41,30 @@ public enum AdminMutationStatus
 
 public sealed record AdminDataUsage(string Name, ulong BytesUsed, ulong BytesRemaining);
 
+public sealed record UserDataLimitResult(
+    AdminUser? User,
+    IReadOnlyList<string> MissingGroups,
+    IReadOnlyList<string> NotMemberGroups);
+
+public enum OwnershipMutationStatus
+{
+    Success,
+    GroupNotFound,
+    AlreadyOwned,
+    NotOwnedByUser,
+}
+
+public sealed record GroupOwnershipMutation(string GroupName, OwnershipMutationStatus Status);
+
+public sealed record GroupOwnershipBatchResult(bool UserExists, IReadOnlyList<GroupOwnershipMutation> Items);
+
+public sealed record NodeOwnershipMutation(string GroupName, string NodeName, OwnershipMutationStatus Status);
+
+public sealed record NodeOwnershipBatchResult(
+    bool UserExists,
+    IReadOnlyList<string> MissingGroups,
+    IReadOnlyList<NodeOwnershipMutation> Items);
+
 /// <summary>
 /// Admin-wide SQLite operations used by the management CLI. Every method owns its
 /// DbContext and transaction; no user, group, or node dictionaries are materialized.
@@ -336,10 +360,10 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == userName, cancellationToken))
-            return new(userName, groupName, AdminMutationStatus.NotFound, false);
+            return new(userName, groupName, AdminMutationStatus.UserNotFound, false);
         int? groupId = await GroupIds.ResolveAsync(db, groupName, cancellationToken);
         if (groupId is null)
-            return new(userName, groupName, AdminMutationStatus.NotFound, false);
+            return new(userName, groupName, AdminMutationStatus.GroupNotFound, false);
         var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserName == userName && x.GroupId == groupId, cancellationToken);
         if (membership is null)
         {
@@ -479,7 +503,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return [.. usage.Select(x => (x.Group, x.LifetimeBytesUsed, x.BytesRemaining))];
     }
 
-    public async Task<(AdminUser? User, IReadOnlyList<string> MissingGroups, IReadOnlyList<string> NotMemberGroups)> SetUserDataLimitDetailedAsync(
+    public async Task<UserDataLimitResult> SetUserDataLimitAsync(
         string userName,
         ulong? global,
         ulong? perGroup,
@@ -490,7 +514,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var user = await db.Users.SingleOrDefaultAsync(x => x.Name == userName, cancellationToken);
         if (user is null)
-            return (null, [], []);
+            return new(null, [], []);
         bool changed = false;
         if (global is ulong g)
         {
@@ -537,50 +561,51 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await transaction.CommitAsync(cancellationToken);
         ulong bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(user.Id, user.Name, cancellationToken);
         int membershipCount = await db.Memberships.AsNoTracking().CountAsync(x => x.UserName == user.Name, cancellationToken);
-        return (new(user.Id, user.Name, user.DeliverySecret, user.DataLimitInBytes, user.PerGroupDataLimitInBytes, bytesUsed, membershipCount), missingGroups, notMemberGroups);
+        return new(
+            new AdminUser(user.Id, user.Name, user.DeliverySecret, user.DataLimitInBytes, user.PerGroupDataLimitInBytes, bytesUsed, membershipCount),
+            missingGroups,
+            notMemberGroups);
     }
 
-    public async Task<AdminUser?> SetUserDataLimitAsync(string userName, ulong? global, ulong? perGroup, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
-        (await SetUserDataLimitDetailedAsync(userName, global, perGroup, groups, cancellationToken)).User;
-
-    public async Task<(IReadOnlyList<string> Messages, int ExitCode)> SetGroupOwnershipDetailedAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, bool force, CancellationToken cancellationToken = default)
+    public async Task<GroupOwnershipBatchResult> SetGroupOwnershipAsync(
+        string userName,
+        bool own,
+        IReadOnlyCollection<string> groups,
+        bool allGroups,
+        bool force,
+        CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == userName, cancellationToken);
-        var messages = new List<string>();
         if (user is null)
-        {
-            messages.Add($"Error: user {userName} doesn't exist.");
-            return (messages, -2);
-        }
+            return new(false, []);
         var targetNames = allGroups
             ? await db.Groups.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
             : [.. groups];
-        int exitCode = 0;
+        var items = new List<GroupOwnershipMutation>(targetNames.Length);
         bool changed = false;
         foreach (string groupName in targetNames)
         {
             var g = await db.Groups.SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
             if (g is null)
             {
-                messages.Add($"Error: group {groupName} doesn't exist.");
-                exitCode = -2;
+                items.Add(new(groupName, OwnershipMutationStatus.GroupNotFound));
                 continue;
             }
             if (own && g.OwnerUserId is not null && !force)
             {
-                messages.Add($"Error: group {groupName} already has an owner. Use --force to transfer ownership.");
+                items.Add(new(groupName, OwnershipMutationStatus.AlreadyOwned));
                 continue;
             }
             if (!own && g.OwnerUserId != user.Id)
             {
-                messages.Add($"Warning: group {groupName} is not owned by user {userName}. Skipping.");
+                items.Add(new(groupName, OwnershipMutationStatus.NotOwnedByUser));
                 continue;
             }
             g.OwnerUserId = own ? user.Id : null;
             changed = true;
-            messages.Add(own ? $"Owned group {groupName}." : $"Disowned group {groupName}.");
+            items.Add(new(groupName, OwnershipMutationStatus.Success));
         }
         if (changed)
         {
@@ -588,24 +613,25 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return (messages, exitCode);
+        return new(true, items);
     }
 
-    public async Task<IReadOnlyList<string>> SetGroupOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, bool force, CancellationToken cancellationToken = default) =>
-        (await SetGroupOwnershipDetailedAsync(userName, own, groups, allGroups, force, cancellationToken)).Messages;
-
-    public async Task<(IReadOnlyList<string> Messages, int ExitCode)> SetNodeOwnershipDetailedAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, IReadOnlyCollection<string> nodeNames, bool allNodes, bool force, CancellationToken cancellationToken = default)
+    public async Task<NodeOwnershipBatchResult> SetNodeOwnershipAsync(
+        string userName,
+        bool own,
+        IReadOnlyCollection<string> groups,
+        bool allGroups,
+        IReadOnlyCollection<string> nodeNames,
+        bool allNodes,
+        bool force,
+        CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == userName, cancellationToken);
-        var messages = new List<string>();
         if (user is null)
-        {
-            messages.Add($"Error: user {userName} doesn't exist.");
-            return (messages, -2);
-        }
-        int exitCode = 0;
+            return new(false, [], []);
+        var missingGroups = new List<string>();
         var query = db.Nodes.AsQueryable();
         if (!allGroups)
         {
@@ -615,33 +641,37 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 .Select(x => new { x.Id, x.Name })
                 .ToArrayAsync(cancellationToken);
             var foundNames = foundGroups.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (string missing in distinctGroups.Where(x => !foundNames.Contains(x)))
-            {
-                messages.Add($"Error: group {missing} doesn't exist.");
-                exitCode = -2;
-            }
+            missingGroups.AddRange(distinctGroups.Where(x => !foundNames.Contains(x)));
             int[] groupIds = [.. foundGroups.Select(x => x.Id)];
             query = query.Where(x => groupIds.Contains(x.GroupId));
         }
         if (!allNodes)
             query = query.Where(x => nodeNames.Contains(x.Name));
         var nodes = await query.ToArrayAsync(cancellationToken);
+        int[] affectedGroupIds = [.. nodes.Select(x => x.GroupId).Distinct()];
+        var groupNamesById = affectedGroupIds.Length == 0
+            ? new Dictionary<int, string>()
+            : await db.Groups.AsNoTracking()
+                .Where(x => affectedGroupIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+        var items = new List<NodeOwnershipMutation>(nodes.Length);
         bool changed = false;
         foreach (var node in nodes)
         {
+            string groupName = groupNamesById.GetValueOrDefault(node.GroupId) ?? "";
             if (own && node.OwnerUserId is not null && !force)
             {
-                messages.Add($"Error: node {node.Name} already has an owner. Use --force to transfer ownership.");
+                items.Add(new(groupName, node.Name, OwnershipMutationStatus.AlreadyOwned));
                 continue;
             }
             if (!own && node.OwnerUserId != user.Id)
             {
-                messages.Add($"Warning: node {node.Name} is not owned by user {userName}. Skipping.");
+                items.Add(new(groupName, node.Name, OwnershipMutationStatus.NotOwnedByUser));
                 continue;
             }
             node.OwnerUserId = own ? user.Id : null;
             changed = true;
-            messages.Add(own ? $"Owned node {node.Name}." : $"Disowned node {node.Name}.");
+            items.Add(new(groupName, node.Name, OwnershipMutationStatus.Success));
         }
         if (changed)
         {
@@ -649,11 +679,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return (messages, exitCode);
+        return new(true, missingGroups, items);
     }
-
-    public async Task<IReadOnlyList<string>> SetNodeOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, IReadOnlyCollection<string> nodeNames, bool allNodes, bool force, CancellationToken cancellationToken = default) =>
-        (await SetNodeOwnershipDetailedAsync(userName, own, groups, allGroups, nodeNames, allNodes, force, cancellationToken)).Messages;
 
     public async Task<IReadOnlyList<string>> GetOwnedGroupsAsync(string userName, CancellationToken cancellationToken = default)
     {

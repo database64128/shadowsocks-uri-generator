@@ -87,7 +87,7 @@ public class CliSettingsTests
             var editedGroup = await Run(directory, ["group", "edit", "alpha", "--owner", "bob"]);
             await Assert.That(editedGroup.ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(bob!.Id);
-            await Assert.That((await Run(directory, ["user", "own-groups", "alice", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["user", "own-groups", "alice", "alpha"])).ExitCode).IsEqualTo(1);
             await Assert.That((await store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(bob.Id);
             await Assert.That((await Run(directory, ["user", "own-groups", "alice", "alpha", "--force"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["user", "disown-groups", "alice", "alpha"])).ExitCode).IsEqualTo(0);

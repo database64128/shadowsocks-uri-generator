@@ -20,6 +20,8 @@ public sealed record NodeInfo(
 
 public sealed record NodeMutation(string Group, string Name, NodeMutationStatus Status);
 
+public sealed record NodeActivationResult(bool GroupExists, IReadOnlyList<string> MissingNodes);
+
 public enum NodeMutationStatus
 {
     Success,
@@ -281,13 +283,13 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
-    public async Task<(bool GroupExists, IReadOnlyList<string> MissingNodes)> SetActiveDetailedAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
+    public async Task<NodeActivationResult> SetActiveAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (groupRecord is null)
-            return (false, []);
+            return new(false, []);
         var missingNodes = new List<string>();
         var query = db.Nodes.Where(x => x.GroupId == groupRecord.Id);
         if (!allNodes)
@@ -307,15 +309,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             await BumpRevisionAsync(db, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        return (true, missingNodes);
-    }
-
-    public async Task<int> SetActiveAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
-    {
-        var (groupExists, missingNodes) = await SetActiveDetailedAsync(group, names, allNodes, active, cancellationToken);
-        if (!groupExists)
-            return -2;
-        return missingNodes.Count > 0 ? -missingNodes.Count : 0;
+        return new(true, missingNodes);
     }
 
     public async Task EditTagsAsync(

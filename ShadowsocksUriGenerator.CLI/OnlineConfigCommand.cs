@@ -13,7 +13,7 @@ namespace ShadowsocksUriGenerator.CLI
             var users = usernames.Length == 0
                 ? await admin.ListUsersAsync(cancellationToken)
                 : [.. (await Task.WhenAll(usernames.Select(async name => await admin.GetUserAsync(name, cancellationToken)))).OfType<AdminUser>()];
-            int result = 0;
+            bool hasError = false;
             bool printApiLinks = !string.IsNullOrEmpty(settings.ApiServerBaseUrl) && !string.IsNullOrEmpty(settings.ApiServerSecretPath);
             if (printApiLinks)
             {
@@ -23,15 +23,15 @@ namespace ShadowsocksUriGenerator.CLI
                     PrintUserApiLinks(user.Name, user.DeliverySecret, settings);
                 foreach (string missing in usernames.Except(users.Select(x => x.Name), StringComparer.Ordinal))
                 {
-                    Console.WriteLine($"Error: user {missing} doesn't exist.");
-                    result -= 2;
+                    Console.Error.WriteLine($"Error: user {missing} doesn't exist.");
+                    hasError = true;
                 }
             }
             Console.WriteLine("=== API Docs ===");
             Console.WriteLine();
             Console.WriteLine($"Swagger UI URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/swagger/");
             Console.WriteLine($"ReDoc UI URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/api-docs/");
-            return result;
+            return hasError ? 1 : 0;
         }
 
         private static void PrintUserApiLinks(string username, string secret, SettingsRecord settings)

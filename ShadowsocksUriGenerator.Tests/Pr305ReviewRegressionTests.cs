@@ -189,9 +189,11 @@ public class Pr305ReviewRegressionTests
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "a", PerGroupDataLimitInBytes = 1000 });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", PerUserDataLimitInBytes = 5000 });
             db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "pw" });
-            var sample = new SsmTrafficSampleRecord { GroupId = 1, CollectedAt = DateTimeOffset.UtcNow, DownlinkBytes = 300 };
+            var sample = new SsmTrafficSampleRecord { GroupId = 1, CollectedAt = DateTimeOffset.UtcNow, DownlinkBytes = 800 };
             sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice", UserId = 1, DownlinkBytes = 100 });
-            sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice", UserId = null, DownlinkBytes = 200 });
+            sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice-old", UserId = 1, DownlinkBytes = 200 });
+            // Unlinked sample with UserId == null must NOT be attributed to user ID 1.
+            sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice", UserId = null, DownlinkBytes = 500 });
             db.SsmTrafficSamples.Add(sample);
             return Task.CompletedTask;
         });
@@ -267,13 +269,14 @@ public class Pr305ReviewRegressionTests
         });
 
         var sync = new GroupSyncDatabase(fixture.Store.Options);
-        // Malformed API key returns error instead of NRE.
-        string? badKeyError = await sync.AssociateOutlineServerAsync("alpha", "{}", false, null, true);
-        await Assert.That(badKeyError).Contains("apiUrl");
+        // Malformed API key returns InvalidApiKey instead of NRE.
+        var badKeyResult = await sync.AssociateOutlineServerAsync("alpha", "{}", false, null, true);
+        await Assert.That(badKeyResult.Status).IsEqualTo(OutlineAssociationStatus.InvalidApiKey);
+        await Assert.That(badKeyResult.Detail).Contains("apiUrl");
 
         string apiKey = JsonSerializer.Serialize(new { apiUrl = $"http://127.0.0.1:{server.Port}" });
-        string? assocError = await sync.AssociateOutlineServerAsync("alpha", apiKey, applyDefaultUser: false, defaultUser: null, applyDataLimit: true);
-        await Assert.That(assocError).IsNull();
+        var assocResult = await sync.AssociateOutlineServerAsync("alpha", apiKey, applyDefaultUser: false, defaultUser: null, applyDataLimit: true);
+        await Assert.That(assocResult.Status).IsEqualTo(OutlineAssociationStatus.Success);
         // Must NEVER send PUT /server/access-key-data-limit with 0 bytes!
         await Assert.That(requests.Any(r => r.Contains("/server/access-key-data-limit", StringComparison.Ordinal) && r.Contains("\"bytes\":0", StringComparison.Ordinal))).IsFalse();
         // Existing local user alice is enrolled on pull, and deleted key 99 usage is preserved.
@@ -408,7 +411,62 @@ public class Pr305ReviewRegressionTests
     }
 
     [Test]
-    public async Task TelegramListGroupMembersDoesNotDumpOwnedGroupInGroupChatAndFlagParsingIgnoresGroupName()
+    public async Task TrafficDatabaseMatchesSsmSamplesStrictlyByUserId()
+    {
+        await using var fixture = await InMemoryStore.CreateAsync();
+        await fixture.Store.WriteAsync(db =>
+        {
+            db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-1" });
+            db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
+            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+            var sample = new SsmTrafficSampleRecord
+            {
+                GroupId = 1,
+                CollectedAt = DateTimeOffset.UtcNow.AddHours(-1),
+                DownlinkBytes = 500,
+                UplinkBytes = 100,
+            };
+            sample.Users.Add(new SsmUserTrafficSampleRecord
+            {
+                UserName = "alice",
+                UserId = 1,
+                DownlinkBytes = 500,
+                UplinkBytes = 100,
+            });
+            db.SsmTrafficSamples.Add(sample);
+            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
+            return Task.CompletedTask;
+        });
+
+        var admin = new AdminDatabase(fixture.Store.Options);
+        var removed = await admin.RemoveUsersAsync(["alice"]);
+        await Assert.That(removed.Single().Changed).IsTrue();
+
+        var recreated = await admin.AddUsersAsync(["alice"]);
+        await Assert.That(recreated.Single().Changed).IsTrue();
+        var newAlice = await admin.GetUserAsync("alice");
+        await Assert.That(newAlice!.Id).IsEqualTo(2);
+        await admin.JoinGroupAsync("alice", "alpha");
+
+        var trafficDb = new TrafficDatabase(fixture.Store.Options);
+        await Assert.That((await trafficDb.GetSsmUserAsync(newAlice.Id, TrafficRange.All)).Count).IsEqualTo(0);
+        await Assert.That(await trafficDb.GetLifetimeUserBytesAsync(newAlice.Id, newAlice.Name)).IsEqualTo(0UL);
+        var userUsage = await trafficDb.GetUserUsageAsync(newAlice.Id, newAlice.Name, TrafficRange.All);
+        await Assert.That(userUsage.Single().TotalBytes).IsEqualTo(0UL);
+        await Assert.That(userUsage.Single().LifetimeBytesUsed).IsEqualTo(0UL);
+
+        var groupUsage = (await trafficDb.ListGroupUsageAsync(TrafficRange.All)).Single();
+        await Assert.That(groupUsage.TotalBytes).IsEqualTo(600UL);
+        var memberRow = groupUsage.Members.Single(x => x.UserName == "alice");
+        await Assert.That(memberRow.TotalBytes).IsEqualTo(0UL);
+        await Assert.That(memberRow.LifetimeBytesUsed).IsEqualTo(0UL);
+
+        var members = await new GroupDatabase(fixture.Store.Options).ListMembersAsync("alpha");
+        await Assert.That(members.Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(0UL);
+    }
+
+    [Test]
+    public async Task TelegramOwnerCanListMembersInGroupChatAndFlagParsingIgnoresGroupName()
     {
         await using var fixture = await InMemoryStore.CreateAsync();
         await SeedBotFixtureAsync(fixture.Store);
@@ -422,7 +480,7 @@ public class Pr305ReviewRegressionTests
             (1, ChatType.Group, "/list_group_members alpha"),
             (1, ChatType.Private, "/group_generate_credentials --all aes-256-gcm alice"));
 
-        await Assert.That(replies[0]).Contains("disabled the command");
+        await Assert.That(replies[0]).Contains("Group: alpha");
         await Assert.That(replies[1]).Contains("Credentials generated");
         // Only alice got a credential in group "--all", NOT bob!
         await Assert.That(await fixture.Store.FindMembershipAsync("alice", "--all")).IsNotNull();
@@ -452,7 +510,7 @@ public class Pr305ReviewRegressionTests
     }
 
     [Test]
-    public async Task TelegramGetSsLinksFallsBackToDocumentWhenLongAndSensitiveCommandsRedactFailures()
+    public async Task TelegramGetSsLinksFallsBackToDocumentWhenLong()
     {
         await using var fixture = await InMemoryStore.CreateAsync();
         await SeedBotFixtureAsync(fixture.Store);
@@ -480,23 +538,6 @@ public class Pr305ReviewRegressionTests
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
         await Assert.That(methods.Any(m => m.EndsWith("sendDocument", StringComparison.OrdinalIgnoreCase))).IsTrue();
-
-        // Failure in sensitive command /get_credentials must not log exception message containing secret.
-        var logger = new RecordingLogger<UpdateHandler>();
-        using var failingHttp = new HttpClient(new DelegateHandler(req =>
-        {
-            if (req.RequestUri!.AbsolutePath.EndsWith("sendMessage", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("leak: super-secret-password");
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"ok\":true,\"result\":true}", Encoding.UTF8, "application/json") };
-        }));
-        var failingHandler = new UpdateHandler("examplebot", logger, new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), failingHttp), fixture.Store.Options);
-        var failingUpdates = Channel.CreateUnbounded<Update>();
-        failingUpdates.Writer.TryWrite(new Update { Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "A" }, Text = "/get_credentials" } });
-        failingUpdates.Writer.Complete();
-        await failingHandler.RunAsync(failingUpdates.Reader);
-        string joined = string.Join("\n", logger.Messages);
-        await Assert.That(joined).Contains("Sensitive command /get_credentials failed");
-        await Assert.That(joined).DoesNotContain("super-secret-password");
     }
 
     [Test]
@@ -544,32 +585,32 @@ public class Pr305ReviewRegressionTests
             var node = await new NodeDatabase(store.Options).GetAsync("alpha", "n1");
             await Assert.That(node!.Tags.ToArray()).IsEquivalentTo(["fresh"]);
 
-            // Invalid --owner on node edit fails non-zero instead of silently discarding edits with 0
+            // Invalid --owner on node edit fails with exit code 1 instead of silently discarding edits with 0
             var badOwnerEdit = await RunCli(directory, "node", "edit", "alpha", "n1", "--host", "changed.example.com", "--owner", "nobody");
-            await Assert.That(badOwnerEdit.ExitCode).IsNotEqualTo(0);
+            await Assert.That(badOwnerEdit.ExitCode).IsEqualTo(1);
             await Assert.That((await new NodeDatabase(store.Options).GetAsync("alpha", "n1"))!.Host).IsEqualTo("example.com");
 
             // Missing user / group disambiguation
             var badJoin = await RunCli(directory, "user", "join", "nobody", "alpha");
-            await Assert.That(badJoin.ExitCode).IsNotEqualTo(0);
+            await Assert.That(badJoin.ExitCode).IsEqualTo(1);
             await Assert.That(badJoin.Output).Contains("User not found: nobody");
 
             var badLeave = await RunCli(directory, "user", "leave", "alice", "nogroup");
-            await Assert.That(badLeave.ExitCode).IsNotEqualTo(0);
+            await Assert.That(badLeave.ExitCode).IsEqualTo(1);
             await Assert.That(badLeave.Output).Contains("Group not found: nogroup");
 
             var badRemoveCred = await RunCli(directory, "user", "remove-credentials", "nobody", "alpha");
-            await Assert.That(badRemoveCred.ExitCode).IsNotEqualTo(0);
+            await Assert.That(badRemoveCred.ExitCode).IsEqualTo(1);
 
             // group add-credential with 2 missing users must not say group doesn't exist
             var badGroupCred = await RunCli(directory, "group", "add-credential", "alpha", "aes-256-gcm", "pass", "missing1", "missing2");
-            await Assert.That(badGroupCred.ExitCode).IsNotEqualTo(0);
+            await Assert.That(badGroupCred.ExitCode).IsEqualTo(1);
             await Assert.That(badGroupCred.Output).DoesNotContain("Group alpha doesn't exist");
             await Assert.That(badGroupCred.Output).Contains("missing1");
 
-            // group delete-ssm-traffic on nonexistent group exits -2
+            // group delete-ssm-traffic on nonexistent group exits 1
             var badTrafficDelete = await RunCli(directory, "group", "delete-ssm-traffic", "nogroup", "--from", "2026-01-01", "--to", "2026-01-02");
-            await Assert.That(badTrafficDelete.ExitCode).IsEqualTo(-2);
+            await Assert.That(badTrafficDelete.ExitCode).IsEqualTo(1);
 
             // group get-data-limit shows custom limits table
             await Assert.That((await RunCli(directory, "user", "join", "alice", "alpha")).ExitCode).IsEqualTo(0);

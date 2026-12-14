@@ -21,7 +21,7 @@ public class CredentialGenerationTests
         var groups = new GroupDatabase(store.Options);
         _ = await groups.AddAsync(["team"], null, null, null, null);
 
-        int result = await groups.SetCredentialAsync(
+        var result = await groups.SetCredentialAsync(
             "team",
             "2022-blake3-aes-128-gcm",
             "",
@@ -30,7 +30,8 @@ public class CredentialGenerationTests
             generate: true,
             overwrite: false);
 
-        await Assert.That(result).IsEqualTo(0);
+        await Assert.That(result.Status).IsEqualTo(GroupCredentialBatchStatus.Success);
+        await Assert.That(result.Users.Single().Status).IsEqualTo(GroupCredentialUserStatus.Applied);
         string password = (await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserName == "alice"))).Password;
         await Assert.That(Convert.FromBase64String(password).Length).IsEqualTo(16);
     }

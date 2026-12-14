@@ -13,13 +13,13 @@ internal static class TrafficCommand
         CancellationToken cancellationToken = default)
     {
         if (!TryParseRange(from, to, out var range))
-            return -1;
+            return 1;
         var trafficDb = new TrafficDatabase(store.Options);
         var ssm = await trafficDb.GetSsmGroupAsync(group, range, cancellationToken);
         if (ssm is null)
         {
-            Console.WriteLine($"Error: group {group} doesn't exist.");
-            return -2;
+            Console.Error.WriteLine($"Error: group {group} doesn't exist.");
+            return 1;
         }
         var usage = (await trafficDb.ListGroupUsageAsync(range, cancellationToken))
             .FirstOrDefault(x => string.Equals(x.Group, group, StringComparison.Ordinal));
@@ -83,16 +83,16 @@ internal static class TrafficCommand
         CancellationToken cancellationToken = default)
     {
         if (!TryParseRange(from, to, out var range))
-            return -1;
+            return 1;
         if (range.From is null || range.ToExclusive is null)
         {
-            Console.WriteLine("Error: both --from and --to are required for deleting traffic samples.");
-            return -1;
+            Console.Error.WriteLine("Error: both --from and --to are required for deleting traffic samples.");
+            return 1;
         }
         if (await new GroupDatabase(store.Options).GetAsync(group, cancellationToken) is null)
         {
-            Console.WriteLine($"Error: group {group} doesn't exist.");
-            return -2;
+            Console.Error.WriteLine($"Error: group {group} doesn't exist.");
+            return 1;
         }
         int removed = await new TrafficDatabase(store.Options).DeleteSsmGroupRangeAsync(group, range, cancellationToken);
         Console.WriteLine($"Deleted {removed} traffic sample(s) for group {group} in {range.Describe()}.");
@@ -107,15 +107,15 @@ internal static class TrafficCommand
         CancellationToken cancellationToken = default)
     {
         if (!TryParseRange(from, to, out var range))
-            return -1;
+            return 1;
         var user = await new AdminDatabase(store.Options).GetUserAsync(userName, cancellationToken);
         if (user is null)
         {
-            Console.WriteLine($"Error: user {userName} doesn't exist.");
-            return -2;
+            Console.Error.WriteLine($"Error: user {userName} doesn't exist.");
+            return 1;
         }
         var trafficDb = new TrafficDatabase(store.Options);
-        var ssm = await trafficDb.GetSsmUserAsync(user.Id, user.Name, range, cancellationToken);
+        var ssm = await trafficDb.GetSsmUserAsync(user.Id, range, cancellationToken);
         var usage = await trafficDb.GetUserUsageAsync(user.Id, user.Name, range, cancellationToken);
         var total = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
         ulong outlineBytes = usage.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
@@ -170,7 +170,7 @@ internal static class TrafficCommand
     {
         if (TrafficRange.TryParseRange(from, to, out range))
             return true;
-        Console.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
+        Console.Error.WriteLine("Error: invalid time range. Use --from yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss (UTC); an instant --to is exclusive.");
         return false;
     }
 }

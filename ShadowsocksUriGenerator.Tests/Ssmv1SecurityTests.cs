@@ -208,9 +208,10 @@ public class Ssmv1SecurityTests
             var groups = new GroupDatabase(store.Options);
             var baseUri = new Uri($"http://127.0.0.1:{server.Port}/ssm");
 
-            await Assert.That(await groups.EditAsync(["owned"], null, null, baseUri, ServerMethod, unsetOwner: false, unsetSsmv1BaseUri: false)).IsEqualTo(0);
+            var edited = await groups.EditAsync(["owned"], null, null, baseUri, ServerMethod, unsetOwner: false, unsetSsmv1BaseUri: false);
+            await Assert.That(edited.Single().Status).IsEqualTo(GroupEditStatus.Success);
             var added = await groups.AddAsync(["added"], "owner", false, baseUri, ServerMethod);
-            await Assert.That(added.Single().Result).IsEqualTo(0);
+            await Assert.That(added.Single().Added).IsTrue();
 
             foreach (string name in new[] { "owned", "added" })
             {

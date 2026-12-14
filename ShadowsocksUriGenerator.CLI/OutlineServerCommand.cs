@@ -14,20 +14,28 @@ namespace ShadowsocksUriGenerator.CLI
                 string? defaultUser = settings.OutlineServerApplyDefaultUserOnAssociation
                     ? settings.OutlineServerGlobalDefaultUser
                     : null;
-                var error = await new GroupSyncDatabase(store.Options).AssociateOutlineServerAsync(
+                var result = await new GroupSyncDatabase(store.Options).AssociateOutlineServerAsync(
                     group,
                     apiKey,
                     applyDefaultUser: defaultUser is not null,
                     defaultUser,
                     settings.OutlineServerApplyDataLimitOnAssociation,
                     cancellationToken);
-                if (error is not null)
+                switch (result.Status)
                 {
-                    Console.WriteLine(error);
-                    return -1;
+                    case OutlineAssociationStatus.Success:
+                        Console.WriteLine($"Successfully associated the Outline server with {group}");
+                        return 0;
+                    case OutlineAssociationStatus.GroupNotFound:
+                        Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                        return 1;
+                    case OutlineAssociationStatus.InvalidApiKey:
+                        Console.Error.WriteLine($"Error: Invalid API key: {result.Detail}");
+                        return 1;
+                    default:
+                        Console.Error.WriteLine($"Error: {result.Detail}");
+                        return 1;
                 }
-                Console.WriteLine($"Successfully associated the Outline server with {group}");
-                return 0;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -35,8 +43,8 @@ namespace ShadowsocksUriGenerator.CLI
             }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
-                return -1;
+                Console.Error.WriteLine(ex);
+                return 1;
             }
         }
 
@@ -45,7 +53,7 @@ namespace ShadowsocksUriGenerator.CLI
             var details = await new GroupSyncDatabase(store.Options).GetOutlineServerAsync(group, cancellationToken);
             if (details is null)
             {
-                Console.WriteLine("The group is not linked to any Outline server.");
+                Console.Error.WriteLine("The group is not linked to any Outline server.");
                 return 1;
             }
             var info = details.Info;
@@ -75,8 +83,8 @@ namespace ShadowsocksUriGenerator.CLI
             var info = await new GroupSyncDatabase(store.Options).SetOutlineServerAsync(group, name, hostname, port, metrics, defaultUser, cancellationToken);
             if (info is null)
             {
-                Console.WriteLine($"Error: Group {group} is not linked to any Outline server.");
-                return -2;
+                Console.Error.WriteLine($"Error: Group {group} is not linked to any Outline server.");
+                return 1;
             }
             Console.WriteLine($"Successfully applied new settings to {group}.");
             return 0;
@@ -85,16 +93,16 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> Remove(string[] groups, bool removeCreds, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var db = new GroupSyncDatabase(store.Options);
-            int result = 0;
+            bool hasError = false;
             foreach (string group in groups)
             {
                 if (!await db.RemoveOutlineServerAsync(group, removeCreds, cancellationToken))
                 {
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    result -= 2;
+                    Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                    hasError = true;
                 }
             }
-            return result;
+            return hasError ? 1 : 0;
         }
 
         public static Action<CommandResult> ValidateRotatePassword(
@@ -115,28 +123,28 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> RotatePassword(string[] usernames, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var report = await new GroupSyncDatabase(store.Options).RotatePasswordsAsync(allGroups, groups, usernames, cancellationToken);
-            int result = 0;
+            bool hasError = false;
             foreach (string user in report.MissingUsers)
             {
-                Console.WriteLine($"User {user} not found.");
-                result--;
+                Console.Error.WriteLine($"Error: User {user} not found.");
+                hasError = true;
             }
             foreach (string group in report.MissingGroups)
             {
-                Console.WriteLine($"Group {group} not found.");
-                result--;
+                Console.Error.WriteLine($"Error: Group {group} not found.");
+                hasError = true;
             }
             foreach (string group in report.NonOutlineGroups)
             {
-                Console.WriteLine($"Warning: Group {group} does not support automatic password rotation, because it is not linked to any Outline server.");
-                result--;
+                Console.Error.WriteLine($"Warning: Group {group} does not support automatic password rotation, because it is not linked to any Outline server.");
+                hasError = true;
             }
             foreach (var (group, message) in report.Failures)
             {
-                Console.WriteLine($"Error rotating {group}: {message}");
-                result--;
+                Console.Error.WriteLine($"Error rotating {group}: {message}");
+                hasError = true;
             }
-            return result;
+            return hasError ? 1 : 0;
         }
     }
 }

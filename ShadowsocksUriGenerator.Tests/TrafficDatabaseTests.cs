@@ -173,7 +173,7 @@ public class TrafficDatabaseTests
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
             var groups = await new GroupDatabase(store.Options).AddAsync(["Alpha", "alpha"], null, false, null, null);
-            await Assert.That(groups.Select(x => x.Result)).IsEquivalentTo([0, 0]);
+            await Assert.That(groups.All(x => x.Added)).IsTrue();
             var users = await new AdminDatabase(store.Options).AddUsersAsync(["Alice", "alice"]);
             await Assert.That(users.All(x => x.Changed)).IsTrue();
             await Assert.That(await store.ReadAsync(db => db.Groups.CountAsync())).IsEqualTo(2);
@@ -231,7 +231,7 @@ public class TrafficDatabaseTests
             await Assert.That(TrafficRange.TryParseDateRange("2026-01-01", "2026-01-10", out var range)).IsTrue();
             var trafficDb = new TrafficDatabase(store.Options);
 
-            var user = await trafficDb.GetSsmUserAsync(1, "alice", range);
+            var user = await trafficDb.GetSsmUserAsync(1, range);
             await Assert.That(user.Count).IsEqualTo(1);
             await Assert.That(user[0].Counters.DownlinkBytes).IsEqualTo(100UL);
             await Assert.That(user[0].Counters.UplinkBytes).IsEqualTo(20UL);
@@ -358,7 +358,7 @@ public class TrafficDatabaseTests
             var group = await trafficDb.GetSsmGroupAsync("alpha", before);
             await Assert.That(group!.SampleCount).IsEqualTo(1);
             await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(100UL);
-            await Assert.That((await trafficDb.GetSsmUserAsync(1, "alice", before)).Single().Counters.UplinkBytes).IsEqualTo(20UL);
+            await Assert.That((await trafficDb.GetSsmUserAsync(1, before)).Single().Counters.UplinkBytes).IsEqualTo(20UL);
 
             await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00:00", "2026-01-05T12:00:01", out var after)).IsTrue();
             group = await trafficDb.GetSsmGroupAsync("alpha", after);

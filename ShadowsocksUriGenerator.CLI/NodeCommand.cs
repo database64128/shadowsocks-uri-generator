@@ -48,19 +48,19 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Added {nodename} to group {group}.");
                     return 0;
                 case NodeMutationStatus.Conflict:
-                    Console.WriteLine($"Error: A node with the name {nodename} already exists in group {group}.");
-                    return -1;
+                    Console.Error.WriteLine($"Error: A node with the name {nodename} already exists in group {group}.");
+                    return 1;
                 case NodeMutationStatus.GroupNotFound:
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    return -2;
+                    Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                    return 1;
                 case NodeMutationStatus.InvalidInput:
-                    Console.WriteLine($"Error: Invalid port number: {port}.");
-                    return -3;
+                    Console.Error.WriteLine($"Error: Invalid port number: {port}.");
+                    return 1;
                 case NodeMutationStatus.OwnerNotFound:
-                    Console.WriteLine($"Error: The specified owner {owner} is not a user.");
-                    return -4;
+                    Console.Error.WriteLine($"Error: The specified owner {owner} is not a user.");
+                    return 1;
                 default:
-                    return -1;
+                    return 1;
             }
         }
 
@@ -90,16 +90,19 @@ namespace ShadowsocksUriGenerator.CLI
                 case NodeMutationStatus.Success:
                     return 0;
                 case NodeMutationStatus.NodeNotFound:
-                    Console.WriteLine($"Error: Node {nodename} doesn't exist.");
-                    return -1;
+                    Console.Error.WriteLine($"Error: Node {nodename} doesn't exist.");
+                    return 1;
                 case NodeMutationStatus.GroupNotFound:
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    return -2;
+                    Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                    return 1;
+                case NodeMutationStatus.InvalidInput:
+                    Console.Error.WriteLine($"Error: Invalid port number: {port}.");
+                    return 1;
                 case NodeMutationStatus.OwnerNotFound:
-                    Console.WriteLine($"Error: The specified owner {owner} is not a user.");
-                    return -4;
+                    Console.Error.WriteLine($"Error: The specified owner {owner} is not a user.");
+                    return 1;
                 default:
-                    return -1;
+                    return 1;
             }
         }
 
@@ -112,23 +115,23 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Renamed {oldName} to {newName}.");
                     return 0;
                 case NodeMutationStatus.NodeNotFound:
-                    Console.WriteLine($"Error: Node {oldName} doesn't exist.");
-                    return -1;
+                    Console.Error.WriteLine($"Error: Node {oldName} doesn't exist.");
+                    return 1;
                 case NodeMutationStatus.Conflict:
-                    Console.WriteLine($"Error: A node with the same name already exists: {newName}");
-                    return -2;
+                    Console.Error.WriteLine($"Error: A node with the same name already exists: {newName}");
+                    return 1;
                 case NodeMutationStatus.GroupNotFound:
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    return -3;
+                    Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                    return 1;
                 default:
-                    return -1;
+                    return 1;
             }
         }
 
         public static async Task<int> Remove(string group, string[] nodenames, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var results = await new NodeDatabase(store.Options).RemoveAsync(group, nodenames, cancellationToken);
-            int result = 0;
+            bool hasError = false;
             foreach (var mutation in results)
             {
                 switch (mutation.Status)
@@ -137,16 +140,16 @@ namespace ShadowsocksUriGenerator.CLI
                         Console.WriteLine($"Removed {mutation.Name} from {group}.");
                         break;
                     case NodeMutationStatus.NodeNotFound:
-                        Console.WriteLine($"Error: node {mutation.Name} doesn't exist.");
-                        result--;
+                        Console.Error.WriteLine($"Error: node {mutation.Name} doesn't exist.");
+                        hasError = true;
                         break;
                     case NodeMutationStatus.GroupNotFound:
-                        Console.WriteLine($"Error: Group {group} doesn't exist.");
-                        result -= 2;
+                        Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                        hasError = true;
                         break;
                 }
             }
-            return result;
+            return hasError ? 1 : 0;
         }
 
         public static async Task<int> List(string[] groups, bool namesOnly, bool onePerLine, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -267,17 +270,17 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> Activate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (groupExists, missingNodes) = await new NodeDatabase(store.Options).SetActiveDetailedAsync(group, nodenames, allNodes, true, cancellationToken);
-            if (!groupExists)
+            var result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, true, cancellationToken);
+            if (!result.GroupExists)
             {
-                Console.WriteLine($"Error: {group} is not found.");
-                return -2;
+                Console.Error.WriteLine($"Error: {group} is not found.");
+                return 1;
             }
-            if (missingNodes.Count > 0)
+            if (result.MissingNodes.Count > 0)
             {
-                foreach (string missing in missingNodes)
-                    Console.WriteLine($"Error: node {missing} is not found in {group}.");
-                return -missingNodes.Count;
+                foreach (string missing in result.MissingNodes)
+                    Console.Error.WriteLine($"Error: node {missing} is not found in {group}.");
+                return 1;
             }
             Console.WriteLine(allNodes ? $"Successfully activated all nodes in {group}" : $"Successfully activated nodes in {group}.");
             return 0;
@@ -285,17 +288,17 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> Deactivate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var (groupExists, missingNodes) = await new NodeDatabase(store.Options).SetActiveDetailedAsync(group, nodenames, allNodes, false, cancellationToken);
-            if (!groupExists)
+            var result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, false, cancellationToken);
+            if (!result.GroupExists)
             {
-                Console.WriteLine($"Error: {group} is not found.");
-                return -2;
+                Console.Error.WriteLine($"Error: {group} is not found.");
+                return 1;
             }
-            if (missingNodes.Count > 0)
+            if (result.MissingNodes.Count > 0)
             {
-                foreach (string missing in missingNodes)
-                    Console.WriteLine($"Error: node {missing} is not found in {group}.");
-                return -missingNodes.Count;
+                foreach (string missing in result.MissingNodes)
+                    Console.Error.WriteLine($"Error: node {missing} is not found in {group}.");
+                return 1;
             }
             Console.WriteLine(allNodes ? $"Successfully deactivated all nodes in {group}" : $"Successfully deactivated nodes in {group}.");
             return 0;
@@ -367,8 +370,8 @@ namespace ShadowsocksUriGenerator.CLI
         {
             if (!await new NodeDatabase(store.Options).SetOwnerAsync(groups, allGroups, nodenames, allNodes, owner, unsetOwner, cancellationToken))
             {
-                Console.WriteLine($"Error: The specified owner {owner} is not a user.");
-                return -1;
+                Console.Error.WriteLine($"Error: The specified owner {owner} is not a user.");
+                return 1;
             }
             return 0;
         }
