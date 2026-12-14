@@ -96,6 +96,11 @@ namespace ShadowsocksUriGenerator.CLI
         public static async Task<int> JoinGroups(string username, string[] groups, bool allGroups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var admin = new AdminDatabase(store.Options);
+            if (await admin.GetUserAsync(username, cancellationToken) is null)
+            {
+                Console.WriteLine($"User not found: {username}");
+                return -2;
+            }
             if (allGroups)
                 groups = [.. await admin.ListGroupNamesAsync(cancellationToken)];
             int commandResult = 0;
@@ -110,6 +115,10 @@ namespace ShadowsocksUriGenerator.CLI
                     case AdminMutationStatus.Conflict:
                         Console.WriteLine($"The user is already in group {group}.");
                         break;
+                    case AdminMutationStatus.UserNotFound:
+                        Console.WriteLine($"User not found: {username}");
+                        return -2;
+                    case AdminMutationStatus.GroupNotFound:
                     case AdminMutationStatus.NotFound:
                         Console.WriteLine($"Group not found: {group}");
                         commandResult -= 2;
@@ -136,8 +145,13 @@ namespace ShadowsocksUriGenerator.CLI
                         Console.WriteLine($"Error: Group {result.GroupName} is public; users cannot leave it. Switch it to private first.");
                         commandResult--;
                         break;
+                    case AdminMutationStatus.UserNotFound:
                     case AdminMutationStatus.NotFound:
                         Console.WriteLine($"User not found: {username}");
+                        commandResult -= 2;
+                        break;
+                    case AdminMutationStatus.GroupNotFound:
+                        Console.WriteLine($"Group not found: {result.GroupName}");
                         commandResult -= 2;
                         break;
                     case AdminMutationStatus.NotMember:
@@ -216,8 +230,17 @@ namespace ShadowsocksUriGenerator.CLI
                     case AdminMutationStatus.NoCredential:
                         Console.WriteLine($"Warning: user {username} is in group {result.GroupName} but has no associated credential.");
                         break;
+                    case AdminMutationStatus.UserNotFound:
                     case AdminMutationStatus.NotFound:
                         Console.WriteLine($"Error: user {username} doesn't exist.");
+                        commandResult -= 2;
+                        break;
+                    case AdminMutationStatus.GroupNotFound:
+                        Console.WriteLine($"Error: group {result.GroupName} doesn't exist.");
+                        commandResult -= 2;
+                        break;
+                    case AdminMutationStatus.NotMember:
+                        Console.WriteLine($"Error: user {username} is not in group {result.GroupName}.");
                         commandResult--;
                         break;
                 }
@@ -291,14 +314,14 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],
                 SortBy.NameAscending => [.. records.OrderBy(x => x.Group)],
                 SortBy.NameDescending => [.. records.OrderByDescending(x => x.Group)],
-                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.TotalBytes)],
-                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.TotalBytes)],
+                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.CombinedBytes)],
+                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.CombinedBytes)],
                 SortBy.DataRemainingAscending => [.. records.OrderBy(x => x.BytesRemaining)],
                 SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
                 _ => records,
             };
 
-            ulong rangeTotal = records.Aggregate(0UL, (total, record) => total + record.TotalBytes);
+            ulong rangeTotal = records.Aggregate(0UL, (total, record) => total + record.CombinedBytes);
             ulong rangeDownload = records.Aggregate(0UL, (total, record) => total + record.Traffic.DownlinkBytes);
             ulong rangeUpload = records.Aggregate(0UL, (total, record) => total + record.Traffic.UplinkBytes);
             ulong outlineBytes = records.Aggregate(0UL, (total, record) => total + record.OutlineBytes);
@@ -319,7 +342,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 0;
             var rows = records.Select(record => (
                 record.Group,
-                Total: InteractionHelper.HumanReadableDataString1024(record.TotalBytes),
+                Total: InteractionHelper.HumanReadableDataString1024(record.CombinedBytes),
                 Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
                 Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
                 Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
@@ -409,11 +432,11 @@ namespace ShadowsocksUriGenerator.CLI
             int commandResult = 0;
             foreach (string username in usernames)
             {
-                var user = await admin.SetUserDataLimitAsync(username, global, perGroup, groups, cancellationToken);
+                var (user, missingGroups, notMemberGroups) = await admin.SetUserDataLimitDetailedAsync(username, global, perGroup, groups, cancellationToken);
                 if (user is null)
                 {
                     Console.WriteLine($"Error: user {username} doesn't exist.");
-                    commandResult--;
+                    commandResult -= 2;
                     continue;
                 }
                 if (global is not null)
@@ -423,8 +446,27 @@ namespace ShadowsocksUriGenerator.CLI
                     if (groups.Length == 0)
                         Console.WriteLine($"Per-group data limit set on {username}.");
                     else
-                        foreach (string group in groups)
-                            Console.WriteLine($"Custom data limit set on {username} in {group}.");
+                    {
+                        var missingSet = missingGroups.ToHashSet(StringComparer.Ordinal);
+                        var notMemberSet = notMemberGroups.ToHashSet(StringComparer.Ordinal);
+                        foreach (string group in groups.Distinct(StringComparer.Ordinal))
+                        {
+                            if (missingSet.Contains(group))
+                            {
+                                Console.WriteLine($"Error: group {group} doesn't exist.");
+                                commandResult -= 2;
+                            }
+                            else if (notMemberSet.Contains(group))
+                            {
+                                Console.WriteLine($"Error: user {username} is not in group {group}.");
+                                commandResult -= 2;
+                            }
+                            else
+                            {
+                                Console.WriteLine($"Custom data limit set on {username} in {group}.");
+                            }
+                        }
+                    }
                 }
             }
             return commandResult;
@@ -438,10 +480,10 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ManageGroupOwnership(string username, bool own, string[] groups, bool allGroups, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var messages = await new AdminDatabase(store.Options).SetGroupOwnershipAsync(username, own, groups, allGroups, force, cancellationToken);
+            var (messages, exitCode) = await new AdminDatabase(store.Options).SetGroupOwnershipDetailedAsync(username, own, groups, allGroups, force, cancellationToken);
             foreach (string message in messages)
                 Console.WriteLine(message);
-            return 0;
+            return exitCode;
         }
 
         public static Task<int> OwnNodes(string username, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default) =>
@@ -452,10 +494,10 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ManageNodeOwnership(string username, bool own, string[] groups, bool allGroups, string[] nodenames, bool allNodes, bool force, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var messages = await new AdminDatabase(store.Options).SetNodeOwnershipAsync(username, own, groups, allGroups, nodenames, allNodes, force, cancellationToken);
+            var (messages, exitCode) = await new AdminDatabase(store.Options).SetNodeOwnershipDetailedAsync(username, own, groups, allGroups, nodenames, allNodes, force, cancellationToken);
             foreach (string message in messages)
                 Console.WriteLine(message);
-            return 0;
+            return exitCode;
         }
 
         public static async Task<int> ListOwnedGroups(string username, StorageDatabase store, CancellationToken cancellationToken = default)

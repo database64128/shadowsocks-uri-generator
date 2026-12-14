@@ -1,4 +1,5 @@
 using ShadowsocksUriGenerator.Outline;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.SSMv1;
 using System.Buffers.Text;
 using System.Security.Cryptography;
@@ -21,6 +22,18 @@ internal sealed class LegacyUsersDocument
     {
         if (Version is < 0 or > 4)
             throw new InvalidDataException($"Unsupported users version {Version}; supported versions are 0 through 4.");
+        if (Users is null)
+            throw new InvalidDataException("Users.json is missing the Users object.");
+        foreach (var (userName, user) in Users)
+        {
+            if (user is null)
+                throw new InvalidDataException($"Users.json user \"{userName}\" is null.");
+            if (user.Memberships is null)
+                throw new InvalidDataException($"Users.json user \"{userName}\" has null Memberships.");
+            foreach (var (groupName, membership) in user.Memberships)
+                if (membership is null)
+                    throw new InvalidDataException($"Users.json user \"{userName}\" membership \"{groupName}\" is null.");
+        }
         if (Version <= 2)
         {
             foreach (var user in Users.Values)
@@ -92,6 +105,7 @@ internal sealed class LegacyUsersDocument
 
     public void ResolveOwnerReferences(LegacyNodesDocument nodes)
     {
+        var validUserIds = Users.Values.Select(x => x.Id).ToHashSet();
         foreach (var (groupName, group) in nodes.Groups)
         {
             if (group.OwnerUuid is { } groupSecret)
@@ -99,11 +113,19 @@ internal sealed class LegacyUsersDocument
                 group.OwnerId = ResolveUserId(groupSecret, $"Nodes.json group \"{groupName}\" owner reference");
                 group.OwnerUuid = null;
             }
+            else if (group.OwnerId is int groupOwnerId && !validUserIds.Contains(groupOwnerId))
+            {
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" owner ID {groupOwnerId}: no matching user in Users.json.");
+            }
             foreach (var (nodeName, node) in group.Nodes)
                 if (node.OwnerUuid is { } nodeSecret)
                 {
                     node.OwnerId = ResolveUserId(nodeSecret, $"Nodes.json group \"{groupName}\" node \"{nodeName}\" owner reference");
                     node.OwnerUuid = null;
+                }
+                else if (node.OwnerId is int nodeOwnerId && !validUserIds.Contains(nodeOwnerId))
+                {
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" node \"{nodeName}\" owner ID {nodeOwnerId}: no matching user in Users.json.");
                 }
         }
     }
@@ -147,25 +169,74 @@ internal sealed class LegacyNodesDocument
     {
         if (Version is < 0 or > 2)
             throw new InvalidDataException($"Unsupported nodes version {Version}; supported versions are 0 through 2.");
-        if (Version <= 1)
+        if (Groups is null)
+            throw new InvalidDataException("Nodes.json is missing the Groups object.");
+        foreach (var (groupName, group) in Groups)
         {
-            foreach (var node in Groups.Values.SelectMany(x => x.Nodes.Values))
+            if (group is null)
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" is null.");
+            if (group.Nodes is null)
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null Nodes.");
+            if (group.OutlineApiKey is { } outlineKey &&
+                (outlineKey.ApiUrl is null || !outlineKey.ApiUrl.IsAbsoluteUri || (outlineKey.ApiUrl.Scheme != Uri.UriSchemeHttp && outlineKey.ApiUrl.Scheme != Uri.UriSchemeHttps)))
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" has a missing or invalid OutlineApiKey.ApiUrl.");
+            if (group.OutlineAccessKeys is { } keys && keys.Any(x => x is null))
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" has a null entry in OutlineAccessKeys.");
+            if (group.OutlineDataUsage is { } usage && usage.BytesTransferredByUserId is null)
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null OutlineDataUsage.BytesTransferredByUserId.");
+            if (group.SSMv1Server is { } ssm)
             {
-                if (string.IsNullOrEmpty(node.Uuid))
-                    node.Uuid = Guid.CreateVersion7().ToString();
-                if (string.IsNullOrEmpty(node.Plugin))
-                    node.Plugin = null;
-                if (string.IsNullOrEmpty(node.PluginOpts))
-                    node.PluginOpts = null;
+                if (ssm.BaseUri is null || !ssm.BaseUri.IsAbsoluteUri || (ssm.BaseUri.Scheme != Uri.UriSchemeHttp && ssm.BaseUri.Scheme != Uri.UriSchemeHttps))
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" has a missing or invalid SSMv1Server.BaseUri.");
+                if (ssm.CurrentStats is null)
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null SSMv1Server.CurrentStats.");
+                ValidateSsmStats(groupName, "CurrentStats", ssm.CurrentStats);
+                if (ssm.HistoricalStats is null)
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null SSMv1Server.HistoricalStats.");
+                foreach (var stats in ssm.HistoricalStats)
+                {
+                    if (stats is null)
+                        throw new InvalidDataException($"Nodes.json group \"{groupName}\" has a null entry in SSMv1Server.HistoricalStats.");
+                    ValidateSsmStats(groupName, "HistoricalStats", stats);
+                }
+            }
+            foreach (var (nodeName, node) in group.Nodes)
+            {
+                if (node is null)
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" node \"{nodeName}\" is null.");
+                if (node.Tags is null)
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" node \"{nodeName}\" has null Tags.");
+                if (node.IdentityPSKs is null)
+                    throw new InvalidDataException($"Nodes.json group \"{groupName}\" node \"{nodeName}\" has null IdentityPSKs.");
+                if (Version <= 1)
+                {
+                    if (string.IsNullOrEmpty(node.Uuid))
+                        node.Uuid = Guid.CreateVersion7().ToString();
+                    if (string.IsNullOrEmpty(node.Plugin))
+                        node.Plugin = null;
+                    if (string.IsNullOrEmpty(node.PluginOpts))
+                        node.PluginOpts = null;
+                }
             }
         }
+    }
+
+    private static void ValidateSsmStats(string groupName, string field, LegacySsmStats stats)
+    {
+        if (stats.GroupStats is null)
+            throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null SSMv1Server.{field}.GroupStats.");
+        if (stats.UserStats is null)
+            throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null SSMv1Server.{field}.UserStats.");
+        foreach (var (userName, userStats) in stats.UserStats)
+            if (userStats is null)
+                throw new InvalidDataException($"Nodes.json group \"{groupName}\" has null SSMv1Server.{field}.UserStats[\"{userName}\"].");
     }
 }
 
 internal sealed class LegacyGroupDocument
 {
     public OutlineApiKey? OutlineApiKey { get; set; }
-    public OutlineServerInfo? OutlineServerInfo { get; set; }
+    public LegacyOutlineServerInfo? OutlineServerInfo { get; set; }
     public List<OutlineAccessKey>? OutlineAccessKeys { get; set; }
     public OutlineDataUsage? OutlineDataUsage { get; set; }
     public ulong DataLimitInBytes { get; set; }
@@ -178,6 +249,21 @@ internal sealed class LegacyGroupDocument
 
     [JsonPropertyName("Nodes")]
     public Dictionary<string, LegacyNodeDocument> Nodes { get; set; } = [];
+}
+
+internal sealed class LegacyOutlineServerInfo
+{
+    public string Name { get; set; } = "";
+    public string? ServerId { get; set; }
+    public bool MetricsEnabled { get; set; }
+
+    [JsonConverter(typeof(DateTimeOffsetUnixTimeMillisecondsConverter))]
+    public DateTimeOffset CreatedTimestampMs { get; set; } = DateTimeOffset.UtcNow;
+
+    public string Version { get; set; } = "";
+    public OutlineDataLimit? AccessKeyDataLimit { get; set; }
+    public int PortForNewAccessKeys { get; set; }
+    public string HostnameForAccessKeys { get; set; } = "";
 }
 
 internal sealed class LegacyNodeDocument
@@ -198,8 +284,8 @@ internal sealed class LegacyNodeDocument
 
 internal sealed class LegacySsmServer
 {
-    public Uri BaseUri { get; set; } = null!;
-    public string ServerMethod { get; set; } = "";
+    public Uri? BaseUri { get; set; }
+    public string ServerMethod { get; set; } = ShadowsocksMethods.DefaultSsmv1ServerMethod;
     public SSMv1ServerInfo? ServerInfo { get; set; }
     public Queue<LegacySsmStats> HistoricalStats { get; set; } = [];
     public LegacySsmStats CurrentStats { get; set; } = new();
@@ -233,5 +319,7 @@ internal sealed class LegacyBotConfigDocument
     {
         if (Version < 0 || Version > DefaultVersion)
             throw new InvalidDataException($"Unsupported TelegramBotConfig.json version {Version}.");
+        if (ChatAssociations is null)
+            throw new InvalidDataException("TelegramBotConfig.json has null ChatAssociations.");
     }
 }

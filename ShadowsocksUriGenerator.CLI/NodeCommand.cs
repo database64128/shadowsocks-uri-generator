@@ -57,7 +57,7 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Error: Invalid port number: {port}.");
                     return -3;
                 case NodeMutationStatus.OwnerNotFound:
-                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
+                    Console.WriteLine($"Error: The specified owner {owner} is not a user.");
                     return -4;
                 default:
                     return -1;
@@ -96,8 +96,8 @@ namespace ShadowsocksUriGenerator.CLI
                     Console.WriteLine($"Error: Group {group} doesn't exist.");
                     return -2;
                 case NodeMutationStatus.OwnerNotFound:
-                    Console.WriteLine($"Warning: The specified owner {owner} is not a user. Skipping.");
-                    return 0;
+                    Console.WriteLine($"Error: The specified owner {owner} is not a user.");
+                    return -4;
                 default:
                     return -1;
             }
@@ -267,26 +267,38 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> Activate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            int result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, true, cancellationToken);
-            if (result == -2)
+            var (groupExists, missingNodes) = await new NodeDatabase(store.Options).SetActiveDetailedAsync(group, nodenames, allNodes, true, cancellationToken);
+            if (!groupExists)
+            {
                 Console.WriteLine($"Error: {group} is not found.");
-            else if (result == -1)
-                Console.WriteLine($"Error: node is not found in {group}.");
-            else
-                Console.WriteLine(allNodes ? $"Successfully activated all nodes in {group}" : $"Successfully activated nodes in {group}.");
-            return result;
+                return -2;
+            }
+            if (missingNodes.Count > 0)
+            {
+                foreach (string missing in missingNodes)
+                    Console.WriteLine($"Error: node {missing} is not found in {group}.");
+                return -missingNodes.Count;
+            }
+            Console.WriteLine(allNodes ? $"Successfully activated all nodes in {group}" : $"Successfully activated nodes in {group}.");
+            return 0;
         }
 
         public static async Task<int> Deactivate(string group, string[] nodenames, bool allNodes, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            int result = await new NodeDatabase(store.Options).SetActiveAsync(group, nodenames, allNodes, false, cancellationToken);
-            if (result == -2)
+            var (groupExists, missingNodes) = await new NodeDatabase(store.Options).SetActiveDetailedAsync(group, nodenames, allNodes, false, cancellationToken);
+            if (!groupExists)
+            {
                 Console.WriteLine($"Error: {group} is not found.");
-            else if (result == -1)
-                Console.WriteLine($"Error: node is not found in {group}.");
-            else
-                Console.WriteLine(allNodes ? $"Successfully deactivated all nodes in {group}" : $"Successfully deactivated nodes in {group}.");
-            return result;
+                return -2;
+            }
+            if (missingNodes.Count > 0)
+            {
+                foreach (string missing in missingNodes)
+                    Console.WriteLine($"Error: node {missing} is not found in {group}.");
+                return -missingNodes.Count;
+            }
+            Console.WriteLine(allNodes ? $"Successfully deactivated all nodes in {group}" : $"Successfully deactivated nodes in {group}.");
+            return 0;
         }
 
         public static Task<int> AddTags(
@@ -353,7 +365,11 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            await new NodeDatabase(store.Options).SetOwnerAsync(groups, allGroups, nodenames, allNodes, owner, unsetOwner, cancellationToken);
+            if (!await new NodeDatabase(store.Options).SetOwnerAsync(groups, allGroups, nodenames, allNodes, owner, unsetOwner, cancellationToken))
+            {
+                Console.WriteLine($"Error: The specified owner {owner} is not a user.");
+                return -1;
+            }
             return 0;
         }
 

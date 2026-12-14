@@ -41,7 +41,7 @@ namespace ShadowsocksUriGenerator.CLI
 
             var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
             ulong totalBytesUsed = groups.Aggregate(0UL, (sum, x) => sum + x.BytesUsed);
-            ulong totalBytesRemaining = groups.Any(x => x.BytesRemaining != 0UL)
+            ulong totalBytesRemaining = groupUsage.Count > 0 && groupUsage.All(x => x.DataLimitInBytes > 0UL)
                 ? groups.Aggregate(0UL, (sum, x) => sum + x.BytesRemaining)
                 : 0UL;
 

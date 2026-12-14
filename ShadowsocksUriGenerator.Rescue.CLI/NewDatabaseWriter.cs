@@ -1,5 +1,6 @@
 ﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;
@@ -147,11 +148,11 @@ internal static class NewDatabaseWriter
             IsPublic = group.IsPublic,
             DataLimitInBytes = group.DataLimitInBytes,
             PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
-            OutlineApiUrl = group.OutlineApiKey?.ApiUrl.ToString(),
+            OutlineApiUrl = group.OutlineApiKey?.ApiUrl.OriginalString,
             OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
             HasOutlineServerInfo = info is not null,
             OutlineName = info?.Name,
-            OutlineServerId = info?.ServerId,
+            OutlineServerId = info is not null && Guid.TryParse(info.ServerId, out var serverId) && serverId != Guid.Empty ? serverId : null,
             OutlineMetricsEnabled = info?.MetricsEnabled ?? false,
             OutlineCreatedTimestamp = info?.CreatedTimestampMs ?? default,
             OutlineVersion = info?.Version,
@@ -160,10 +161,14 @@ internal static class NewDatabaseWriter
             OutlineHostnameForAccessKeys = info?.HostnameForAccessKeys,
             HasOutlineAccessKeys = group.OutlineAccessKeys is not null,
             HasOutlineDataUsage = group.OutlineDataUsage is not null,
-            SsmBaseUri = ssm?.BaseUri.ToString(),
+            SsmBaseUri = ssm?.BaseUri?.OriginalString,
             // Every SSMv1 server configured in the legacy JSON storage predates the owner endpoint policy.
             SsmEndpointExempt = ssm is not null,
-            SsmServerMethod = ssm?.ServerMethod,
+            SsmServerMethod = ssm is null
+                ? null
+                : string.IsNullOrWhiteSpace(ssm.ServerMethod)
+                    ? ShadowsocksMethods.DefaultSsmv1ServerMethod
+                    : ssm.ServerMethod,
             SsmServerName = ssm?.ServerInfo?.Server,
             SsmApiVersion = ssm?.ServerInfo?.ApiVersion,
         };

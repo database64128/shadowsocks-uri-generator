@@ -89,6 +89,11 @@ internal static class TrafficCommand
             Console.WriteLine("Error: both --from and --to are required for deleting traffic samples.");
             return -1;
         }
+        if (await new GroupDatabase(store.Options).GetAsync(group, cancellationToken) is null)
+        {
+            Console.WriteLine($"Error: group {group} doesn't exist.");
+            return -2;
+        }
         int removed = await new TrafficDatabase(store.Options).DeleteSsmGroupRangeAsync(group, range, cancellationToken);
         Console.WriteLine($"Deleted {removed} traffic sample(s) for group {group} in {range.Describe()}.");
         return 0;

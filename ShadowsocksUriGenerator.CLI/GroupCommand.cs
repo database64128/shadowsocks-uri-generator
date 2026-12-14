@@ -30,6 +30,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine("Error: Group type must be public or private.");
                 return -1;
             }
+            if (ssmv1ServerMethod is not null && ssmv1BaseUri is null)
+            {
+                Console.WriteLine("Error: --ssmv1-server-method requires --ssmv1-base-uri.");
+                return -1;
+            }
             if (!string.IsNullOrEmpty(owner))
             {
                 if (await new AdminDatabase(store.Options).GetUserAsync(owner, cancellationToken) is null)
@@ -74,36 +79,51 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine("Error: Group type must be public or private.");
                 return -1;
             }
+            if (ssmv1ServerMethod is not null && ssmv1BaseUri is null)
+            {
+                Console.WriteLine("Error: --ssmv1-server-method requires --ssmv1-base-uri.");
+                return -1;
+            }
             var admin = new AdminDatabase(store.Options);
             if (!string.IsNullOrEmpty(owner) && await admin.GetUserAsync(owner, cancellationToken) is null)
             {
                 Console.WriteLine($"Error: The specified owner {owner} is not a user.");
                 return -1;
             }
-            int result = await new GroupDatabase(store.Options).EditAsync(groups, owner, isPublic, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, cancellationToken);
-            foreach (string group in groups)
+            var results = await new GroupDatabase(store.Options).EditDetailedAsync(groups, owner, isPublic, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSSMv1BaseUri, cancellationToken);
+            int exitCode = 0;
+            foreach (var item in results)
             {
-                if (result == -1)
-                    break;
-                if (result <= -2)
+                switch (item.Status)
                 {
-                    Console.WriteLine($"Error: Group {group} doesn't exist.");
-                    break;
+                    case GroupEditStatus.OwnerNotFound:
+                        Console.WriteLine($"Error: The specified owner {item.Name} is not a user.");
+                        return -1;
+                    case GroupEditStatus.GroupNotFound:
+                        Console.WriteLine($"Error: Group {item.Name} doesn't exist.");
+                        exitCode -= 2;
+                        break;
+                    case GroupEditStatus.MissingSsmv1BaseUri:
+                        Console.WriteLine($"Error: Group {item.Name} has no SSMv1 base URI configured.");
+                        exitCode--;
+                        break;
+                    case GroupEditStatus.Success:
+                        if (!string.IsNullOrEmpty(owner))
+                            Console.WriteLine($"Set user {owner} as owner of group {item.Name}.");
+                        if (isPublic is bool value)
+                            Console.WriteLine($"Set group {item.Name} to {(value ? "public" : "private")}.");
+                        if (ssmv1BaseUri is not null)
+                            Console.WriteLine($"Set SSMv1 base URI of group {item.Name} to {ssmv1BaseUri.OriginalString}.");
+                        if (ssmv1ServerMethod is not null)
+                            Console.WriteLine($"Set SSMv1 server method of group {item.Name} to {ssmv1ServerMethod}.");
+                        if (unsetOwner)
+                            Console.WriteLine($"Unset owner of group {item.Name}.");
+                        if (unsetSSMv1BaseUri)
+                            Console.WriteLine($"Unset SSMv1 base URI of group {item.Name}.");
+                        break;
                 }
-                if (!string.IsNullOrEmpty(owner))
-                    Console.WriteLine($"Set user {owner} as owner of group {group}.");
-                if (isPublic is bool value)
-                    Console.WriteLine($"Set group {group} to {(value ? "public" : "private")}.");
-                if (ssmv1BaseUri is not null)
-                    Console.WriteLine($"Set SSMv1 base URI of group {group} to {ssmv1BaseUri.OriginalString}.");
-                if (ssmv1ServerMethod is not null)
-                    Console.WriteLine($"Set SSMv1 server method of group {group} to {ssmv1ServerMethod}.");
-                if (unsetOwner)
-                    Console.WriteLine($"Unset owner of group {group}.");
-                if (unsetSSMv1BaseUri)
-                    Console.WriteLine($"Unset SSMv1 base URI of group {group}.");
             }
-            return result;
+            return exitCode;
         }
 
         public static async Task<int> Rename(string oldName, string newName, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -223,20 +243,35 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> AddUsers(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            int result = await new GroupDatabase(store.Options).AddMembersAsync(group, usernames, allUsers, cancellationToken);
-            if (result == -2)
+            var result = await new GroupDatabase(store.Options).AddMembersDetailedAsync(group, usernames, allUsers, cancellationToken);
+            if (result.Status == GroupMembershipBatchStatus.GroupNotFound)
+            {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
-            return result;
+                return -2;
+            }
+            foreach (string missing in result.MissingUsers)
+                Console.WriteLine($"Error: User {missing} doesn't exist.");
+            return -result.MissingUsers.Count;
         }
 
         public static async Task<int> RemoveUsers(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            int result = await new GroupDatabase(store.Options).RemoveMembersAsync(group, usernames, allUsers, cancellationToken);
-            if (result == -2)
+            var result = await new GroupDatabase(store.Options).RemoveMembersDetailedAsync(group, usernames, allUsers, cancellationToken);
+            if (result.Status == GroupMembershipBatchStatus.GroupNotFound)
+            {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
-            else if (result == -1)
+                return -2;
+            }
+            if (result.Status == GroupMembershipBatchStatus.PublicGroup)
+            {
                 Console.WriteLine($"Error: Group {group} is public. Switch it to private before removing members.");
-            return result;
+                return -1;
+            }
+            foreach (string missing in result.MissingUsers)
+                Console.WriteLine($"Error: User {missing} doesn't exist.");
+            foreach (string notMember in result.NotMembers)
+                Console.WriteLine($"Warning: User {notMember} is not in group {group}.");
+            return -result.MissingUsers.Count;
         }
 
         public static async Task<int> ListUsers(string group, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -291,8 +326,8 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            int result = await new GroupDatabase(store.Options).SetCredentialAsync(group, method, password, usernames, allUsers, generate: false, overwrite: false, cancellationToken);
-            return PrintCredentialAddResult(group, result, allUsers ? [] : usernames);
+            var result = await new GroupDatabase(store.Options).SetCredentialDetailedAsync(group, method, password, usernames, allUsers, generate: false, overwrite: false, cancellationToken);
+            return PrintCredentialAddResult(group, result);
         }
 
         public static async Task<int> GenerateCredentials(
@@ -304,28 +339,72 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
-            int result = await new GroupDatabase(store.Options).SetCredentialAsync(group, method, "", usernames, allUsers, generate: true, overwriteExisting, cancellationToken);
-            return PrintCredentialAddResult(group, result, allUsers ? [] : usernames);
+            var result = await new GroupDatabase(store.Options).SetCredentialDetailedAsync(group, method, "", usernames, allUsers, generate: true, overwriteExisting, cancellationToken);
+            return PrintCredentialAddResult(group, result);
         }
 
-        public static Task<int> RemoveCredentials(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default) =>
-            new GroupDatabase(store.Options).RemoveCredentialsAsync(group, usernames, allUsers, cancellationToken);
-
-        private static int PrintCredentialAddResult(string group, int result, string[] users)
+        public static async Task<int> RemoveCredentials(string group, string[] usernames, bool allUsers, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            if (result == -2)
+            var result = await new GroupDatabase(store.Options).RemoveCredentialsDetailedAsync(group, usernames, allUsers, cancellationToken);
+            if (result.Status == GroupCredentialBatchStatus.GroupNotFound)
             {
                 Console.WriteLine($"Error: Group {group} doesn't exist.");
                 return -2;
             }
-            if (users.Length == 0)
+            int exitCode = 0;
+            foreach (var item in result.Users)
             {
-                Console.WriteLine($"Applied credential to group {group}.");
-                return result;
+                switch (item.Status)
+                {
+                    case GroupCredentialUserStatus.Applied:
+                        Console.WriteLine($"Removed credential of {group} from {item.UserName}.");
+                        break;
+                    case GroupCredentialUserStatus.NoCredential:
+                        Console.WriteLine($"Warning: User {item.UserName} is in group {group} but has no associated credential.");
+                        break;
+                    case GroupCredentialUserStatus.UserNotFound:
+                        Console.WriteLine($"Error: User {item.UserName} doesn't exist.");
+                        exitCode--;
+                        break;
+                    case GroupCredentialUserStatus.NotMember:
+                        Console.WriteLine($"Error: User {item.UserName} is not in group {group}.");
+                        exitCode--;
+                        break;
+                }
             }
-            foreach (string user in users)
-                Console.WriteLine($"Applied credential to {user} in {group}.");
-            return result;
+            return exitCode;
+        }
+
+        private static int PrintCredentialAddResult(string group, GroupCredentialBatchResult batch)
+        {
+            if (batch.Status == GroupCredentialBatchStatus.InvalidInput)
+            {
+                Console.WriteLine("Error: The provided credential is invalid.");
+                return -1;
+            }
+            if (batch.Status == GroupCredentialBatchStatus.GroupNotFound)
+            {
+                Console.WriteLine($"Error: Group {group} doesn't exist.");
+                return -2;
+            }
+            int exitCode = 0;
+            foreach (var item in batch.Users)
+            {
+                switch (item.Status)
+                {
+                    case GroupCredentialUserStatus.Applied:
+                        Console.WriteLine($"Applied credential to {item.UserName} in {group}.");
+                        break;
+                    case GroupCredentialUserStatus.AlreadyExistsSkipped:
+                        Console.WriteLine($"Warning: User {item.UserName} already has a credential in {group}. Skipping.");
+                        break;
+                    case GroupCredentialUserStatus.UserNotFound:
+                        Console.WriteLine($"Error: User {item.UserName} doesn't exist.");
+                        exitCode--;
+                        break;
+                }
+            }
+            return exitCode;
         }
 
         public static async Task<int> GetDataUsage(string group, SortBy? sortBy, string? from, string? to, StorageDatabase store, CancellationToken cancellationToken = default)
@@ -351,15 +430,15 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],
                 SortBy.NameAscending => [.. records.OrderBy(x => x.UserName)],
                 SortBy.NameDescending => [.. records.OrderByDescending(x => x.UserName)],
-                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.TotalBytes)],
-                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.TotalBytes)],
+                SortBy.DataUsedAscending => [.. records.OrderBy(x => x.CombinedBytes)],
+                SortBy.DataUsedDescending => [.. records.OrderByDescending(x => x.CombinedBytes)],
                 SortBy.DataRemainingAscending => [.. records.OrderBy(x => x.BytesRemaining)],
                 SortBy.DataRemainingDescending => [.. records.OrderByDescending(x => x.BytesRemaining)],
                 _ => records,
             };
             Console.WriteLine($"{"Group",-18}{group}");
             Console.WriteLine($"{"Range",-18}{range.Describe()}");
-            Console.WriteLine($"{"Total",-18}{InteractionHelper.HumanReadableDataString1024(usage.TotalBytes)}");
+            Console.WriteLine($"{"Total",-18}{InteractionHelper.HumanReadableDataString1024(usage.CombinedBytes)}");
             Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.DownlinkBytes)}");
             Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(usage.Traffic.UplinkBytes)}");
             if (usage.OutlineBytes != 0UL)
@@ -373,7 +452,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 0;
             var rows = records.Select(record => (
                 record.UserName,
-                Total: InteractionHelper.HumanReadableDataString1024(record.TotalBytes),
+                Total: InteractionHelper.HumanReadableDataString1024(record.CombinedBytes),
                 Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
                 Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
                 Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
@@ -411,7 +490,8 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> GetDataLimit(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var g = await new GroupDatabase(store.Options).GetAsync(group, cancellationToken);
+            var groupDb = new GroupDatabase(store.Options);
+            var g = await groupDb.GetAsync(group, cancellationToken);
             if (g is null)
             {
                 Console.WriteLine($"Error: group {group} doesn't exist.");
@@ -422,6 +502,22 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.DataLimitInBytes)}");
             if (g.PerUserDataLimitInBytes != 0UL)
                 Console.WriteLine($"{"Per-user data limit",-24}{InteractionHelper.HumanReadableDataString1024(g.PerUserDataLimitInBytes)}");
+            var customLimits = await groupDb.GetCustomDataLimitsAsync(group, cancellationToken);
+            if (customLimits.Count == 0)
+                return 0;
+            var rows = customLimits.Select(x => (
+                x.UserName,
+                Limit: InteractionHelper.HumanReadableDataString1024(x.DataLimitInBytes))).ToArray();
+            int[] widths = [
+                ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.UserName)),
+                ConsoleHelper.MeasureTableColumn("Custom Data Limit", rows.Select(x => x.Limit)),
+            ];
+            Console.Out.WriteTableBorder(widths);
+            Console.Out.WriteTableRow(widths, ["User", "Custom Data Limit"]);
+            Console.Out.WriteTableBorder(widths);
+            foreach (var (UserName, Limit) in rows)
+                Console.Out.WriteTableRow(widths, [UserName, Limit]);
+            Console.Out.WriteTableBorder(widths);
             return 0;
         }
 
@@ -440,14 +536,47 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Custom user targets must be used with per-user limits.");
         };
 
-        public static Task<int> SetDataLimit(
+        public static async Task<int> SetDataLimit(
             string[] groups,
             ulong? global,
             ulong? perUser,
             string[] usernames,
             StorageDatabase store,
-            CancellationToken cancellationToken = default) =>
-            new GroupDatabase(store.Options).SetDataLimitAsync(groups, global, perUser, usernames, cancellationToken);
+            CancellationToken cancellationToken = default)
+        {
+            var results = await new GroupDatabase(store.Options).SetDataLimitDetailedAsync(groups, global, perUser, usernames, cancellationToken);
+            int exitCode = 0;
+            foreach (var item in results)
+            {
+                switch (item.Status)
+                {
+                    case GroupDataLimitTargetStatus.GroupNotFound:
+                        Console.WriteLine($"Error: Group {item.GroupName} doesn't exist.");
+                        exitCode -= 2;
+                        break;
+                    case GroupDataLimitTargetStatus.UserNotFound:
+                        Console.WriteLine($"Error: User {item.UserName} doesn't exist.");
+                        exitCode -= 2;
+                        break;
+                    case GroupDataLimitTargetStatus.NotMember:
+                        Console.WriteLine($"Error: User {item.UserName} is not in group {item.GroupName}.");
+                        exitCode -= 2;
+                        break;
+                    case GroupDataLimitTargetStatus.Success:
+                        if (item.UserName is not null)
+                            Console.WriteLine($"Custom data limit set on {item.UserName} in {item.GroupName}.");
+                        else
+                        {
+                            if (global is not null)
+                                Console.WriteLine($"Global data limit set on {item.GroupName}.");
+                            if (perUser is not null)
+                                Console.WriteLine($"Per-user data limit set on {item.GroupName}.");
+                        }
+                        break;
+                }
+            }
+            return exitCode;
+        }
 
         public static Task<int> PullAsync(ReadOnlyMemory<string> groupNames, StorageDatabase store, CancellationToken cancellationToken = default) =>
             SyncGroupsAsync(groupNames, store, pull: true, cancellationToken);

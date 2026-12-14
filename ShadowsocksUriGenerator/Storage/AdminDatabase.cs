@@ -30,6 +30,8 @@ public enum AdminMutationStatus
 {
     Success,
     NotFound,
+    UserNotFound,
+    GroupNotFound,
     Conflict,
     NotMember,
     NoCredential,
@@ -243,10 +245,10 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == userName, cancellationToken))
-            return new(userName, groupName, AdminMutationStatus.NotFound, false);
+            return new(userName, groupName, AdminMutationStatus.UserNotFound, false);
         int? groupId = await GroupIds.ResolveAsync(db, groupName, cancellationToken);
         if (groupId is null)
-            return new(userName, groupName, AdminMutationStatus.NotFound, false);
+            return new(userName, groupName, AdminMutationStatus.GroupNotFound, false);
         if (await db.Memberships.AnyAsync(x => x.UserName == userName && x.GroupId == groupId, cancellationToken))
             return new(userName, groupName, AdminMutationStatus.Conflict, false);
         db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = groupId.Value });
@@ -261,7 +263,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == userName, cancellationToken))
-            return [new(userName, "*", AdminMutationStatus.NotFound, false)];
+            return [new(userName, "*", AdminMutationStatus.UserNotFound, false)];
 
         var query = db.Memberships.Where(x => x.UserName == userName);
         int[] requestedIds = [];
@@ -296,7 +298,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             {
                 var (Name, Id, IsPublic) = requestedGroups.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
                 return Name is null
-                    ? new AdminMembershipMutation(userName, name, AdminMutationStatus.NotFound, false)
+                    ? new AdminMembershipMutation(userName, name, AdminMutationStatus.GroupNotFound, false)
                     : new AdminMembershipMutation(
                         userName,
                         name,
@@ -319,7 +321,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         {
             var (Name, Id, IsPublic) = requestedGroups.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
             if (Name is null)
-                return new AdminMembershipMutation(userName, name, AdminMutationStatus.NotFound, false);
+                return new AdminMembershipMutation(userName, name, AdminMutationStatus.GroupNotFound, false);
             if (IsPublic)
                 return new AdminMembershipMutation(userName, name, AdminMutationStatus.PublicGroup, false);
             bool removed = memberships.Any(x => x.GroupId == Id);
@@ -361,39 +363,65 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var query = db.Memberships.Where(x => x.UserName == userName);
-        var groupNamesById = new Dictionary<int, string>();
-        if (!allGroups)
-        {
-            int[] groupIds = await db.Groups.AsNoTracking()
-                .Where(x => groups.Contains(x.Name))
-                .Select(x => x.Id)
-                .ToArrayAsync(cancellationToken);
-            query = query.Where(x => groupIds.Contains(x.GroupId));
-        }
-        var memberships = await query.ToArrayAsync(cancellationToken);
-        if (memberships.Length != 0)
-        {
-            int[] membershipGroupIds = [.. memberships.Select(m => m.GroupId).Distinct()];
-            groupNamesById = await db.Groups.AsNoTracking()
-                .Where(x => membershipGroupIds.Contains(x.Id))
-                .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
-        }
+        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == userName, cancellationToken))
+            return [new(userName, "*", AdminMutationStatus.UserNotFound, false)];
         var results = new List<AdminMembershipMutation>();
-        foreach (var membership in memberships)
-        {
-            string name = groupNamesById.GetValueOrDefault(membership.GroupId) ?? "";
-            if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
-            {
-                results.Add(new(userName, name, AdminMutationStatus.NoCredential, false));
-                continue;
-            }
-            membership.Method = "";
-            membership.Password = "";
-            results.Add(new(userName, name, AdminMutationStatus.Success, true));
-        }
         if (allGroups)
-            results.AddRange(groups.Select(g => new AdminMembershipMutation(userName, g, AdminMutationStatus.Success, false)));
+        {
+            var memberships = await db.Memberships.Where(x => x.UserName == userName).ToArrayAsync(cancellationToken);
+            int[] membershipGroupIds = [.. memberships.Select(m => m.GroupId).Distinct()];
+            var groupNamesById = membershipGroupIds.Length == 0
+                ? new Dictionary<int, string>()
+                : await db.Groups.AsNoTracking()
+                    .Where(x => membershipGroupIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+            foreach (var membership in memberships)
+            {
+                string name = groupNamesById.GetValueOrDefault(membership.GroupId) ?? "";
+                if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
+                {
+                    results.Add(new(userName, name, AdminMutationStatus.NoCredential, false));
+                    continue;
+                }
+                membership.Method = "";
+                membership.Password = "";
+                results.Add(new(userName, name, AdminMutationStatus.Success, true));
+            }
+        }
+        else
+        {
+            string[] distinctGroups = [.. groups.Distinct(StringComparer.Ordinal)];
+            var groupIdsByName = await db.Groups.AsNoTracking()
+                .Where(x => distinctGroups.Contains(x.Name))
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+            int[] foundIds = [.. groupIdsByName.Values];
+            var membershipsByGroupId = foundIds.Length == 0
+                ? new Dictionary<int, MembershipRecord>()
+                : await db.Memberships
+                    .Where(x => x.UserName == userName && foundIds.Contains(x.GroupId))
+                    .ToDictionaryAsync(x => x.GroupId, cancellationToken);
+            foreach (string groupName in distinctGroups)
+            {
+                if (!groupIdsByName.TryGetValue(groupName, out int groupId))
+                {
+                    results.Add(new(userName, groupName, AdminMutationStatus.GroupNotFound, false));
+                    continue;
+                }
+                if (!membershipsByGroupId.TryGetValue(groupId, out var membership))
+                {
+                    results.Add(new(userName, groupName, AdminMutationStatus.NotMember, false));
+                    continue;
+                }
+                if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
+                {
+                    results.Add(new(userName, groupName, AdminMutationStatus.NoCredential, false));
+                    continue;
+                }
+                membership.Method = "";
+                membership.Password = "";
+                results.Add(new(userName, groupName, AdminMutationStatus.Success, true));
+            }
+        }
         if (results.Any(x => x.Changed))
         {
             await BumpRevisionAsync(db, cancellationToken);
@@ -451,37 +479,71 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return [.. usage.Select(x => (x.Group, x.LifetimeBytesUsed, x.BytesRemaining))];
     }
 
-    public async Task<AdminUser?> SetUserDataLimitAsync(string userName, ulong? global, ulong? perGroup, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default)
+    public async Task<(AdminUser? User, IReadOnlyList<string> MissingGroups, IReadOnlyList<string> NotMemberGroups)> SetUserDataLimitDetailedAsync(
+        string userName,
+        ulong? global,
+        ulong? perGroup,
+        IReadOnlyCollection<string> groups,
+        CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var user = await db.Users.SingleOrDefaultAsync(x => x.Name == userName, cancellationToken);
         if (user is null)
-            return null;
+            return (null, [], []);
+        bool changed = false;
         if (global is ulong g)
+        {
             user.DataLimitInBytes = g;
+            changed = true;
+        }
+        var missingGroups = new List<string>();
+        var notMemberGroups = new List<string>();
         if (perGroup is ulong p)
         {
             if (groups.Count == 0)
+            {
                 user.PerGroupDataLimitInBytes = p;
+                changed = true;
+            }
             else
             {
-                int[] groupIds = await db.Groups.AsNoTracking()
-                    .Where(x => groups.Contains(x.Name))
-                    .Select(x => x.Id)
-                    .ToArrayAsync(cancellationToken);
-                await db.Memberships.Where(x => x.UserName == userName && groupIds.Contains(x.GroupId))
-                    .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DataLimitInBytes, p), cancellationToken);
+                string[] distinctGroups = [.. groups.Distinct(StringComparer.Ordinal)];
+                var groupIdsByName = await db.Groups.AsNoTracking()
+                    .Where(x => distinctGroups.Contains(x.Name))
+                    .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+                foreach (string groupName in distinctGroups)
+                {
+                    if (!groupIdsByName.TryGetValue(groupName, out int groupId))
+                    {
+                        missingGroups.Add(groupName);
+                        continue;
+                    }
+                    int updated = await db.Memberships
+                        .Where(x => x.UserName == userName && x.GroupId == groupId)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DataLimitInBytes, p), cancellationToken);
+                    if (updated == 0)
+                        notMemberGroups.Add(groupName);
+                    else
+                        changed = true;
+                }
             }
         }
-        await BumpRevisionAsync(db, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
+        if (changed)
+        {
+            await BumpRevisionAsync(db, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
         ulong bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(user.Id, user.Name, cancellationToken);
-        return new(user.Id, user.Name, user.DeliverySecret, user.DataLimitInBytes, user.PerGroupDataLimitInBytes, bytesUsed, 0);
+        int membershipCount = await db.Memberships.AsNoTracking().CountAsync(x => x.UserName == user.Name, cancellationToken);
+        return (new(user.Id, user.Name, user.DeliverySecret, user.DataLimitInBytes, user.PerGroupDataLimitInBytes, bytesUsed, membershipCount), missingGroups, notMemberGroups);
     }
 
-    public async Task<IReadOnlyList<string>> SetGroupOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, bool force, CancellationToken cancellationToken = default)
+    public async Task<AdminUser?> SetUserDataLimitAsync(string userName, ulong? global, ulong? perGroup, IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
+        (await SetUserDataLimitDetailedAsync(userName, global, perGroup, groups, cancellationToken)).User;
+
+    public async Task<(IReadOnlyList<string> Messages, int ExitCode)> SetGroupOwnershipDetailedAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, bool force, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -490,17 +552,20 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         if (user is null)
         {
             messages.Add($"Error: user {userName} doesn't exist.");
-            return messages;
+            return (messages, -2);
         }
         var targetNames = allGroups
             ? await db.Groups.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
             : [.. groups];
+        int exitCode = 0;
+        bool changed = false;
         foreach (string groupName in targetNames)
         {
             var g = await db.Groups.SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
             if (g is null)
             {
                 messages.Add($"Error: group {groupName} doesn't exist.");
+                exitCode = -2;
                 continue;
             }
             if (own && g.OwnerUserId is not null && !force)
@@ -514,15 +579,22 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 continue;
             }
             g.OwnerUserId = own ? user.Id : null;
+            changed = true;
             messages.Add(own ? $"Owned group {groupName}." : $"Disowned group {groupName}.");
         }
-        await BumpRevisionAsync(db, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
+        if (changed)
+        {
+            await BumpRevisionAsync(db, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
-        return messages;
+        return (messages, exitCode);
     }
 
-    public async Task<IReadOnlyList<string>> SetNodeOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, IReadOnlyCollection<string> nodeNames, bool allNodes, bool force, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> SetGroupOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, bool force, CancellationToken cancellationToken = default) =>
+        (await SetGroupOwnershipDetailedAsync(userName, own, groups, allGroups, force, cancellationToken)).Messages;
+
+    public async Task<(IReadOnlyList<string> Messages, int ExitCode)> SetNodeOwnershipDetailedAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, IReadOnlyCollection<string> nodeNames, bool allNodes, bool force, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -531,20 +603,30 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         if (user is null)
         {
             messages.Add($"Error: user {userName} doesn't exist.");
-            return messages;
+            return (messages, -2);
         }
+        int exitCode = 0;
         var query = db.Nodes.AsQueryable();
         if (!allGroups)
         {
-            int[] groupIds = await db.Groups.AsNoTracking()
-                .Where(x => groups.Contains(x.Name))
-                .Select(x => x.Id)
+            string[] distinctGroups = [.. groups.Distinct(StringComparer.Ordinal)];
+            var foundGroups = await db.Groups.AsNoTracking()
+                .Where(x => distinctGroups.Contains(x.Name))
+                .Select(x => new { x.Id, x.Name })
                 .ToArrayAsync(cancellationToken);
+            var foundNames = foundGroups.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (string missing in distinctGroups.Where(x => !foundNames.Contains(x)))
+            {
+                messages.Add($"Error: group {missing} doesn't exist.");
+                exitCode = -2;
+            }
+            int[] groupIds = [.. foundGroups.Select(x => x.Id)];
             query = query.Where(x => groupIds.Contains(x.GroupId));
         }
         if (!allNodes)
             query = query.Where(x => nodeNames.Contains(x.Name));
         var nodes = await query.ToArrayAsync(cancellationToken);
+        bool changed = false;
         foreach (var node in nodes)
         {
             if (own && node.OwnerUserId is not null && !force)
@@ -558,13 +640,20 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 continue;
             }
             node.OwnerUserId = own ? user.Id : null;
+            changed = true;
             messages.Add(own ? $"Owned node {node.Name}." : $"Disowned node {node.Name}.");
         }
-        await BumpRevisionAsync(db, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
+        if (changed)
+        {
+            await BumpRevisionAsync(db, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
-        return messages;
+        return (messages, exitCode);
     }
+
+    public async Task<IReadOnlyList<string>> SetNodeOwnershipAsync(string userName, bool own, IReadOnlyCollection<string> groups, bool allGroups, IReadOnlyCollection<string> nodeNames, bool allNodes, bool force, CancellationToken cancellationToken = default) =>
+        (await SetNodeOwnershipDetailedAsync(userName, own, groups, allGroups, nodeNames, allNodes, force, cancellationToken)).Messages;
 
     public async Task<IReadOnlyList<string>> GetOwnedGroupsAsync(string userName, CancellationToken cancellationToken = default)
     {

@@ -160,6 +160,14 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         int groupId = node.GroupId;
         if (port is < 0 or > 65535)
             return new(group, name, NodeMutationStatus.InvalidInput);
+        int? ownerId = null;
+        if (!string.IsNullOrEmpty(owner))
+        {
+            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == owner, cancellationToken);
+            if (user is null)
+                return new(group, name, NodeMutationStatus.OwnerNotFound);
+            ownerId = user.Id;
+        }
         if (!string.IsNullOrEmpty(host))
             node.Host = host;
         if (port > 0)
@@ -179,25 +187,27 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             node.PluginOpts = null;
             node.PluginArguments = null;
         }
-        if (!string.IsNullOrEmpty(owner))
-        {
-            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == owner, cancellationToken);
-            if (user is null)
-                return new(group, name, NodeMutationStatus.OwnerNotFound);
-            node.OwnerUserId = user.Id;
-        }
+        if (ownerId is not null)
+            node.OwnerUserId = ownerId;
         if (unsetOwner)
             node.OwnerUserId = null;
         var values = await db.NodeValues.Where(x => x.GroupId == groupId && x.NodeName == name).OrderBy(x => x.Position).ToArrayAsync(cancellationToken);
+        HashSet<string> existingTags;
         if (clearTags)
+        {
             db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk));
+            existingTags = new HashSet<string>(StringComparer.Ordinal);
+        }
         else
         {
             var removeTagSet = removeTags.ToHashSet(StringComparer.Ordinal);
             db.NodeValues.RemoveRange(values.Where(x => !x.IsIdentityPsk && removeTagSet.Contains(x.Value)));
-            var existingTags = values.Where(x => !x.IsIdentityPsk && !removeTagSet.Contains(x.Value))
+            existingTags = values.Where(x => !x.IsIdentityPsk && !removeTagSet.Contains(x.Value))
                 .Select(x => x.Value)
                 .ToHashSet(StringComparer.Ordinal);
+        }
+        if (addTags.Count > 0)
+        {
             int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
             foreach (string tag in addTags.Distinct(StringComparer.Ordinal))
             {
@@ -271,23 +281,41 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
-    public async Task<int> SetActiveAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
+    public async Task<(bool GroupExists, IReadOnlyList<string> MissingNodes)> SetActiveDetailedAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (groupRecord is null)
-            return -2;
+            return (false, []);
+        var missingNodes = new List<string>();
         var query = db.Nodes.Where(x => x.GroupId == groupRecord.Id);
         if (!allNodes)
-            query = query.Where(x => names.Contains(x.Name));
+        {
+            string[] distinct = [.. names.Distinct(StringComparer.Ordinal)];
+            var existing = (await db.Nodes.AsNoTracking()
+                .Where(x => x.GroupId == groupRecord.Id && distinct.Contains(x.Name))
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+            missingNodes.AddRange(distinct.Where(x => !existing.Contains(x)));
+            query = query.Where(x => distinct.Contains(x.Name));
+        }
         int updated = await query.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Deactivated, !active), cancellationToken);
         if (updated != 0)
         {
             await BumpRevisionAsync(db, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        return updated == 0 && !allNodes ? -1 : 0;
+        return (true, missingNodes);
+    }
+
+    public async Task<int> SetActiveAsync(string group, IReadOnlyCollection<string> names, bool allNodes, bool active, CancellationToken cancellationToken = default)
+    {
+        var (groupExists, missingNodes) = await SetActiveDetailedAsync(group, names, allNodes, active, cancellationToken);
+        if (!groupExists)
+            return -2;
+        return missingNodes.Count > 0 ? -missingNodes.Count : 0;
     }
 
     public async Task EditTagsAsync(
@@ -314,15 +342,22 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         {
             var node = row.Node;
             var values = await db.NodeValues.Where(x => x.GroupId == node.GroupId && x.NodeName == node.Name && !x.IsIdentityPsk).ToArrayAsync(cancellationToken);
+            HashSet<string> existingTags;
             if (clear)
+            {
                 db.NodeValues.RemoveRange(values);
+                existingTags = new HashSet<string>(StringComparer.Ordinal);
+            }
             else
             {
                 var removeTagSet = remove.ToHashSet(StringComparer.Ordinal);
                 db.NodeValues.RemoveRange(values.Where(x => removeTagSet.Contains(x.Value)));
-                var existingTags = values.Where(x => !removeTagSet.Contains(x.Value))
+                existingTags = values.Where(x => !removeTagSet.Contains(x.Value))
                     .Select(x => x.Value)
                     .ToHashSet(StringComparer.Ordinal);
+            }
+            if (add.Count > 0)
+            {
                 int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
                 foreach (string tag in add.Distinct(StringComparer.Ordinal))
                 {
@@ -340,7 +375,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task SetOwnerAsync(
+    public async Task<bool> SetOwnerAsync(
         IReadOnlyCollection<string> groups,
         bool allGroups,
         IReadOnlyCollection<string> names,
@@ -356,7 +391,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         {
             var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == owner, cancellationToken);
             if (user is null)
-                return;
+                return false;
             ownerId = user.Id;
         }
         var query = db.Nodes.AsQueryable();
@@ -379,6 +414,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     private static async Task<Dictionary<int, string>> GetOwnerNamesAsync(StorageContext db, IEnumerable<int?> ids, CancellationToken cancellationToken)

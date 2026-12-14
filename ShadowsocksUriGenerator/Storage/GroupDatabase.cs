@@ -46,6 +46,61 @@ public sealed record GroupDataUsage(
     ulong DataLimitInBytes,
     IReadOnlyList<(string UserName, ulong BytesUsed, ulong BytesRemaining)> Members);
 
+public enum GroupEditStatus
+{
+    Success,
+    OwnerNotFound,
+    GroupNotFound,
+    MissingSsmv1BaseUri,
+}
+
+public sealed record GroupEditResult(string Name, GroupEditStatus Status);
+
+public enum GroupMembershipBatchStatus
+{
+    Success,
+    GroupNotFound,
+    PublicGroup,
+}
+
+public sealed record GroupMembershipBatchResult(
+    GroupMembershipBatchStatus Status,
+    IReadOnlyList<string> MissingUsers,
+    IReadOnlyList<string> NotMembers,
+    int ChangedCount);
+
+public enum GroupCredentialBatchStatus
+{
+    Success,
+    InvalidInput,
+    GroupNotFound,
+}
+
+public enum GroupCredentialUserStatus
+{
+    Applied,
+    UserNotFound,
+    AlreadyExistsSkipped,
+    NotMember,
+    NoCredential,
+}
+
+public sealed record GroupCredentialUserResult(string UserName, GroupCredentialUserStatus Status);
+
+public sealed record GroupCredentialBatchResult(
+    GroupCredentialBatchStatus Status,
+    IReadOnlyList<GroupCredentialUserResult> Users);
+
+public enum GroupDataLimitTargetStatus
+{
+    Success,
+    GroupNotFound,
+    UserNotFound,
+    NotMember,
+}
+
+public sealed record GroupDataLimitResult(string GroupName, string? UserName, GroupDataLimitTargetStatus Status);
+
 public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
 {
     public async Task<IReadOnlyList<GroupSummary>> ListAsync(IReadOnlyCollection<string>? groups, CancellationToken cancellationToken = default)
@@ -160,7 +215,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
-    public async Task<int> EditAsync(
+    public async Task<IReadOnlyList<GroupEditResult>> EditDetailedAsync(
         IReadOnlyCollection<string> groups,
         string? owner,
         bool? isPublic,
@@ -177,22 +232,22 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         {
             var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Name == owner, cancellationToken);
             if (user is null)
-                return -1;
+                return [new(owner, GroupEditStatus.OwnerNotFound)];
             ownerId = user.Id;
         }
-        int result = 0;
+        var results = new List<GroupEditResult>(groups.Count);
         bool changed = false;
         foreach (string name in groups)
         {
             var g = await db.Groups.SingleOrDefaultAsync(x => x.Name == name, cancellationToken);
             if (g is null)
             {
-                result -= 2;
+                results.Add(new(name, GroupEditStatus.GroupNotFound));
                 continue;
             }
             if (ssmv1ServerMethod is not null && ssmv1BaseUri is null && (unsetSsmv1BaseUri || g.SsmBaseUri is null))
             {
-                result--;
+                results.Add(new(name, GroupEditStatus.MissingSsmv1BaseUri));
                 continue;
             }
             if (ownerId is not null)
@@ -234,6 +289,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 g.SsmApiVersion = null;
                 await db.SsmTrafficSamples.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
             }
+            results.Add(new(name, GroupEditStatus.Success));
             changed = true;
         }
         if (changed)
@@ -242,7 +298,31 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return result;
+        return results;
+    }
+
+    public async Task<int> EditAsync(
+        IReadOnlyCollection<string> groups,
+        string? owner,
+        bool? isPublic,
+        Uri? ssmv1BaseUri,
+        string? ssmv1ServerMethod,
+        bool unsetOwner,
+        bool unsetSsmv1BaseUri,
+        CancellationToken cancellationToken = default)
+    {
+        var results = await EditDetailedAsync(groups, owner, isPublic, ssmv1BaseUri, ssmv1ServerMethod, unsetOwner, unsetSsmv1BaseUri, cancellationToken);
+        if (results.Count == 1 && results[0].Status == GroupEditStatus.OwnerNotFound)
+            return -1;
+        int code = 0;
+        foreach (var item in results)
+        {
+            if (item.Status == GroupEditStatus.GroupNotFound)
+                code -= 2;
+            else if (item.Status == GroupEditStatus.MissingSsmv1BaseUri)
+                code--;
+        }
+        return code;
     }
 
     public Task<int> RenameAsync(string oldName, string newName, CancellationToken cancellationToken = default) =>
@@ -342,54 +422,88 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         })];
     }
 
-    public async Task<int> AddMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    public async Task<GroupMembershipBatchResult> AddMembersDetailedAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (g is null)
-            return -2;
+            return new(GroupMembershipBatchStatus.GroupNotFound, [], [], 0);
         if (g.IsPublic)
-            return 0;
+            return new(GroupMembershipBatchStatus.PublicGroup, [], [], 0);
         var names = allUsers
             ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
             : [.. users.Distinct(StringComparer.Ordinal)];
-        int result = 0;
-        bool changed = false;
+        var missingUsers = new List<string>();
+        int changedCount = 0;
         foreach (string user in names)
         {
             if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == user, cancellationToken))
             {
-                result--;
+                missingUsers.Add(user);
                 continue;
             }
             if (await db.Memberships.AnyAsync(x => x.UserName == user && x.GroupId == g.Id, cancellationToken))
                 continue;
             db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = g.Id });
-            changed = true;
+            changedCount++;
         }
-        if (changed)
+        if (changedCount > 0)
         {
             await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return result;
+        return new(GroupMembershipBatchStatus.Success, missingUsers, [], changedCount);
     }
 
-    public async Task<int> RemoveMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    public async Task<int> AddMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    {
+        var result = await AddMembersDetailedAsync(group, users, allUsers, cancellationToken);
+        return result.Status switch
+        {
+            GroupMembershipBatchStatus.GroupNotFound => -2,
+            GroupMembershipBatchStatus.PublicGroup => 0,
+            _ => -result.MissingUsers.Count,
+        };
+    }
+
+    public async Task<GroupMembershipBatchResult> RemoveMembersDetailedAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (g is null)
-            return -2;
+            return new(GroupMembershipBatchStatus.GroupNotFound, [], [], 0);
         if (g.IsPublic)
-            return -1;
-        var query = db.Memberships.Where(x => x.GroupId == g.Id);
-        if (!allUsers)
-            query = query.Where(x => users.Contains(x.UserName));
-        var memberships = await query.ToArrayAsync(cancellationToken);
+            return new(GroupMembershipBatchStatus.PublicGroup, [], [], 0);
+        var missingUsers = new List<string>();
+        var notMembers = new List<string>();
+        MembershipRecord[] memberships;
+        if (allUsers)
+        {
+            memberships = await db.Memberships.Where(x => x.GroupId == g.Id).ToArrayAsync(cancellationToken);
+        }
+        else
+        {
+            string[] distinct = [.. users.Distinct(StringComparer.Ordinal)];
+            var existingUsers = (await db.Users.AsNoTracking()
+                .Where(x => distinct.Contains(x.Name))
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+            memberships = await db.Memberships
+                .Where(x => x.GroupId == g.Id && distinct.Contains(x.UserName))
+                .ToArrayAsync(cancellationToken);
+            var memberSet = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
+            foreach (string user in distinct)
+            {
+                if (!existingUsers.Contains(user))
+                    missingUsers.Add(user);
+                else if (!memberSet.Contains(user))
+                    notMembers.Add(user);
+            }
+        }
         db.Memberships.RemoveRange(memberships);
         if (memberships.Length != 0)
         {
@@ -397,22 +511,41 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return 0;
+        return new(GroupMembershipBatchStatus.Success, missingUsers, notMembers, memberships.Length);
     }
 
-    public async Task<int> SetCredentialAsync(string group, string method, string password, IReadOnlyCollection<string> users, bool allUsers, bool generate, bool overwrite, CancellationToken cancellationToken = default)
+    public async Task<int> RemoveMembersAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    {
+        var result = await RemoveMembersDetailedAsync(group, users, allUsers, cancellationToken);
+        return result.Status switch
+        {
+            GroupMembershipBatchStatus.GroupNotFound => -2,
+            GroupMembershipBatchStatus.PublicGroup => -1,
+            _ => 0,
+        };
+    }
+
+    public async Task<GroupCredentialBatchResult> SetCredentialDetailedAsync(
+        string group,
+        string method,
+        string password,
+        IReadOnlyCollection<string> users,
+        bool allUsers,
+        bool generate,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(method) || (!generate && string.IsNullOrEmpty(password)))
-            return -2;
+            return new(GroupCredentialBatchStatus.InvalidInput, []);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (g is null)
-            return -2;
+            return new(GroupCredentialBatchStatus.GroupNotFound, []);
         var names = allUsers
-            ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
+            ? await db.Users.AsNoTracking().OrderBy(x => x.Name).Select(x => x.Name).ToArrayAsync(cancellationToken)
             : [.. users.Distinct(StringComparer.Ordinal)];
-        int result = 0;
+        var userResults = new List<GroupCredentialUserResult>(names.Length);
         bool changed = false;
         foreach (string user in names)
         {
@@ -421,7 +554,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             {
                 if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == user, cancellationToken))
                 {
-                    result--;
+                    userResults.Add(new(user, GroupCredentialUserStatus.UserNotFound));
                     continue;
                 }
                 membership = new MembershipRecord { UserName = user, GroupId = g.Id };
@@ -429,11 +562,12 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             }
             if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwrite)
             {
-                result += 2;
+                userResults.Add(new(user, GroupCredentialUserStatus.AlreadyExistsSkipped));
                 continue;
             }
             membership.Method = method;
             membership.Password = generate ? CredentialGenerator.GeneratePassword(method) : password;
+            userResults.Add(new(user, GroupCredentialUserStatus.Applied));
             changed = true;
         }
         if (changed)
@@ -442,32 +576,124 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        return new(GroupCredentialBatchStatus.Success, userResults);
+    }
+
+    public async Task<int> SetCredentialAsync(string group, string method, string password, IReadOnlyCollection<string> users, bool allUsers, bool generate, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        var batch = await SetCredentialDetailedAsync(group, method, password, users, allUsers, generate, overwrite, cancellationToken);
+        if (batch.Status != GroupCredentialBatchStatus.Success)
+            return -2;
+        int result = 0;
+        foreach (var item in batch.Users)
+        {
+            if (item.Status == GroupCredentialUserStatus.UserNotFound)
+                result--;
+            else if (item.Status == GroupCredentialUserStatus.AlreadyExistsSkipped)
+                result += 2;
+        }
         return result;
     }
 
-    public async Task<int> RemoveCredentialsAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    public async Task<GroupCredentialBatchResult> RemoveCredentialsDetailedAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (g is null)
-            return -2;
-        var query = db.Memberships.Where(x => x.GroupId == g.Id);
-        if (!allUsers)
-            query = query.Where(x => users.Contains(x.UserName));
-        var memberships = await query.ToArrayAsync(cancellationToken);
-        foreach (var membership in memberships)
+            return new(GroupCredentialBatchStatus.GroupNotFound, []);
+        var userResults = new List<GroupCredentialUserResult>();
+        bool changed = false;
+        if (allUsers)
         {
-            membership.Method = "";
-            membership.Password = "";
+            var memberships = await db.Memberships
+                .Where(x => x.GroupId == g.Id)
+                .OrderBy(x => x.UserName)
+                .ToArrayAsync(cancellationToken);
+            foreach (var membership in memberships)
+            {
+                if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
+                {
+                    userResults.Add(new(membership.UserName, GroupCredentialUserStatus.NoCredential));
+                    continue;
+                }
+                membership.Method = "";
+                membership.Password = "";
+                userResults.Add(new(membership.UserName, GroupCredentialUserStatus.Applied));
+                changed = true;
+            }
         }
-        if (memberships.Length != 0)
+        else
+        {
+            string[] distinct = [.. users.Distinct(StringComparer.Ordinal)];
+            var existingUsers = (await db.Users.AsNoTracking()
+                .Where(x => distinct.Contains(x.Name))
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+            var memberships = await db.Memberships
+                .Where(x => x.GroupId == g.Id && distinct.Contains(x.UserName))
+                .ToDictionaryAsync(x => x.UserName, StringComparer.Ordinal, cancellationToken);
+            foreach (string user in distinct)
+            {
+                if (!existingUsers.Contains(user))
+                {
+                    userResults.Add(new(user, GroupCredentialUserStatus.UserNotFound));
+                    continue;
+                }
+                if (!memberships.TryGetValue(user, out var membership))
+                {
+                    userResults.Add(new(user, GroupCredentialUserStatus.NotMember));
+                    continue;
+                }
+                if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
+                {
+                    userResults.Add(new(user, GroupCredentialUserStatus.NoCredential));
+                    continue;
+                }
+                membership.Method = "";
+                membership.Password = "";
+                userResults.Add(new(user, GroupCredentialUserStatus.Applied));
+                changed = true;
+            }
+        }
+        if (changed)
         {
             await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return 0;
+        return new(GroupCredentialBatchStatus.Success, userResults);
+    }
+
+    public async Task<int> RemoveCredentialsAsync(string group, IReadOnlyCollection<string> users, bool allUsers, CancellationToken cancellationToken = default)
+    {
+        var result = await RemoveCredentialsDetailedAsync(group, users, allUsers, cancellationToken);
+        return result.Status == GroupCredentialBatchStatus.GroupNotFound ? -2 : 0;
+    }
+
+    public async Task<IReadOnlyList<(string UserName, ulong DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
+        if (groupId is null)
+            return [];
+        var membershipLimits = await db.Memberships.AsNoTracking()
+            .Where(x => x.GroupId == groupId && x.DataLimitInBytes != 0UL)
+            .OrderBy(x => x.UserName)
+            .Select(x => new { x.UserName, x.DataLimitInBytes })
+            .ToArrayAsync(cancellationToken);
+        var byUser = new SortedDictionary<string, ulong>(StringComparer.Ordinal);
+        foreach (var item in membershipLimits)
+            byUser[item.UserName] = item.DataLimitInBytes;
+        var outlineLimits = await db.OutlineKeys.AsNoTracking()
+            .Where(x => x.GroupId == groupId && x.DataLimit != null && x.DataLimit != 0UL)
+            .OrderBy(x => x.Position)
+            .Select(x => new { x.Name, Limit = x.DataLimit!.Value })
+            .ToArrayAsync(cancellationToken);
+        foreach (var item in outlineLimits)
+            byUser.TryAdd(item.Name, item.Limit);
+        return [.. byUser.Select(x => (x.Key, x.Value))];
     }
 
     public async Task<GroupDataUsage?> GetDataUsageAsync(string group, CancellationToken cancellationToken = default)
@@ -489,18 +715,33 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             [.. members.Select(x => (x.UserName, x.BytesUsed, x.BytesRemaining))]);
     }
 
-    public async Task<int> SetDataLimitAsync(IReadOnlyCollection<string> groups, ulong? global, ulong? perUser, IReadOnlyCollection<string> users, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<GroupDataLimitResult>> SetDataLimitDetailedAsync(
+        IReadOnlyCollection<string> groups,
+        ulong? global,
+        ulong? perUser,
+        IReadOnlyCollection<string> users,
+        CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        int result = 0;
+        var results = new List<GroupDataLimitResult>();
         bool changed = false;
+        HashSet<string>? existingUsers = null;
+        if (perUser is not null && users.Count > 0)
+        {
+            string[] distinctUsers = [.. users.Distinct(StringComparer.Ordinal)];
+            existingUsers = (await db.Users.AsNoTracking()
+                .Where(x => distinctUsers.Contains(x.Name))
+                .Select(x => x.Name)
+                .ToArrayAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+        }
         foreach (string name in groups)
         {
             var g = await db.Groups.SingleOrDefaultAsync(x => x.Name == name, cancellationToken);
             if (g is null)
             {
-                result -= 2;
+                results.Add(new(name, null, GroupDataLimitTargetStatus.GroupNotFound));
                 continue;
             }
             if (global is ulong value)
@@ -509,21 +750,33 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 changed = true;
             }
             if (perUser is not ulong limit)
+            {
+                results.Add(new(name, null, GroupDataLimitTargetStatus.Success));
                 continue;
+            }
             if (users.Count == 0)
             {
                 g.PerUserDataLimitInBytes = limit;
                 changed = true;
+                results.Add(new(name, null, GroupDataLimitTargetStatus.Success));
                 continue;
             }
-            foreach (string user in users)
+            foreach (string user in users.Distinct(StringComparer.Ordinal))
             {
+                if (!existingUsers!.Contains(user))
+                {
+                    results.Add(new(name, user, GroupDataLimitTargetStatus.UserNotFound));
+                    continue;
+                }
                 int updated = await db.Memberships.Where(x => x.UserName == user && x.GroupId == g.Id)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DataLimitInBytes, limit), cancellationToken);
                 if (updated == 0)
-                    result -= 2;
+                    results.Add(new(name, user, GroupDataLimitTargetStatus.NotMember));
                 else
+                {
                     changed = true;
+                    results.Add(new(name, user, GroupDataLimitTargetStatus.Success));
+                }
             }
         }
         if (changed)
@@ -532,7 +785,19 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return result;
+        return results;
+    }
+
+    public async Task<int> SetDataLimitAsync(IReadOnlyCollection<string> groups, ulong? global, ulong? perUser, IReadOnlyCollection<string> users, CancellationToken cancellationToken = default)
+    {
+        var results = await SetDataLimitDetailedAsync(groups, global, perUser, users, cancellationToken);
+        int code = 0;
+        foreach (var item in results)
+        {
+            if (item.Status != GroupDataLimitTargetStatus.Success)
+                code -= 2;
+        }
+        return code;
     }
 
     private async Task<int> ExecuteGroupMutationAsync(Func<StorageContext, Task<int>> action, CancellationToken cancellationToken)
