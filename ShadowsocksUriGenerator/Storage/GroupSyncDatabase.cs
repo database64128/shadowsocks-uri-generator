@@ -138,6 +138,12 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         bool applyDataLimit,
         CancellationToken cancellationToken = default)
     {
+        GroupRecord? existingGroup;
+        await using (var readDb = new StorageContext(options))
+            existingGroup = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
+        if (existingGroup is null)
+            return $"Error: Group {groupName} doesn't exist.";
+
         OutlineApiKey? key;
         try
         {
@@ -153,12 +159,6 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             return "Error: Invalid API key: missing or invalid apiUrl.";
         if (key.CertSha256 is { Length: > 0 } cert && cert.Length != 64)
             return "Error: Malformed CertSha256: length is not 64.";
-
-        GroupRecord? existingGroup;
-        await using (var readDb = new StorageContext(options))
-            existingGroup = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
-        if (existingGroup is null)
-            return $"Error: Group {groupName} doesn't exist.";
 
         var probeGroup = new GroupRecord
         {

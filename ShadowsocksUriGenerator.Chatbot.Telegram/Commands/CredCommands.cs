@@ -32,12 +32,11 @@ public static class CredCommands
             return await context.ReplyAsync(@"No links are available for you\.", cancellationToken);
 
         var uris = lookup.Servers?.Select(x => x.ToUri().AbsoluteUri).ToArray() ?? [];
-        var reply = uris.Length == 0
-            ? "No links are available for you."
-            : string.Join(Environment.NewLine, uris);
+        if (uris.Length == 0)
+            return await context.ReplyAsync(@"No links are available for you\.", cancellationToken);
         _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
             context.Message.Chat.Id,
-            reply,
+            string.Join(Environment.NewLine, uris),
             linkPreviewOptions: new() { IsDisabled = true, },
             replyParameters: context.Message,
             cancellationToken: cancellationToken);
