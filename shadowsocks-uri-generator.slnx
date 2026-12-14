@@ -1,6 +1,10 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".gitignore" />
+    <File Path="AGENTS.md" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
     <File Path="LICENSE" />
     <File Path="nuget.config" />
     <File Path="README.md" />
@@ -24,7 +28,7 @@
     <File Path="systemd/user/ss-uri-gen-chatbot-telegram-long-polling.service" />
     <File Path="systemd/user/ss-uri-gen-server.service" />
   </Folder>
-  <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" Id="950ca89f-19de-4ce2-b9ee-e26f7e6055a4" />
+  <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" />
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram/ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   <Project Path="ShadowsocksUriGenerator.CLI/ShadowsocksUriGenerator.CLI.csproj" />
   <Project Path="ShadowsocksUriGenerator.Rescue.CLI/ShadowsocksUriGenerator.Rescue.CLI.csproj" />

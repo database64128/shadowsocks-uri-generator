@@ -1,36 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <IsAotCompatible>false</IsAotCompatible>
-    <Version>5.2.0</Version>
-    <Authors>database64128</Authors>
     <Product>Shadowsocks URI Generator Library</Product>
     <Description>Shadowsocks URI Generator is a management and distribution platform for censorship circumvention services.</Description>
-    <Copyright>© 2023 database64128</Copyright>
-    <PackageLicenseFile>LICENSE</PackageLicenseFile>
-    <PackageProjectUrl>https://github.com/database64128/shadowsocks-uri-generator</PackageProjectUrl>
     <PackageIcon>ss-uri-gen.png</PackageIcon>
-    <RepositoryUrl>https://github.com/database64128/shadowsocks-uri-generator</RepositoryUrl>
-    <RepositoryType>Public</RepositoryType>
     <PackageTags>shadowsocks;online-config;open-online-config;outline-server</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <PublishDocumentationFiles>false</PublishDocumentationFiles>
-    <NoWarn>CS1591</NoWarn>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\LICENSE">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
-    <None Include="ss-uri-gen.png">
-      <Pack>True</Pack>
-      <PackagePath></PackagePath>
-    </None>
+    <None Include="ss-uri-gen.png" Pack="true" PackagePath="" />
   </ItemGroup>
 
 </Project>
