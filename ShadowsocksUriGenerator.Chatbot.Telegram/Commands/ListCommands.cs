@@ -1,7 +1,6 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 using ShadowsocksUriGenerator.Chatbot.Telegram.Utils;
 using System.Text;
-using Telegram.Bot.Types.Enums;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 
@@ -149,10 +148,7 @@ public static class ListCommands
         if (await context.Database.ResolveTelegramAsync(telegramUserId, cancellationToken) is not { } user)
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
-        bool isPrivateChat = context.Message.Chat.Type == ChatType.Private
-            && context.Message.From is not null
-            && context.Message.Chat.Id == context.Message.From.Id;
-        if (isPrivateChat && await TryFormatOwnedGroupMembersAsync(context, user.Id, group, cancellationToken) is { } owned)
+        if (await TryFormatOwnedGroupMembersAsync(context, user.Id, group, cancellationToken) is { } owned)
             return owned;
 
         if (!context.Config.UsersCanSeeAllUsers)
