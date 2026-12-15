@@ -18,9 +18,9 @@ public sealed record OwnedMemberInfo(
     bool HasCredential,
     string? Method,
     string? Password,
-    ulong DataLimitInBytes,
-    ulong BytesUsed,
-    ulong BytesRemaining);
+    long DataLimitInBytes,
+    long BytesUsed,
+    long BytesRemaining);
 
 /// <summary>Contains visibility and member details for an owned group.</summary>
 public sealed record OwnedGroupDetails(string Group, bool IsPublic, IReadOnlyList<OwnedMemberInfo> Members);
@@ -138,14 +138,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (await GroupNameExistsAsync(db, groupName, cancellationToken))
             return (OwnedResourceResult.Conflict, null);
 
-        int groupId = await GroupIds.AllocateAsync(db, cancellationToken);
-        db.Groups.Add(new GroupRecord { Id = groupId, Name = groupName, OwnerUserId = userId, IsPublic = isPublic });
+        var group = new GroupRecord { Name = groupName, OwnerUserId = userId, IsPublic = isPublic };
+        db.Groups.Add(group);
         await db.SaveChangesAsync(cancellationToken);
         if (isPublic)
-            await AddPublicMembershipsAsync(db, groupId, cancellationToken);
+            await AddPublicMembershipsAsync(db, group.Id, cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return (OwnedResourceResult.Success, groupId);
+        return (OwnedResourceResult.Success, group.Id);
     }
 
     /// <summary>Renames an owned group identified by name.</summary>
@@ -231,16 +231,16 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var rows = group.IsPublic
             ? await (from user in db.Users.AsNoTracking()
                      join membership in db.Memberships.AsNoTracking()
-                         on new { UserName = user.Name, GroupId = groupId }
-                         equals new { membership.UserName, membership.GroupId } into memberships
+                         on new { UserId = user.Id, GroupId = groupId }
+                         equals new { membership.UserId, membership.GroupId } into memberships
                      from membership in memberships.DefaultIfEmpty()
                      orderby user.Name
                      select new MemberRow(user.Name, membership == null ? null : membership.Method,
                          membership == null ? null : membership.Password,
-                         membership == null ? 0UL : membership.DataLimitInBytes))
+                         membership == null ? 0L : membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken)
             : await (from membership in db.Memberships.AsNoTracking()
-                     join user in db.Users.AsNoTracking() on membership.UserName equals user.Name
+                     join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
                      where membership.GroupId == groupId
                      orderby user.Name
                      select new MemberRow(user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
@@ -258,8 +258,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                 string.IsNullOrEmpty(x.Method) ? null : x.Method,
                 string.IsNullOrEmpty(x.Password) ? null : x.Password,
                 x.DataLimitInBytes,
-                usage?.LifetimeBytesUsed ?? 0UL,
-                usage?.BytesRemaining ?? 0UL);
+                usage?.LifetimeBytesUsed ?? 0L,
+                usage?.BytesRemaining ?? 0L);
         })]);
         await transaction.CommitAsync(cancellationToken);
         return result;
@@ -303,33 +303,36 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (result != OwnedResourceResult.Success)
             return result;
 
-        string[] targets;
+        int[] targetIds;
         if (allUsers)
         {
-            targets = await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken);
+            targetIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
         }
         else
         {
-            targets = [.. (userNames ?? []).Distinct(StringComparer.Ordinal)];
-            if (targets.Length == 0)
+            string[] targetNames = [.. (userNames ?? []).Distinct(StringComparer.Ordinal)];
+            if (targetNames.Length == 0)
                 return OwnedResourceResult.InvalidInput;
-            int found = await db.Users.AsNoTracking().CountAsync(x => targets.Contains(x.Name), cancellationToken);
-            if (found != targets.Length)
+            targetIds = await db.Users.AsNoTracking()
+                .Where(x => targetNames.Contains(x.Name))
+                .Select(x => x.Id)
+                .ToArrayAsync(cancellationToken);
+            if (targetIds.Length != targetNames.Length)
                 return OwnedResourceResult.NotFound;
         }
 
         var memberships = allUsers
             ? await db.Memberships
                 .Where(x => x.GroupId == groupId)
-                .ToDictionaryAsync(x => x.UserName, cancellationToken)
+                .ToDictionaryAsync(x => x.UserId, cancellationToken)
             : await db.Memberships
-                .Where(x => x.GroupId == groupId && targets.Contains(x.UserName))
-                .ToDictionaryAsync(x => x.UserName, cancellationToken);
-        foreach (var userName in targets)
+                .Where(x => x.GroupId == groupId && targetIds.Contains(x.UserId))
+                .ToDictionaryAsync(x => x.UserId, cancellationToken);
+        foreach (int targetUserId in targetIds)
         {
-            if (!memberships.TryGetValue(userName, out var membership))
+            if (!memberships.TryGetValue(targetUserId, out var membership))
             {
-                membership = new MembershipRecord { UserName = userName, GroupId = groupId };
+                membership = new MembershipRecord { UserId = targetUserId, GroupId = groupId };
                 db.Memberships.Add(membership);
             }
             else if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwriteExisting)
@@ -361,10 +364,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return new Dictionary<string, string>();
-        return await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupId == groupId && x.Method != "" && x.Password != "")
-            .OrderBy(x => x.UserName)
-            .ToDictionaryAsync(x => x.UserName, x => x.Password, cancellationToken);
+        return await (from membership in db.Memberships.AsNoTracking()
+                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
+                      where membership.GroupId == groupId && membership.Method != "" && membership.Password != ""
+                      orderby user.Name
+                      select new { user.Name, membership.Password })
+            .ToDictionaryAsync(x => x.Name, x => x.Password, cancellationToken);
     }
 
     /// <summary>
@@ -404,14 +409,18 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (!await db.Users.AnyAsync(x => x.Name == userName, cancellationToken))
+        int? targetUserId = await db.Users.AsNoTracking()
+            .Where(x => x.Name == userName)
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (targetUserId is null)
             return OwnedResourceResult.NotFound;
 
         var membership = await db.Memberships.SingleOrDefaultAsync(
-            x => x.UserName == userName && x.GroupId == groupId, cancellationToken);
+            x => x.UserId == targetUserId.Value && x.GroupId == groupId, cancellationToken);
         if (membership is null)
         {
-            membership = new MembershipRecord { UserName = userName, GroupId = groupId };
+            membership = new MembershipRecord { UserId = targetUserId.Value, GroupId = groupId };
             db.Memberships.Add(membership);
         }
         membership.Method = normalizedMethod;
@@ -450,11 +459,15 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (!await db.Users.AnyAsync(x => x.Name == userName, cancellationToken))
+        int? targetUserId = await db.Users.AsNoTracking()
+            .Where(x => x.Name == userName)
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (targetUserId is null)
             return OwnedResourceResult.NotFound;
 
         var membership = await db.Memberships.SingleOrDefaultAsync(
-            x => x.UserName == userName && x.GroupId == groupId, cancellationToken);
+            x => x.UserId == targetUserId.Value && x.GroupId == groupId, cancellationToken);
         if (membership is null)
         {
             if (group!.IsPublic)
@@ -492,27 +505,30 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.Conflict;
 
         var distinct = userNames.Distinct(StringComparer.Ordinal).ToArray();
-        var existingUsers = new HashSet<string>(StringComparer.Ordinal);
+        var existingUsers = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (string[] chunk in distinct.Chunk(500))
         {
-            existingUsers.UnionWith(await db.Users.AsNoTracking()
+            var found = await db.Users.AsNoTracking()
                 .Where(x => chunk.Contains(x.Name))
-                .Select(x => x.Name)
-                .ToArrayAsync(cancellationToken));
+                .Select(x => new { x.Name, x.Id })
+                .ToArrayAsync(cancellationToken);
+            foreach (var item in found)
+                existingUsers[item.Name] = item.Id;
         }
-        if (distinct.Any(x => !existingUsers.Contains(x)))
+        if (distinct.Any(x => !existingUsers.ContainsKey(x)))
             return OwnedResourceResult.NotFound;
 
-        var members = new HashSet<string>(StringComparer.Ordinal);
-        foreach (string[] chunk in distinct.Chunk(500))
+        int[] targetIds = [.. distinct.Select(x => existingUsers[x])];
+        var existingMemberIds = new HashSet<int>();
+        foreach (int[] chunk in targetIds.Chunk(500))
         {
-            members.UnionWith(await db.Memberships.AsNoTracking()
-                .Where(x => x.GroupId == groupId && chunk.Contains(x.UserName))
-                .Select(x => x.UserName)
+            existingMemberIds.UnionWith(await db.Memberships.AsNoTracking()
+                .Where(x => x.GroupId == groupId && chunk.Contains(x.UserId))
+                .Select(x => x.UserId)
                 .ToArrayAsync(cancellationToken));
         }
-        foreach (string userName in distinct.Where(x => !members.Contains(x)))
-            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = groupId });
+        foreach (int targetUserId in targetIds.Where(x => !existingMemberIds.Contains(x)))
+            db.Memberships.Add(new MembershipRecord { UserId = targetUserId, GroupId = groupId });
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -542,14 +558,14 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.Conflict;
 
         var distinct = userNames.Distinct(StringComparer.Ordinal).ToArray();
-        int existing = 0;
+        var targetIds = new List<int>(distinct.Length);
         foreach (string[] chunk in distinct.Chunk(500))
-            existing += await db.Users.AsNoTracking().CountAsync(x => chunk.Contains(x.Name), cancellationToken);
-        if (existing != distinct.Length)
+            targetIds.AddRange(await db.Users.AsNoTracking().Where(x => chunk.Contains(x.Name)).Select(x => x.Id).ToArrayAsync(cancellationToken));
+        if (targetIds.Count != distinct.Length)
             return OwnedResourceResult.NotFound;
-        foreach (string[] chunk in distinct.Chunk(500))
+        foreach (int[] chunk in targetIds.Chunk(500))
         {
-            await db.Memberships.Where(x => x.GroupId == groupId && chunk.Contains(x.UserName))
+            await db.Memberships.Where(x => x.GroupId == groupId && chunk.Contains(x.UserId))
                 .ExecuteDeleteAsync(cancellationToken);
         }
         await BumpRevisionAsync(db, cancellationToken);
@@ -613,10 +629,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     private static async Task AddPublicMembershipsAsync(StorageContext db, int groupId, CancellationToken cancellationToken)
     {
         var missing = await (from user in db.Users
-                             where !db.Memberships.Any(x => x.GroupId == groupId && x.UserName == user.Name)
-                             select user.Name).ToArrayAsync(cancellationToken);
-        foreach (var userName in missing)
-            db.Memberships.Add(new MembershipRecord { UserName = userName, GroupId = groupId });
+                             where !db.Memberships.Any(x => x.GroupId == groupId && x.UserId == user.Id)
+                             select user.Id).ToArrayAsync(cancellationToken);
+        foreach (int missingUserId in missing)
+            db.Memberships.Add(new MembershipRecord { UserId = missingUserId, GroupId = groupId });
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -1083,7 +1099,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         string UserName,
         string? Method,
         string? Password,
-        ulong DataLimitInBytes);
+        long DataLimitInBytes);
 
     private static OwnedNodeInfo ToNodeInfo(NodeRecord node, string groupName, NodeValueRecord[] values)
     {

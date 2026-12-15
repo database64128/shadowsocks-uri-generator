@@ -116,8 +116,11 @@ public sealed class OutlineApiClient : IDisposable
         => _httpClient.PutAsJsonAsync(new Uri(_accessKeysSlashUri, $"{id}/name"), new OutlineServerName(name), OutlineJsonSerializerContext.Default.OutlineServerName, cancellationToken);
 
     /// <summary>Sets a data limit in bytes on an access key.</summary>
-    public Task<HttpResponseMessage> SetAccessKeyDataLimitAsync(string id, ulong dataLimit, CancellationToken cancellationToken = default)
-        => _httpClient.PutAsJsonAsync(new Uri(_accessKeysSlashUri, $"{id}/data-limit"), new OutlineDataLimitRequest(new(dataLimit)), OutlineJsonSerializerContext.Default.OutlineDataLimitRequest, cancellationToken);
+    public Task<HttpResponseMessage> SetAccessKeyDataLimitAsync(string id, long dataLimit, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(dataLimit);
+        return _httpClient.PutAsJsonAsync(new Uri(_accessKeysSlashUri, $"{id}/data-limit"), new OutlineDataLimitRequest(new(dataLimit)), OutlineJsonSerializerContext.Default.OutlineDataLimitRequest, cancellationToken);
+    }
 
     /// <summary>Removes the data limit from an access key.</summary>
     public Task<HttpResponseMessage> DeleteAccessKeyDataLimitAsync(string id, CancellationToken cancellationToken = default)
@@ -128,8 +131,11 @@ public sealed class OutlineApiClient : IDisposable
         => _httpClient.GetFromJsonAsync(_dataUsageUri, OutlineJsonSerializerContext.Default.OutlineDataUsage, cancellationToken);
 
     /// <summary>Sets the default data limit in bytes for all access keys.</summary>
-    public Task<HttpResponseMessage> SetDataLimitAsync(ulong dataLimit, CancellationToken cancellationToken = default)
-        => _httpClient.PutAsJsonAsync(_dataLimitUri, new OutlineDataLimitRequest(new(dataLimit)), OutlineJsonSerializerContext.Default.OutlineDataLimitRequest, cancellationToken);
+    public Task<HttpResponseMessage> SetDataLimitAsync(long dataLimit, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(dataLimit);
+        return _httpClient.PutAsJsonAsync(_dataLimitUri, new OutlineDataLimitRequest(new(dataLimit)), OutlineJsonSerializerContext.Default.OutlineDataLimitRequest, cancellationToken);
+    }
 
     /// <summary>Removes the default data limit for all access keys.</summary>
     public Task<HttpResponseMessage> DeleteDataLimitAsync(CancellationToken cancellationToken = default)

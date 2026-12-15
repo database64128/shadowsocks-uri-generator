@@ -24,7 +24,7 @@ public enum OnlineConfigLookupStatus
 }
 
 /// <summary>Summarizes a user's identity and data usage for online configuration delivery.</summary>
-public sealed record OnlineConfigUser(int Id, ulong BytesUsed, ulong BytesRemaining);
+public sealed record OnlineConfigUser(int Id, long BytesUsed, long BytesRemaining);
 
 /// <summary>Represents the result of resolving online configuration for a delivery request.</summary>
 public sealed record OnlineConfigLookupResult(
@@ -63,11 +63,11 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         if (users.Length != 1)
             return new(OnlineConfigLookupStatus.UserNotFound);
         var userRow = users[0];
-        ulong bytesUsed = await TrafficDatabase.GetLifetimeUserBytesAsync(db, userRow.Id, userRow.Name, cancellationToken);
+        long bytesUsed = await TrafficDatabase.GetLifetimeUserBytesAsync(db, userRow.Id, userRow.Name, cancellationToken);
         var onlineConfigUser = new OnlineConfigUser(
             userRow.Id,
             bytesUsed,
-            userRow.DataLimitInBytes > bytesUsed ? userRow.DataLimitInBytes - bytesUsed : 0UL);
+            userRow.DataLimitInBytes > bytesUsed ? userRow.DataLimitInBytes - bytesUsed : 0L);
 
         var requestedGroups = groups.Distinct(StringComparer.Ordinal).ToArray();
         if (requestedGroups.Length > 0)
@@ -96,7 +96,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         }
 
         var membershipsQuery = db.Memberships.AsNoTracking()
-            .Where(x => x.UserName == userRow.Name && x.Method != "" && x.Password != "");
+            .Where(x => x.UserId == userRow.Id && x.Method != "" && x.Password != "");
         int[] requestedGroupIds = [];
         if (requestedGroups.Length > 0)
         {
@@ -191,7 +191,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         return rows.Length == distinct.Length ? [.. rows.Select(x => x.Id)] : null;
     }
 
-    private sealed record UserRecordView(string Name, int Id, ulong DataLimitInBytes, ulong PerGroupDataLimitInBytes);
+    private sealed record UserRecordView(string Name, int Id, long DataLimitInBytes, long PerGroupDataLimitInBytes);
 
     private sealed record NodeRow(
         int GroupId,

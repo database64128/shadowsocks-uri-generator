@@ -26,7 +26,6 @@ public class TelegramCommandTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "secretA" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "secreta" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
         });
         var database = new OnlineConfigDatabase(store.Options);
@@ -52,9 +51,8 @@ public class TelegramCommandTests
                 new GroupRecord { Id = 2, Name = "aliceTeam", OwnerUserId = 1 },
                 new GroupRecord { Id = 3, Name = "bobTeam", OwnerUserId = 2 });
             db.Memberships.AddRange(
-                new MembershipRecord { UserName = "alice", GroupId = 2 },
-                new MembershipRecord { UserName = "bob", GroupId = 3 });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
+                new MembershipRecord { UserId = 1, GroupId = 2 },
+                new MembershipRecord { UserId = 2, GroupId = 3 });
             return Task.CompletedTask;
         });
 
@@ -97,7 +95,6 @@ public class TelegramCommandTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             return Task.CompletedTask;
         });
         await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1);
@@ -135,8 +132,7 @@ public class TelegramCommandTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "My Group", OwnerUserId = 1 });
-            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
             return Task.CompletedTask;
         });
         await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1);
@@ -175,7 +171,6 @@ public class TelegramCommandTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
         });
         var responses = new ReplyHandler();
@@ -256,7 +251,6 @@ public class TelegramCommandTests
             db.Groups.AddRange(
                 new GroupRecord { Name = oldGroupName, OwnerUserId = 1 },
                 new GroupRecord { Name = "BlueDesk", OwnerUserId = 1 });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             return Task.CompletedTask;
         });
         await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
@@ -295,7 +289,6 @@ public class TelegramCommandTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
         });
         var telegram = new TelegramStore(store.Options);
@@ -354,7 +347,6 @@ public class TelegramCommandTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             return Task.CompletedTask;
         });
         var telegram = new TelegramStore(store.Options);

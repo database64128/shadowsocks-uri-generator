@@ -35,14 +35,14 @@ public static class ReportCommand
         {
             var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
             var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
-            ulong outlineBytes = rows.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
-            ulong lifetime = rows.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
-            ulong remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0UL;
+            long outlineBytes = rows.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
+            long lifetime = rows.Aggregate(0L, (sum, row) => sum + row.LifetimeBytesUsed);
+            long remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0L;
             return (user.Name, Total: traffic.TotalBytes + outlineBytes, traffic.DownlinkBytes, traffic.UplinkBytes, Remaining: remaining);
         }).OrderByDescending(x => x.Total).ToArray();
 
-        ulong totalBytesUsed = groupRecords.Aggregate(0UL, (total, x) => total + x.TotalBytes + x.OutlineBytes);
-        ulong totalBytesRemaining = groupRecords.Where(x => x.DataLimitInBytes != 0UL).Aggregate(0UL, (total, x) => total + x.BytesRemaining);
+        long totalBytesUsed = groupRecords.Aggregate(0L, (total, x) => total + x.TotalBytes + x.OutlineBytes);
+        long totalBytesRemaining = groupRecords.Where(x => x.DataLimitInBytes != 0L).Aggregate(0L, (total, x) => total + x.BytesRemaining);
         var groups = groupRecords
             .OrderByDescending(x => x.TotalBytes + x.OutlineBytes)
             .Select(x => (x.Group, Total: x.TotalBytes + x.OutlineBytes, x.Traffic.DownlinkBytes, x.Traffic.UplinkBytes, x.BytesRemaining))
@@ -51,9 +51,9 @@ public static class ReportCommand
         var replyBuilder = new StringBuilder();
         replyBuilder.AppendLine(@"In the last 30 days \(UTC\):");
         replyBuilder.AppendLine();
-        if (totalBytesUsed != 0UL)
+        if (totalBytesUsed != 0L)
             replyBuilder.AppendLine($"Total data used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesUsed))}*");
-        if (totalBytesRemaining != 0UL)
+        if (totalBytesRemaining != 0L)
             replyBuilder.AppendLine($"Total data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(totalBytesRemaining))}*");
 
         if (string.Equals(argument, "csv", StringComparison.Ordinal))
@@ -116,7 +116,7 @@ public static class ReportCommand
     private static string BuildTable(
         string title,
         string nameHeader,
-        IEnumerable<(string Name, ulong Total, ulong Downlink, ulong Uplink, ulong Remaining)> records)
+        IEnumerable<(string Name, long Total, long Downlink, long Uplink, long Remaining)> records)
     {
         var rows = records.Select(record => (
             Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.Name),
@@ -160,7 +160,7 @@ public static class ReportCommand
         return writer.ToString();
     }
 
-    private static string Format(ulong bytes) => bytes != 0UL
+    private static string Format(long bytes) => bytes != 0L
         ? ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes))
         : string.Empty;
 }

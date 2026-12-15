@@ -38,17 +38,17 @@ public static class DataCommands
             : null;
         var ssmByGroup = ssm.ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
         var totalCounters = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
-        ulong outlineBytes = groups.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
-        ulong lifetimeBytes = groups.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
+        long outlineBytes = groups.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
+        long lifetimeBytes = groups.Aggregate(0L, (sum, row) => sum + row.LifetimeBytesUsed);
 
         var builder = new StringBuilder();
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
         builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
         AppendCounters(builder, "Total", totalCounters, outlineBytes);
         builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(lifetimeBytes))}*");
-        if (target.DataLimitInBytes != 0UL)
+        if (target.DataLimitInBytes != 0L)
         {
-            ulong remaining = target.DataLimitInBytes > lifetimeBytes ? target.DataLimitInBytes - lifetimeBytes : 0UL;
+            long remaining = target.DataLimitInBytes > lifetimeBytes ? target.DataLimitInBytes - lifetimeBytes : 0L;
             builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
             builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(remaining))}*");
         }
@@ -89,7 +89,7 @@ public static class DataCommands
             writer.WriteTableRow(widths, [Name, Total, Download, Upload]);
         writer.WriteTableBorder(widths);
         builder.AppendLine("```");
-        if (outlineBytes != 0UL)
+        if (outlineBytes != 0L)
             builder.AppendLine(@"Outline usage is included only in total bytes because Outline reports a single cumulative counter\.");
         return await context.ReplyAsync(builder.ToString(), cancellationToken);
     }
@@ -122,9 +122,9 @@ public static class DataCommands
         }
         var builder = new StringBuilder();
         builder.AppendLine($"User: *{ChatHelper.EscapeMarkdownV2Plaintext(target.Name)}*");
-        if (target.DataLimitInBytes != 0UL)
+        if (target.DataLimitInBytes != 0L)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.DataLimitInBytes))}*");
-        if (target.PerGroupDataLimitInBytes != 0UL)
+        if (target.PerGroupDataLimitInBytes != 0L)
             builder.AppendLine($"Per\\-group data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(target.PerGroupDataLimitInBytes))}*");
 
         if (customLimits.Length > 0)
@@ -199,10 +199,10 @@ public static class DataCommands
         var builder = new StringBuilder();
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(groupName)}*");
         builder.AppendLine($"Range: *{ChatHelper.EscapeMarkdownV2Plaintext(range.Describe())}*");
-        AppendCounters(builder, "Total", ssmGroup.Totals, usage?.OutlineBytes ?? 0UL);
+        AppendCounters(builder, "Total", ssmGroup.Totals, usage?.OutlineBytes ?? 0L);
         if (usage is not null)
             builder.AppendLine($"Lifetime used: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.LifetimeBytesUsed))}*");
-        if (usage is not null && usage.DataLimitInBytes != 0UL)
+        if (usage is not null && usage.DataLimitInBytes != 0L)
         {
             builder.AppendLine($"Data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.DataLimitInBytes))}*");
             builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining))}*");
@@ -289,9 +289,9 @@ public static class DataCommands
 
         var builder = new StringBuilder();
         builder.AppendLine($"Group: *{ChatHelper.EscapeMarkdownV2Plaintext(limits.Group)}*");
-        if (limits.DataLimitInBytes != 0UL)
+        if (limits.DataLimitInBytes != 0L)
             builder.AppendLine($"Global data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.DataLimitInBytes))}*");
-        if (limits.PerUserDataLimitInBytes != 0UL)
+        if (limits.PerUserDataLimitInBytes != 0L)
             builder.AppendLine($"Per\\-user data limit: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(limits.PerUserDataLimitInBytes))}*");
 
         if (limits.CustomLimits.Count > 0)
@@ -385,7 +385,7 @@ public static class DataCommands
         return true;
     }
 
-    private static void AppendCounters(StringBuilder builder, string label, TrafficCounters counters, ulong outlineBytes)
+    private static void AppendCounters(StringBuilder builder, string label, TrafficCounters counters, long outlineBytes)
     {
         builder.AppendLine($"{label}: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.TotalBytes))}*");
         builder.AppendLine($"Download: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(counters.DownlinkBytes))}*");
@@ -394,10 +394,10 @@ public static class DataCommands
         builder.AppendLine($"Uplink packets: *{counters.UplinkPackets}*");
         builder.AppendLine($"TCP sessions: *{counters.TcpSessions}*");
         builder.AppendLine($"UDP sessions: *{counters.UdpSessions}*");
-        if (outlineBytes != 0UL)
+        if (outlineBytes != 0L)
             builder.AppendLine($"Outline current total: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(outlineBytes))}*");
     }
 
-    private static string FormatBytes(ulong bytes) =>
+    private static string FormatBytes(long bytes) =>
         ChatHelper.EscapeMarkdownV2CodeBlock(InteractionHelper.HumanReadableDataString1024(bytes));
 }

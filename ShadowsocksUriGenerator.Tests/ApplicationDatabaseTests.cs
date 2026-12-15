@@ -173,7 +173,6 @@ public class ApplicationDatabaseTests
                 db.SsmUserTrafficSamples.Add(new SsmUserTrafficSampleRecord
                 {
                     SampleId = sample.Id,
-                    UserName = "alice",
                     UserId = alice!.Id,
                 });
                 db.SsmUserTrafficSamples.Add(new SsmUserTrafficSampleRecord
@@ -184,8 +183,12 @@ public class ApplicationDatabaseTests
             });
 
             await Assert.That((await admin.RenameUserAsync("alice", "alicia")).Changed).IsTrue();
-            await Assert.That(await ReadSampleName(store, sampleId, alice!.Id)).IsEqualTo("alicia");
-            await Assert.That(await ReadSampleName(store, sampleId, null)).IsEqualTo("alice");
+            var traffic = await new TrafficDatabase(store.Options).GetSsmGroupAsync("group", TrafficRange.All);
+            await Assert.That(traffic!.Users.Single(x => x.UserId == alice!.Id).UserName).IsEqualTo("alicia");
+            await Assert.That(traffic.Users.Single(x => x.UserId is null).UserName).IsEqualTo("alice");
+            await Assert.That(await store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking()
+                .Where(x => x.SampleId == sampleId && x.UserId == alice!.Id)
+                .Select(x => x.UserName).SingleAsync())).IsNull();
             await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking()
                 .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alicia");
         }
@@ -194,9 +197,4 @@ public class ApplicationDatabaseTests
             TestDirectory.Delete(root, recursive: true);
         }
     }
-
-    private static Task<string> ReadSampleName(StorageDatabase store, long sampleId, int? userId) =>
-        store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking()
-            .Where(x => x.SampleId == sampleId && x.UserId == userId)
-            .Select(x => x.UserName).SingleAsync());
 }

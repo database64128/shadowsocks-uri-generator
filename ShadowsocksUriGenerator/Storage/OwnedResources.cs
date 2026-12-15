@@ -57,9 +57,9 @@ public sealed record OwnedGroupMember(
     bool HasCredential,
     string? Method,
     string? Password,
-    ulong DataLimitInBytes,
-    ulong BytesUsed,
-    ulong BytesRemaining);
+    long DataLimitInBytes,
+    long BytesUsed,
+    long BytesRemaining);
 
 /// <summary>Group membership details for an owner.</summary>
 public sealed record OwnedGroupMembers(bool IsPublic, IReadOnlyList<OwnedGroupMember> Members);

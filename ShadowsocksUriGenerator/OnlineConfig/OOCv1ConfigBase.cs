@@ -20,13 +20,13 @@ public class OOCv1ConfigBase
     /// Gets or sets the amount of data used in bytes.
     /// Optional.
     /// </summary>
-    public ulong? BytesUsed { get; set; }
+    public long? BytesUsed { get; set; }
 
     /// <summary>
     /// Gets or sets the amount of data remaining in bytes.
     /// Optional.
     /// </summary>
-    public ulong? BytesRemaining { get; set; }
+    public long? BytesRemaining { get; set; }
 
     /// <summary>
     /// Gets or sets the expiry date of the configuration.

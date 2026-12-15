@@ -44,8 +44,9 @@ internal static class TestDatabase
 
     public static Task<MembershipRecord?> FindMembershipAsync(this StorageDatabase store, string userName, string groupName, CancellationToken cancellationToken = default) =>
         store.ReadAsync(db => (from membership in db.Memberships.AsNoTracking()
+                               join u in db.Users.AsNoTracking() on membership.UserId equals u.Id
                                join g in db.Groups.AsNoTracking() on membership.GroupId equals g.Id
-                               where membership.UserName == userName && g.Name == groupName
+                               where u.Name == userName && g.Name == groupName
                                select membership).SingleOrDefaultAsync(cancellationToken), cancellationToken);
 
     public static Task<GroupRecord?> FindGroupAsync(this StorageDatabase store, string name, CancellationToken cancellationToken = default) =>

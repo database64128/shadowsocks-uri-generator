@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 11;
+    public const int CurrentSchemaVersion = 12;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -25,10 +25,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         var created = await db.Database.EnsureCreatedAsync(cancellationToken);
         if (created)
         {
-            db.Revisions.Add(new RevisionRecord { Id = 1, SchemaVersion = CurrentSchemaVersion, NextUserId = 1, NextGroupId = 1 });
+            db.Revisions.Add(new RevisionRecord { Id = 1, SchemaVersion = CurrentSchemaVersion });
             db.Settings.Add(new SettingsRecord { Id = 1 });
             await db.SaveChangesAsync(cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
+            await EnsureTriggersAsync(db, cancellationToken);
         }
         else
             await UpgradeAsync(cancellationToken);
@@ -45,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesAsync(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV12Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -55,90 +56,115 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         }
 
         // The schema may have changed after releasing the read session and before acquiring this lock.
-        await using var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
-        if (schemaVersion is 7 or 8 or 9 or 10 or 11 && !await SchemaMatchesAsync(db, cancellationToken))
+        bool needsVacuum = false;
+        await using (var writeTransaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
-            // A previous development build advanced the revision while dropping the SSM history
-            // tables, accumulating usage into columns this model no longer has, and adding
-            // case-insensitive and unique indexes. Rewind it so the v6 to v7 step repairs everything.
-            schemaVersion = 6;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 1)
-        {
-            await db.Database.ExecuteSqlRawAsync("""
-                CREATE TABLE "ManagementTokens" ("UserUuid" TEXT NOT NULL, "Name" TEXT NOT NULL, "Hash" TEXT NOT NULL, CONSTRAINT "PK_ManagementTokens" PRIMARY KEY ("UserUuid", "Name"), CONSTRAINT "CK_ManagementTokens_Hash" CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'));
-                CREATE UNIQUE INDEX "IX_ManagementTokens_Hash" ON "ManagementTokens" ("Hash");
-                """, cancellationToken);
-            schemaVersion = 2;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 2 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 2)
-        {
-            await UpgradeV2ToV3Async(db, cancellationToken);
-            schemaVersion = 3;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 3 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 3)
-        {
-            await UpgradeV3ToV4Async(db, cancellationToken);
-            schemaVersion = 4;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 4 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 4)
-        {
-            // Telegram associations are authorized directly. Early development builds kept a
-            // separate administrator approval table, which has no remaining readers or writers.
-            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS TelegramApprovals;", cancellationToken);
-            schemaVersion = 5;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 5 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 5)
-        {
-            await UpgradeV5ToV6Async(db, cancellationToken);
-            schemaVersion = 6;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 6)
-        {
-            await UpgradeV6ToV7Async(db, cancellationToken);
-            schemaVersion = 7;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 7 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 7)
-        {
-            await UpgradeV7ToV8Async(db, cancellationToken);
-            schemaVersion = 8;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 8 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 8)
-        {
-            // The v8 to v9 step only canonicalizes GUID text, which the normalization below performs.
-            schemaVersion = 9;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 9)
-        {
-            await UpgradeV9ToV10Async(db, cancellationToken);
-            schemaVersion = 10;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 10 WHERE Id = 1", cancellationToken);
-        }
-        if (schemaVersion == 10)
-        {
-            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS BotSettings;", cancellationToken);
-            schemaVersion = 11;
-            await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 11 WHERE Id = 1", cancellationToken);
-        }
-        ValidateSchema(schemaVersion);
-        // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
-        // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
-        // uppercase "D" format.
-        await NormalizeGuidStorageAsync(db, cancellationToken);
-        if (!hasBearerTableAfterLock)
+            var (schemaVersion, hasBearerTableAfterLock) = await ReadSchemaAsync(db, cancellationToken);
+            if (schemaVersion is 7 or 8 or 9 or 10 or 11 && !await SchemaMatchesV7ToV11Async(db, cancellationToken))
+            {
+                // A previous development build advanced the revision while dropping the SSM history
+                // tables, accumulating usage into columns this model no longer has, and adding
+                // case-insensitive and unique indexes. Rewind it so the v6 to v7 step repairs everything.
+                schemaVersion = 6;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 1)
+            {
+                await db.Database.ExecuteSqlRawAsync("""
+                    CREATE TABLE "ManagementTokens" ("UserUuid" TEXT NOT NULL, "Name" TEXT NOT NULL, "Hash" TEXT NOT NULL, CONSTRAINT "PK_ManagementTokens" PRIMARY KEY ("UserUuid", "Name"), CONSTRAINT "CK_ManagementTokens_Hash" CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'));
+                    CREATE UNIQUE INDEX "IX_ManagementTokens_Hash" ON "ManagementTokens" ("Hash");
+                    """, cancellationToken);
+                schemaVersion = 2;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 2 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 2)
+            {
+                await UpgradeV2ToV3Async(db, cancellationToken);
+                schemaVersion = 3;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 3 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 3)
+            {
+                await UpgradeV3ToV4Async(db, cancellationToken);
+                schemaVersion = 4;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 4 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 4)
+            {
+                // Telegram associations are authorized directly. Early development builds kept a
+                // separate administrator approval table, which has no remaining readers or writers.
+                await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS TelegramApprovals;", cancellationToken);
+                schemaVersion = 5;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 5 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 5)
+            {
+                await UpgradeV5ToV6Async(db, cancellationToken);
+                schemaVersion = 6;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 6 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 6)
+            {
+                await UpgradeV6ToV7Async(db, cancellationToken);
+                schemaVersion = 7;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 7 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 7)
+            {
+                await UpgradeV7ToV8Async(db, cancellationToken);
+                schemaVersion = 8;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 8 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 8)
+            {
+                // The v8 to v9 step only canonicalizes GUID text, which the normalization below performs.
+                schemaVersion = 9;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 9)
+            {
+                await UpgradeV9ToV10Async(db, cancellationToken);
+                schemaVersion = 10;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 10 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 10)
+            {
+                await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS BotSettings;", cancellationToken);
+                schemaVersion = 11;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 11 WHERE Id = 1", cancellationToken);
+            }
+            if (schemaVersion == 11)
+            {
+                await UpgradeV11ToV12Async(db, hasBearerTableAfterLock, cancellationToken);
+                schemaVersion = 12;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 12 WHERE Id = 1", cancellationToken);
+                needsVacuum = true;
+            }
+            ValidateSchema(schemaVersion);
+            // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
+            // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
+            // uppercase "D" format.
+            await NormalizeGuidStorageAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
-        await writeTransaction.CommitAsync(cancellationToken);
+            await EnsureTriggersAsync(db, cancellationToken);
+            needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
+            await writeTransaction.CommitAsync(cancellationToken);
+        }
+
+        if (needsVacuum)
+            await db.Database.ExecuteSqlRawAsync("VACUUM;", cancellationToken);
     }
+
+    private static Task EnsureTriggersAsync(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER IF NOT EXISTS "TR_Users_PreserveTrafficUserName"
+            BEFORE DELETE ON "Users"
+            BEGIN
+                UPDATE "SsmUserTrafficSamples"
+                SET "UserName" = OLD."Name"
+                WHERE "UserId" = OLD."Id" AND "UserName" IS NULL;
+            END;
+            """, cancellationToken);
 
     private static async Task<(int Version, bool HasBearerTable)> ReadSchemaAsync(StorageContext db, CancellationToken cancellationToken)
     {
@@ -146,7 +172,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11))
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12))
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
@@ -170,9 +196,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
 
     private static async Task<int> UpgradeV5ToV6Async(StorageContext db, CancellationToken cancellationToken)
     {
-        string membershipPredicate = await ColumnExistsAsync(db, "Memberships", "GroupName", cancellationToken)
+        string groupPredicate = await ColumnExistsAsync(db, "Memberships", "GroupName", cancellationToken)
             ? "m.GroupName = Groups.Name"
             : "m.GroupId = Groups.Id";
+        string userPredicate = await ColumnExistsAsync(db, "Memberships", "UserName", cancellationToken)
+            ? "m.UserName = u.Name"
+            : "m.UserId = u.Id";
         return await db.Database.ExecuteSqlRawAsync("""
             ALTER TABLE Groups ADD COLUMN IsPublic INTEGER NOT NULL DEFAULT 0;
             UPDATE Groups
@@ -182,11 +211,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                          SELECT 1 FROM Users u
                          WHERE NOT EXISTS (
                              SELECT 1 FROM Memberships m
-                             WHERE {predicate} AND m.UserName = u.Name))
+                             WHERE {groupPredicate} AND {userPredicate}))
                 THEN 1
                 ELSE 0
             END;
-            """.Replace("{predicate}", membershipPredicate, StringComparison.Ordinal), cancellationToken);
+            """.Replace("{groupPredicate}", groupPredicate, StringComparison.Ordinal)
+               .Replace("{userPredicate}", userPredicate, StringComparison.Ordinal), cancellationToken);
     }
 
     private static async Task<int> UpgradeV6ToV7Async(StorageContext db, CancellationToken cancellationToken)
@@ -211,37 +241,45 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 DROP INDEX IX_BotAssociations_UserId;
                 CREATE INDEX IX_BotAssociations_UserId ON BotAssociations (UserId);
                 """);
-        statements.Add("""
-            CREATE TABLE IF NOT EXISTS SsmTrafficSamples (
-                Id INTEGER NOT NULL CONSTRAINT PK_SsmTrafficSamples PRIMARY KEY AUTOINCREMENT,
-                GroupName TEXT NOT NULL,
-                CollectedAtUnixTimeMilliseconds INTEGER NOT NULL,
-                DownlinkPackets TEXT NOT NULL,
-                DownlinkBytes TEXT NOT NULL,
-                UplinkPackets TEXT NOT NULL,
-                UplinkBytes TEXT NOT NULL,
-                TcpSessions TEXT NOT NULL,
-                UdpSessions TEXT NOT NULL,
-                CONSTRAINT FK_SsmTrafficSamples_Groups_GroupName FOREIGN KEY (GroupName) REFERENCES Groups (Name) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS IX_SsmTrafficSamples_GroupName_CollectedAtUnixTimeMilliseconds ON SsmTrafficSamples (GroupName, CollectedAtUnixTimeMilliseconds);
-            CREATE TABLE IF NOT EXISTS SsmUserTrafficSamples (
-                Id INTEGER NOT NULL CONSTRAINT PK_SsmUserTrafficSamples PRIMARY KEY AUTOINCREMENT,
-                SampleId INTEGER NOT NULL,
-                UserName TEXT NOT NULL,
-                UserId INTEGER NULL,
-                DownlinkPackets TEXT NOT NULL,
-                DownlinkBytes TEXT NOT NULL,
-                UplinkPackets TEXT NOT NULL,
-                UplinkBytes TEXT NOT NULL,
-                TcpSessions TEXT NOT NULL,
-                UdpSessions TEXT NOT NULL,
-                CONSTRAINT FK_SsmUserTrafficSamples_SsmTrafficSamples_SampleId FOREIGN KEY (SampleId) REFERENCES SsmTrafficSamples (Id) ON DELETE CASCADE,
-                CONSTRAINT FK_SsmUserTrafficSamples_Users_UserId FOREIGN KEY (UserId) REFERENCES Users (Id) ON DELETE SET NULL
-            );
-            CREATE INDEX IF NOT EXISTS IX_SsmUserTrafficSamples_SampleId_UserName ON SsmUserTrafficSamples (SampleId, UserName);
-            CREATE INDEX IF NOT EXISTS IX_SsmUserTrafficSamples_UserId ON SsmUserTrafficSamples (UserId);
-            """);
+        if (!await TableExistsAsync(db, "SsmTrafficSamples", cancellationToken))
+        {
+            statements.Add("""
+                CREATE TABLE SsmTrafficSamples (
+                    Id INTEGER NOT NULL CONSTRAINT PK_SsmTrafficSamples PRIMARY KEY AUTOINCREMENT,
+                    GroupName TEXT NOT NULL,
+                    CollectedAtUnixTimeMilliseconds INTEGER NOT NULL,
+                    DownlinkPackets TEXT NOT NULL,
+                    DownlinkBytes TEXT NOT NULL,
+                    UplinkPackets TEXT NOT NULL,
+                    UplinkBytes TEXT NOT NULL,
+                    TcpSessions TEXT NOT NULL,
+                    UdpSessions TEXT NOT NULL,
+                    CONSTRAINT FK_SsmTrafficSamples_Groups_GroupName FOREIGN KEY (GroupName) REFERENCES Groups (Name) ON DELETE CASCADE
+                );
+                CREATE INDEX IX_SsmTrafficSamples_GroupName_CollectedAtUnixTimeMilliseconds ON SsmTrafficSamples (GroupName, CollectedAtUnixTimeMilliseconds);
+                """);
+        }
+        if (!await TableExistsAsync(db, "SsmUserTrafficSamples", cancellationToken))
+        {
+            statements.Add("""
+                CREATE TABLE SsmUserTrafficSamples (
+                    Id INTEGER NOT NULL CONSTRAINT PK_SsmUserTrafficSamples PRIMARY KEY AUTOINCREMENT,
+                    SampleId INTEGER NOT NULL,
+                    UserName TEXT NOT NULL,
+                    UserId INTEGER NULL,
+                    DownlinkPackets TEXT NOT NULL,
+                    DownlinkBytes TEXT NOT NULL,
+                    UplinkPackets TEXT NOT NULL,
+                    UplinkBytes TEXT NOT NULL,
+                    TcpSessions TEXT NOT NULL,
+                    UdpSessions TEXT NOT NULL,
+                    CONSTRAINT FK_SsmUserTrafficSamples_SsmTrafficSamples_SampleId FOREIGN KEY (SampleId) REFERENCES SsmTrafficSamples (Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_SsmUserTrafficSamples_Users_UserId FOREIGN KEY (UserId) REFERENCES Users (Id) ON DELETE SET NULL
+                );
+                CREATE INDEX IX_SsmUserTrafficSamples_SampleId_UserName ON SsmUserTrafficSamples (SampleId, UserName);
+                CREATE INDEX IX_SsmUserTrafficSamples_UserId ON SsmUserTrafficSamples (UserId);
+                """);
+        }
         int result = await db.Database.ExecuteSqlRawAsync(string.Join(Environment.NewLine, statements), cancellationToken);
 
         var oldTables = await ReadRowsAsync(
@@ -397,7 +435,20 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return indexes.Any(x => string.Equals(x.Item1, index, StringComparison.Ordinal) && x.Item2 != 0);
     }
 
-    private static async Task<bool> SchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> TableExistsAsync(
+        StorageContext db,
+        string table,
+        CancellationToken cancellationToken)
+    {
+        var names = await ReadRowsAsync(
+            db,
+            $"SELECT name FROM sqlite_schema WHERE type = 'table' AND name = '{table}'",
+            reader => reader.GetString(0),
+            cancellationToken);
+        return names.Count != 0;
+    }
+
+    private static async Task<bool> SchemaMatchesV7ToV11Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userColumns = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => reader.GetString(1), cancellationToken);
         if (userColumns.Contains("BytesUsed", StringComparer.Ordinal))
@@ -414,15 +465,49 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             if (!columns.Contains("GroupId", StringComparer.Ordinal))
                 return false;
         }
-        var revisionColumns = await ReadRowsAsync(db, "PRAGMA table_info(\"Revisions\")", reader => reader.GetString(1), cancellationToken);
-        if (!revisionColumns.Contains("NextGroupId", StringComparer.Ordinal))
-            return false;
         var tables = await ReadRowsAsync(
             db,
             "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('SsmTrafficSamples', 'SsmUserTrafficSamples')",
             reader => reader.GetString(0),
             cancellationToken);
         return tables.Contains("SsmTrafficSamples") && tables.Contains("SsmUserTrafficSamples");
+    }
+
+    private static async Task<bool> SchemaMatchesV12Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        if (await TableExistsAsync(db, "sqlite_sequence", cancellationToken))
+            return false;
+        var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
+        if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
+            || !userCols.Any(x => string.Equals(x.Name, "Id", StringComparison.Ordinal) && x.Pk == 1)
+            || !userCols.Any(x => string.Equals(x.Name, "DataLimitInBytes", StringComparison.Ordinal) && string.Equals(x.Type, "INTEGER", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var revCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Revisions\")", reader => reader.GetString(1), cancellationToken);
+        if (revCols.Contains("NextUserId", StringComparer.Ordinal) || revCols.Contains("NextGroupId", StringComparer.Ordinal))
+            return false;
+        var memberCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Memberships\")", reader => reader.GetString(1), cancellationToken);
+        if (!memberCols.Contains("UserId", StringComparer.Ordinal) || memberCols.Contains("UserName", StringComparer.Ordinal))
+            return false;
+        var sampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
+        if (!sampleCols.Any(x => string.Equals(x.Name, "CollectedAt", StringComparison.Ordinal))
+            || !sampleCols.Any(x => string.Equals(x.Name, "DownlinkBytes", StringComparison.Ordinal) && string.Equals(x.Type, "INTEGER", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var userSampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmUserTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
+        if (!userSampleCols.Any(x => string.Equals(x.Name, "DownlinkBytes", StringComparison.Ordinal) && string.Equals(x.Type, "INTEGER", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var triggers = await ReadRowsAsync(
+            db,
+            "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name = 'TR_Users_PreserveTrafficUserName'",
+            reader => reader.GetString(0),
+            cancellationToken);
+        if (triggers.Count == 0)
+            return false;
+        var bearerIndexes = await ReadRowsAsync(
+            db,
+            "SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'IX_bearer_tokens_owner_user_id'",
+            reader => reader.GetString(0),
+            cancellationToken);
+        return bearerIndexes.Count != 0;
     }
 
     private sealed record LegacyUser(string Name, string Secret, int Id);
@@ -782,6 +867,447 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ALTER TABLE Groups ADD COLUMN SsmEndpointExempt INTEGER NOT NULL DEFAULT 0;
             UPDATE Groups SET SsmEndpointExempt = 1 WHERE SsmBaseUri IS NOT NULL;
             """, cancellationToken);
+    }
+
+    /// <summary>
+    /// Rebuilds the schema to use native INTEGER storage for counters, limits, and Unix-second timestamps,
+    /// removes AUTOINCREMENT and ID-allocator columns, makes Users.Id the primary key, switches Memberships
+    /// to UserId, and drops redundant UserName copies from known-user traffic samples.
+    /// </summary>
+    private static async Task UpgradeV11ToV12Async(StorageContext db, bool hasBearerTable, CancellationToken cancellationToken)
+    {
+        await ValidateNonNegativeInt64ColumnsAsync(db, "Users", ["DataLimitInBytes", "PerGroupDataLimitInBytes"], [], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "Memberships", ["DataLimitInBytes"], [], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "Groups", ["DataLimitInBytes", "PerUserDataLimitInBytes"], ["OutlineAccessKeyDataLimit"], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "OutlineKeys", [], ["DataLimit"], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "OutlineUsage", ["Bytes"], [], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "SsmTrafficSamples",
+            ["DownlinkPackets", "DownlinkBytes", "UplinkPackets", "UplinkBytes", "TcpSessions", "UdpSessions"], [], cancellationToken);
+        await ValidateNonNegativeInt64ColumnsAsync(db, "SsmUserTrafficSamples",
+            ["DownlinkPackets", "DownlinkBytes", "UplinkPackets", "UplinkBytes", "TcpSessions", "UdpSessions"], [], cancellationToken);
+
+        var outlineTimestamps = await ReadRowsAsync(
+            db,
+            "SELECT Id, HasOutlineServerInfo, OutlineCreatedTimestamp FROM Groups",
+            reader =>
+            {
+                int id = reader.GetInt32(0);
+                bool hasInfo = reader.GetInt64(1) != 0;
+                long? seconds = null;
+                if (hasInfo && !reader.IsDBNull(2))
+                {
+                    object raw = reader.GetValue(2);
+                    if (raw is long existingSeconds)
+                        seconds = existingSeconds;
+                    else if (raw is string text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+                        && parsed != DateTimeOffset.MinValue)
+                        seconds = parsed.ToUnixTimeSeconds();
+                }
+                return (Id: id, CreatedAt: seconds);
+            },
+            cancellationToken);
+
+        bool membershipsHasUserName = await ColumnExistsAsync(db, "Memberships", "UserName", cancellationToken);
+        bool samplesHasMilliseconds = await ColumnExistsAsync(db, "SsmTrafficSamples", "CollectedAtUnixTimeMilliseconds", cancellationToken);
+
+        string membershipInsert = membershipsHasUserName
+            ? """
+              INSERT INTO "Memberships_v12" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
+              SELECT u."Id", m."GroupId", m."Method", m."Password", CAST(m."DataLimitInBytes" AS INTEGER)
+              FROM "Memberships" m JOIN "Users" u ON u."Name" = m."UserName";
+              """
+            : """
+              INSERT INTO "Memberships_v12" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
+              SELECT "UserId", "GroupId", "Method", "Password", CAST("DataLimitInBytes" AS INTEGER)
+              FROM "Memberships";
+              """;
+
+        string collectedAtExpr = samplesHasMilliseconds
+            ? """CASE WHEN "CollectedAtUnixTimeMilliseconds" >= 0 OR "CollectedAtUnixTimeMilliseconds" % 1000 = 0 THEN "CollectedAtUnixTimeMilliseconds" / 1000 ELSE ("CollectedAtUnixTimeMilliseconds" / 1000) - 1 END"""
+            : "\"CollectedAt\"";
+
+        await db.Database.ExecuteSqlRawAsync("""
+            PRAGMA defer_foreign_keys = ON;
+
+            CREATE TABLE "Revisions_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Revisions" PRIMARY KEY,
+                "SchemaVersion" INTEGER NOT NULL,
+                "Revision" INTEGER NOT NULL
+            );
+            INSERT INTO "Revisions_v12" ("Id", "SchemaVersion", "Revision")
+            SELECT "Id", "SchemaVersion", "Revision" FROM "Revisions";
+
+            CREATE TABLE "Settings_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Settings" PRIMARY KEY,
+                "UserDataUsageDefaultSortBy" INTEGER NOT NULL,
+                "GroupDataUsageDefaultSortBy" INTEGER NOT NULL,
+                "OutlineServerApplyDefaultUserOnAssociation" INTEGER NOT NULL,
+                "OutlineServerApplyDataLimitOnAssociation" INTEGER NOT NULL,
+                "OutlineServerGlobalDefaultUser" TEXT NOT NULL,
+                "ApiRequestConcurrency" INTEGER NOT NULL,
+                "SsmTrafficRetentionDays" INTEGER NOT NULL,
+                "ApiServerBaseUrl" TEXT NOT NULL,
+                "ApiServerSecretPath" TEXT NOT NULL,
+                "ServiceRunIntervalSecs" INTEGER NOT NULL,
+                "ServicePullFromServers" INTEGER NOT NULL,
+                "ServiceDeployToServers" INTEGER NOT NULL
+            );
+            INSERT INTO "Settings_v12" ("Id", "UserDataUsageDefaultSortBy", "GroupDataUsageDefaultSortBy",
+                "OutlineServerApplyDefaultUserOnAssociation", "OutlineServerApplyDataLimitOnAssociation",
+                "OutlineServerGlobalDefaultUser", "ApiRequestConcurrency", "SsmTrafficRetentionDays",
+                "ApiServerBaseUrl", "ApiServerSecretPath", "ServiceRunIntervalSecs",
+                "ServicePullFromServers", "ServiceDeployToServers")
+            SELECT "Id", "UserDataUsageDefaultSortBy", "GroupDataUsageDefaultSortBy",
+                "OutlineServerApplyDefaultUserOnAssociation", "OutlineServerApplyDataLimitOnAssociation",
+                "OutlineServerGlobalDefaultUser", "ApiRequestConcurrency", "SsmTrafficRetentionDays",
+                "ApiServerBaseUrl", "ApiServerSecretPath", "ServiceRunIntervalSecs",
+                "ServicePullFromServers", "ServiceDeployToServers"
+            FROM "Settings";
+
+            CREATE TABLE "Users_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY,
+                "Name" TEXT NOT NULL,
+                "DeliverySecret" TEXT NOT NULL,
+                "DataLimitInBytes" INTEGER NOT NULL,
+                "PerGroupDataLimitInBytes" INTEGER NOT NULL,
+                CONSTRAINT "CK_Users_NonNegative" CHECK (DataLimitInBytes >= 0 AND PerGroupDataLimitInBytes >= 0)
+            );
+            INSERT INTO "Users_v12" ("Id", "Name", "DeliverySecret", "DataLimitInBytes", "PerGroupDataLimitInBytes")
+            SELECT "Id", "Name", "DeliverySecret", CAST("DataLimitInBytes" AS INTEGER), CAST("PerGroupDataLimitInBytes" AS INTEGER)
+            FROM "Users";
+
+            CREATE TABLE "Groups_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Groups" PRIMARY KEY,
+                "Name" TEXT NOT NULL,
+                "OwnerUserId" INTEGER NULL,
+                "IsPublic" INTEGER NOT NULL,
+                "DataLimitInBytes" INTEGER NOT NULL,
+                "PerUserDataLimitInBytes" INTEGER NOT NULL,
+                "OutlineApiUrl" TEXT NULL,
+                "OutlineCertSha256" TEXT NULL,
+                "HasOutlineServerInfo" INTEGER NOT NULL,
+                "OutlineName" TEXT NULL,
+                "OutlineServerId" TEXT NULL,
+                "OutlineMetricsEnabled" INTEGER NOT NULL,
+                "OutlineCreatedTimestamp" INTEGER NULL,
+                "OutlineVersion" TEXT NULL,
+                "OutlineAccessKeyDataLimit" INTEGER NULL,
+                "OutlinePortForNewAccessKeys" INTEGER NOT NULL,
+                "OutlineHostnameForAccessKeys" TEXT NULL,
+                "HasOutlineAccessKeys" INTEGER NOT NULL,
+                "HasOutlineDataUsage" INTEGER NOT NULL,
+                "SsmBaseUri" TEXT NULL,
+                "SsmEndpointExempt" INTEGER NOT NULL,
+                "SsmServerMethod" TEXT NULL,
+                "SsmServerName" TEXT NULL,
+                "SsmApiVersion" TEXT NULL,
+                CONSTRAINT "CK_Groups_NonNegative" CHECK (DataLimitInBytes >= 0 AND PerUserDataLimitInBytes >= 0 AND (OutlineAccessKeyDataLimit IS NULL OR OutlineAccessKeyDataLimit >= 0)),
+                CONSTRAINT "FK_Groups_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users_v12" ("Id") ON DELETE SET NULL
+            );
+            INSERT INTO "Groups_v12" ("Id", "Name", "OwnerUserId", "IsPublic", "DataLimitInBytes", "PerUserDataLimitInBytes",
+                "OutlineApiUrl", "OutlineCertSha256", "HasOutlineServerInfo", "OutlineName", "OutlineServerId",
+                "OutlineMetricsEnabled", "OutlineCreatedTimestamp", "OutlineVersion", "OutlineAccessKeyDataLimit",
+                "OutlinePortForNewAccessKeys", "OutlineHostnameForAccessKeys", "HasOutlineAccessKeys",
+                "HasOutlineDataUsage", "SsmBaseUri", "SsmEndpointExempt", "SsmServerMethod", "SsmServerName", "SsmApiVersion")
+            SELECT "Id", "Name", "OwnerUserId", "IsPublic", CAST("DataLimitInBytes" AS INTEGER), CAST("PerUserDataLimitInBytes" AS INTEGER),
+                "OutlineApiUrl", "OutlineCertSha256", "HasOutlineServerInfo", "OutlineName", "OutlineServerId",
+                "OutlineMetricsEnabled", NULL, "OutlineVersion",
+                CASE WHEN "OutlineAccessKeyDataLimit" IS NULL THEN NULL ELSE CAST("OutlineAccessKeyDataLimit" AS INTEGER) END,
+                "OutlinePortForNewAccessKeys", "OutlineHostnameForAccessKeys", "HasOutlineAccessKeys",
+                "HasOutlineDataUsage", "SsmBaseUri", "SsmEndpointExempt", "SsmServerMethod", "SsmServerName", "SsmApiVersion"
+            FROM "Groups";
+
+            CREATE TABLE "Memberships_v12" (
+                "UserId" INTEGER NOT NULL,
+                "GroupId" INTEGER NOT NULL,
+                "Method" TEXT NOT NULL,
+                "Password" TEXT NOT NULL,
+                "DataLimitInBytes" INTEGER NOT NULL,
+                CONSTRAINT "PK_Memberships" PRIMARY KEY ("UserId", "GroupId"),
+                CONSTRAINT "CK_Memberships_NonNegative" CHECK (DataLimitInBytes >= 0),
+                CONSTRAINT "FK_Memberships_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups_v12" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_Memberships_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users_v12" ("Id") ON DELETE CASCADE
+            );
+            {membershipInsert}
+
+            CREATE TABLE "Nodes_v12" (
+                "GroupId" INTEGER NOT NULL,
+                "Name" TEXT NOT NULL,
+                "Uuid" TEXT NOT NULL,
+                "Host" TEXT NOT NULL,
+                "Port" INTEGER NOT NULL,
+                "Plugin" TEXT NULL,
+                "PluginVersion" TEXT NULL,
+                "PluginOpts" TEXT NULL,
+                "PluginArguments" TEXT NULL,
+                "Deactivated" INTEGER NOT NULL,
+                "OwnerUserId" INTEGER NULL,
+                CONSTRAINT "PK_Nodes" PRIMARY KEY ("GroupId", "Name"),
+                CONSTRAINT "FK_Nodes_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups_v12" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_Nodes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users_v12" ("Id") ON DELETE SET NULL
+            );
+            INSERT INTO "Nodes_v12" ("GroupId", "Name", "Uuid", "Host", "Port", "Plugin", "PluginVersion",
+                "PluginOpts", "PluginArguments", "Deactivated", "OwnerUserId")
+            SELECT "GroupId", "Name", "Uuid", "Host", "Port", "Plugin", "PluginVersion",
+                "PluginOpts", "PluginArguments", "Deactivated", "OwnerUserId"
+            FROM "Nodes";
+
+            CREATE TABLE "NodeValues_v12" (
+                "GroupId" INTEGER NOT NULL,
+                "NodeName" TEXT NOT NULL,
+                "IsIdentityPsk" INTEGER NOT NULL,
+                "Position" INTEGER NOT NULL,
+                "Value" TEXT NOT NULL,
+                CONSTRAINT "PK_NodeValues" PRIMARY KEY ("GroupId", "NodeName", "IsIdentityPsk", "Position"),
+                CONSTRAINT "FK_NodeValues_Nodes_GroupId_NodeName" FOREIGN KEY ("GroupId", "NodeName") REFERENCES "Nodes_v12" ("GroupId", "Name") ON DELETE CASCADE
+            );
+            INSERT INTO "NodeValues_v12" ("GroupId", "NodeName", "IsIdentityPsk", "Position", "Value")
+            SELECT "GroupId", "NodeName", "IsIdentityPsk", "Position", "Value"
+            FROM "NodeValues";
+
+            CREATE TABLE "OutlineKeys_v12" (
+                "GroupId" INTEGER NOT NULL,
+                "Position" INTEGER NOT NULL,
+                "Id" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "Password" TEXT NOT NULL,
+                "Port" INTEGER NOT NULL,
+                "Method" TEXT NOT NULL,
+                "DataLimit" INTEGER NULL,
+                "AccessUrl" TEXT NOT NULL,
+                CONSTRAINT "PK_OutlineKeys" PRIMARY KEY ("GroupId", "Position"),
+                CONSTRAINT "CK_OutlineKeys_NonNegative" CHECK (DataLimit IS NULL OR DataLimit >= 0),
+                CONSTRAINT "FK_OutlineKeys_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups_v12" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "OutlineKeys_v12" ("GroupId", "Position", "Id", "Name", "Password", "Port", "Method", "DataLimit", "AccessUrl")
+            SELECT "GroupId", "Position", COALESCE("Id", ''), "Name", "Password", "Port", "Method",
+                CASE WHEN "DataLimit" IS NULL THEN NULL ELSE CAST("DataLimit" AS INTEGER) END,
+                "AccessUrl"
+            FROM "OutlineKeys";
+
+            CREATE TABLE "OutlineUsage_v12" (
+                "GroupId" INTEGER NOT NULL,
+                "KeyId" INTEGER NOT NULL,
+                "Bytes" INTEGER NOT NULL,
+                CONSTRAINT "PK_OutlineUsage" PRIMARY KEY ("GroupId", "KeyId"),
+                CONSTRAINT "CK_OutlineUsage_NonNegative" CHECK (Bytes >= 0),
+                CONSTRAINT "FK_OutlineUsage_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups_v12" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "OutlineUsage_v12" ("GroupId", "KeyId", "Bytes")
+            SELECT "GroupId", "KeyId", CAST("Bytes" AS INTEGER)
+            FROM "OutlineUsage";
+
+            CREATE TABLE "SsmTrafficSamples_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_SsmTrafficSamples" PRIMARY KEY,
+                "GroupId" INTEGER NOT NULL,
+                "CollectedAt" INTEGER NOT NULL,
+                "DownlinkPackets" INTEGER NOT NULL,
+                "DownlinkBytes" INTEGER NOT NULL,
+                "UplinkPackets" INTEGER NOT NULL,
+                "UplinkBytes" INTEGER NOT NULL,
+                "TcpSessions" INTEGER NOT NULL,
+                "UdpSessions" INTEGER NOT NULL,
+                CONSTRAINT "CK_SsmTrafficSamples_NonNegative" CHECK (DownlinkPackets >= 0 AND DownlinkBytes >= 0 AND UplinkPackets >= 0 AND UplinkBytes >= 0 AND TcpSessions >= 0 AND UdpSessions >= 0),
+                CONSTRAINT "FK_SsmTrafficSamples_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups_v12" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "SsmTrafficSamples_v12" ("Id", "GroupId", "CollectedAt",
+                "DownlinkPackets", "DownlinkBytes", "UplinkPackets", "UplinkBytes", "TcpSessions", "UdpSessions")
+            SELECT "Id", "GroupId", {collectedAtExpr},
+                CAST("DownlinkPackets" AS INTEGER), CAST("DownlinkBytes" AS INTEGER),
+                CAST("UplinkPackets" AS INTEGER), CAST("UplinkBytes" AS INTEGER),
+                CAST("TcpSessions" AS INTEGER), CAST("UdpSessions" AS INTEGER)
+            FROM "SsmTrafficSamples";
+
+            CREATE TABLE "SsmUserTrafficSamples_v12" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_SsmUserTrafficSamples" PRIMARY KEY,
+                "SampleId" INTEGER NOT NULL,
+                "UserId" INTEGER NULL,
+                "UserName" TEXT NULL,
+                "DownlinkPackets" INTEGER NOT NULL,
+                "DownlinkBytes" INTEGER NOT NULL,
+                "UplinkPackets" INTEGER NOT NULL,
+                "UplinkBytes" INTEGER NOT NULL,
+                "TcpSessions" INTEGER NOT NULL,
+                "UdpSessions" INTEGER NOT NULL,
+                CONSTRAINT "CK_SsmUserTrafficSamples_NonNegative" CHECK (DownlinkPackets >= 0 AND DownlinkBytes >= 0 AND UplinkPackets >= 0 AND UplinkBytes >= 0 AND TcpSessions >= 0 AND UdpSessions >= 0),
+                CONSTRAINT "CK_SsmUserTrafficSamples_UserIdentity" CHECK (UserId IS NOT NULL OR UserName IS NOT NULL),
+                CONSTRAINT "FK_SsmUserTrafficSamples_SsmTrafficSamples_SampleId" FOREIGN KEY ("SampleId") REFERENCES "SsmTrafficSamples_v12" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_SsmUserTrafficSamples_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users_v12" ("Id") ON DELETE SET NULL
+            );
+            INSERT INTO "SsmUserTrafficSamples_v12" ("Id", "SampleId", "UserId", "UserName",
+                "DownlinkPackets", "DownlinkBytes", "UplinkPackets", "UplinkBytes", "TcpSessions", "UdpSessions")
+            SELECT "Id", "SampleId", "UserId",
+                CASE WHEN "UserId" IS NOT NULL THEN NULL ELSE COALESCE("UserName", '') END,
+                CAST("DownlinkPackets" AS INTEGER), CAST("DownlinkBytes" AS INTEGER),
+                CAST("UplinkPackets" AS INTEGER), CAST("UplinkBytes" AS INTEGER),
+                CAST("TcpSessions" AS INTEGER), CAST("UdpSessions" AS INTEGER)
+            FROM "SsmUserTrafficSamples";
+
+            CREATE TABLE "BotAssociations_v12" (
+                "TelegramUserId" INTEGER NOT NULL CONSTRAINT "PK_BotAssociations" PRIMARY KEY,
+                "UserId" INTEGER NOT NULL,
+                CONSTRAINT "FK_BotAssociations_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users_v12" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "BotAssociations_v12" ("TelegramUserId", "UserId")
+            SELECT "TelegramUserId", "UserId" FROM "BotAssociations";
+
+            CREATE TABLE "ManagementTokens_v12" (
+                "UserId" INTEGER NOT NULL,
+                "Name" TEXT NOT NULL,
+                "Hash" TEXT NOT NULL,
+                CONSTRAINT "PK_ManagementTokens" PRIMARY KEY ("UserId", "Name"),
+                CONSTRAINT "CK_ManagementTokens_Hash" CHECK (length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'),
+                CONSTRAINT "FK_ManagementTokens_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users_v12" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "ManagementTokens_v12" ("UserId", "Name", "Hash")
+            SELECT "UserId", "Name", "Hash" FROM "ManagementTokens";
+            """.Replace("{membershipInsert}", membershipInsert, StringComparison.Ordinal)
+               .Replace("{collectedAtExpr}", collectedAtExpr, StringComparison.Ordinal), cancellationToken);
+
+        foreach (var (groupId, createdAt) in outlineTimestamps)
+        {
+            if (createdAt is long seconds)
+                await db.Database.ExecuteSqlAsync($"UPDATE Groups_v12 SET OutlineCreatedTimestamp = {seconds} WHERE Id = {groupId}", cancellationToken);
+        }
+
+        if (hasBearerTable)
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE bearer_tokens_v12 (
+                    token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
+                    purpose TEXT NOT NULL,
+                    owner_user_id INTEGER NULL REFERENCES "Users_v12"(Id) ON DELETE CASCADE,
+                    expires_at INTEGER NOT NULL,
+                    CHECK((purpose='registration' AND owner_user_id IS NULL) OR (purpose='bot-link' AND owner_user_id IS NOT NULL))
+                );
+                INSERT INTO bearer_tokens_v12 (token_hash, purpose, owner_user_id, expires_at)
+                SELECT token_hash, purpose, owner_user_id,
+                    CASE
+                        WHEN expires_at >= 10000000000 THEN expires_at / 1000
+                        WHEN expires_at <= -10000000000 THEN CASE WHEN expires_at % 1000 = 0 THEN expires_at / 1000 ELSE (expires_at / 1000) - 1 END
+                        ELSE expires_at
+                    END
+                FROM bearer_tokens;
+                DROP TABLE bearer_tokens;
+                """, cancellationToken);
+        }
+
+        await db.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER IF EXISTS "TR_Users_PreserveTrafficUserName";
+            DROP TABLE "ManagementTokens";
+            DROP TABLE "BotAssociations";
+            DROP TABLE "SsmUserTrafficSamples";
+            DROP TABLE "SsmTrafficSamples";
+            DROP TABLE "OutlineUsage";
+            DROP TABLE "OutlineKeys";
+            DROP TABLE "NodeValues";
+            DROP TABLE "Nodes";
+            DROP TABLE "Memberships";
+            DROP TABLE "Groups";
+            DROP TABLE "Users";
+            DROP TABLE "Settings";
+            DROP TABLE "Revisions";
+
+            ALTER TABLE "Revisions_v12" RENAME TO "Revisions";
+            ALTER TABLE "Settings_v12" RENAME TO "Settings";
+            ALTER TABLE "Users_v12" RENAME TO "Users";
+            ALTER TABLE "Groups_v12" RENAME TO "Groups";
+            ALTER TABLE "Memberships_v12" RENAME TO "Memberships";
+            ALTER TABLE "Nodes_v12" RENAME TO "Nodes";
+            ALTER TABLE "NodeValues_v12" RENAME TO "NodeValues";
+            ALTER TABLE "OutlineKeys_v12" RENAME TO "OutlineKeys";
+            ALTER TABLE "OutlineUsage_v12" RENAME TO "OutlineUsage";
+            ALTER TABLE "SsmTrafficSamples_v12" RENAME TO "SsmTrafficSamples";
+            ALTER TABLE "SsmUserTrafficSamples_v12" RENAME TO "SsmUserTrafficSamples";
+            ALTER TABLE "BotAssociations_v12" RENAME TO "BotAssociations";
+            ALTER TABLE "ManagementTokens_v12" RENAME TO "ManagementTokens";
+
+            CREATE UNIQUE INDEX "IX_Users_Name" ON "Users" ("Name");
+            CREATE INDEX "IX_Users_DeliverySecret" ON "Users" ("DeliverySecret");
+            CREATE UNIQUE INDEX "IX_Groups_Name" ON "Groups" ("Name");
+            CREATE INDEX "IX_Groups_OwnerUserId" ON "Groups" ("OwnerUserId");
+            CREATE INDEX "IX_Memberships_GroupId" ON "Memberships" ("GroupId");
+            CREATE INDEX "IX_Nodes_Uuid" ON "Nodes" ("Uuid");
+            CREATE INDEX "IX_Nodes_OwnerUserId" ON "Nodes" ("OwnerUserId");
+            CREATE INDEX "IX_SsmTrafficSamples_GroupId_CollectedAt" ON "SsmTrafficSamples" ("GroupId", "CollectedAt");
+            CREATE INDEX "IX_SsmUserTrafficSamples_SampleId" ON "SsmUserTrafficSamples" ("SampleId");
+            CREATE INDEX "IX_SsmUserTrafficSamples_UserId" ON "SsmUserTrafficSamples" ("UserId");
+            CREATE INDEX "IX_BotAssociations_UserId" ON "BotAssociations" ("UserId");
+            CREATE UNIQUE INDEX "IX_ManagementTokens_Hash" ON "ManagementTokens" ("Hash");
+            """, cancellationToken);
+
+        if (hasBearerTable)
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE bearer_tokens_v12 RENAME TO "bearer_tokens";
+                CREATE INDEX IX_bearer_tokens_owner_user_id ON bearer_tokens (owner_user_id);
+                """, cancellationToken);
+        }
+
+        var fkViolations = await ReadRowsAsync(db, "PRAGMA foreign_key_check;", reader => reader.GetString(0), cancellationToken);
+        if (fkViolations.Count != 0)
+            throw new InvalidDataException($"SQLite foreign key check failed during v12 migration on table \"{fkViolations[0]}\".");
+    }
+
+    private static async Task ValidateNonNegativeInt64ColumnsAsync(
+        StorageContext db,
+        string table,
+        string[] requiredColumns,
+        string[] nullableColumns,
+        CancellationToken cancellationToken)
+    {
+        foreach (string column in requiredColumns)
+        {
+            await ValidateSingleNonNegativeInt64ColumnAsync(db, table, column, nullable: false, cancellationToken);
+        }
+        foreach (string column in nullableColumns)
+        {
+            await ValidateSingleNonNegativeInt64ColumnAsync(db, table, column, nullable: true, cancellationToken);
+        }
+    }
+
+    private static async Task ValidateSingleNonNegativeInt64ColumnAsync(
+        StorageContext db,
+        string table,
+        string column,
+        bool nullable,
+        CancellationToken cancellationToken)
+    {
+        string nullClause = nullable ? $"\"{column}\" IS NOT NULL AND " : "";
+        string sql = $"""
+            SELECT "{column}" FROM "{table}"
+            WHERE {nullClause}NOT (
+                (typeof("{column}") = 'integer' AND "{column}" >= 0)
+                OR (typeof("{column}") = 'text' AND CAST("{column}" AS INTEGER) >= 0 AND CAST(CAST("{column}" AS INTEGER) AS TEXT) = "{column}")
+            )
+            LIMIT 1
+            """;
+        var invalidValues = await ReadRowsAsync(
+            db,
+            sql,
+            reader => reader.IsDBNull(0) ? "<null>" : Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "",
+            cancellationToken);
+        if (invalidValues.Count == 0)
+            return;
+
+        // Allow leading/trailing zeros or whitespace only if every remaining value still parses cleanly as a non-negative Int64.
+        string allInvalidSql = $"""
+            SELECT "{column}" FROM "{table}"
+            WHERE {nullClause}NOT (
+                (typeof("{column}") = 'integer' AND "{column}" >= 0)
+                OR (typeof("{column}") = 'text' AND CAST("{column}" AS INTEGER) >= 0 AND CAST(CAST("{column}" AS INTEGER) AS TEXT) = "{column}")
+            )
+            """;
+        var candidates = await ReadRowsAsync(
+            db,
+            allInvalidSql,
+            reader => reader.IsDBNull(0) ? null : Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture),
+            cancellationToken);
+        foreach (string? value in candidates)
+        {
+            if (value is null || !long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) || parsed < 0)
+                throw new InvalidDataException($"Cannot migrate {table}.{column}: value \"{value}\" is not a valid non-negative 64-bit signed integer.");
+        }
     }
 
     private static async Task<bool> HasNonCanonicalGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)

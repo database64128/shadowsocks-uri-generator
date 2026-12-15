@@ -7,10 +7,10 @@ namespace ShadowsocksUriGenerator.CLI
     {
         private sealed record UsageRow(
             string Name,
-            ulong BytesUsed,
-            ulong BytesDownlink,
-            ulong BytesUplink,
-            ulong BytesRemaining);
+            long BytesUsed,
+            long BytesDownlink,
+            long BytesUplink,
+            long BytesRemaining);
 
         public static async Task<int> Generate(SortBy? groupSortBy, SortBy? userSortBy, string? csvOutdir, StorageDatabase store, CancellationToken cancellationToken = default)
         {
@@ -22,9 +22,9 @@ namespace ShadowsocksUriGenerator.CLI
             {
                 var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
                 var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
-                ulong outlineBytes = rows.Aggregate(0UL, (sum, row) => sum + row.OutlineBytes);
-                ulong lifetime = rows.Aggregate(0UL, (sum, row) => sum + row.LifetimeBytesUsed);
-                ulong remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0UL;
+                long outlineBytes = rows.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
+                long lifetime = rows.Aggregate(0L, (sum, row) => sum + row.LifetimeBytesUsed);
+                long remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0L;
                 return new UsageRow(
                     user.Name,
                     traffic.TotalBytes + outlineBytes,
@@ -40,10 +40,10 @@ namespace ShadowsocksUriGenerator.CLI
                 x.BytesRemaining)).ToList();
 
             var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
-            ulong totalBytesUsed = groups.Aggregate(0UL, (sum, x) => sum + x.BytesUsed);
-            ulong totalBytesRemaining = groupUsage.Count > 0 && groupUsage.All(x => x.DataLimitInBytes > 0UL)
-                ? groups.Aggregate(0UL, (sum, x) => sum + x.BytesRemaining)
-                : 0UL;
+            long totalBytesUsed = groups.Aggregate(0L, (sum, x) => sum + x.BytesUsed);
+            long totalBytesRemaining = groupUsage.Count > 0 && groupUsage.All(x => x.DataLimitInBytes > 0L)
+                ? groups.Aggregate(0L, (sum, x) => sum + x.BytesRemaining)
+                : 0L;
 
             var sortedGroups = (groupSortBy ?? settings.GroupDataUsageDefaultSortBy) switch
             {
@@ -70,9 +70,9 @@ namespace ShadowsocksUriGenerator.CLI
 
             Console.WriteLine("In the last 30 days:");
             Console.WriteLine();
-            if (totalBytesUsed != 0UL)
+            if (totalBytesUsed != 0L)
                 Console.WriteLine($"{"Total data used",-24}{InteractionHelper.HumanReadableDataString1024(totalBytesUsed)}");
-            if (totalBytesRemaining != 0UL)
+            if (totalBytesRemaining != 0L)
                 Console.WriteLine($"{"Total data remaining",-24}{InteractionHelper.HumanReadableDataString1024(totalBytesRemaining)}");
             Console.WriteLine();
             Console.WriteLine("Data usage by group");
@@ -149,7 +149,7 @@ namespace ShadowsocksUriGenerator.CLI
             Console.Out.WriteTableBorder(widths);
         }
 
-        private static string Format(ulong bytes) => bytes != 0UL
+        private static string Format(long bytes) => bytes != 0L
             ? InteractionHelper.HumanReadableDataString1024(bytes)
             : string.Empty;
     }

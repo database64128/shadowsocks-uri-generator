@@ -39,20 +39,20 @@ internal sealed record GroupMemberView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool HasCredential,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Method,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Password,
-    ulong DataLimitInBytes,
-    ulong BytesUsed,
-    ulong BytesRemaining);
+    long DataLimitInBytes,
+    long BytesUsed,
+    long BytesRemaining);
 internal sealed record GroupMembersView(string Group, string Type, GroupMemberView[] Members);
 internal sealed record GroupSyncRequest(int[]? Groups);
 internal sealed record GroupSyncView(int[] Groups, int[] FailedGroups);
 internal sealed record SsmTrafficCountersView(
-    ulong DownlinkPackets,
-    ulong DownlinkBytes,
-    ulong UplinkPackets,
-    ulong UplinkBytes,
-    ulong TcpSessions,
-    ulong UdpSessions,
-    ulong TotalBytes);
+    long DownlinkPackets,
+    long DownlinkBytes,
+    long UplinkPackets,
+    long UplinkBytes,
+    long TcpSessions,
+    long UdpSessions,
+    long TotalBytes);
 internal sealed record SsmUserTrafficView(string UserName, int? UserId, SsmTrafficCountersView Counters);
 internal sealed record GroupTrafficView(
     int GroupId,
@@ -60,7 +60,7 @@ internal sealed record GroupTrafficView(
     DateTimeOffset? From,
     DateTimeOffset? ToExclusive,
     SsmTrafficCountersView Totals,
-    ulong OutlineBytes,
+    long OutlineBytes,
     SsmUserTrafficView[] Users,
     int SampleCount);
 internal sealed record TrafficDeletionView(int RemovedSamples);

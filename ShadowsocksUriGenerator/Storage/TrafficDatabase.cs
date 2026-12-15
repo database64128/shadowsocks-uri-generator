@@ -7,18 +7,18 @@ namespace ShadowsocksUriGenerator.Storage;
 
 /// <summary>Traffic counters reported by SSMv1.</summary>
 public readonly record struct TrafficCounters(
-    ulong DownlinkPackets,
-    ulong DownlinkBytes,
-    ulong UplinkPackets,
-    ulong UplinkBytes,
-    ulong TcpSessions,
-    ulong UdpSessions)
+    long DownlinkPackets,
+    long DownlinkBytes,
+    long UplinkPackets,
+    long UplinkBytes,
+    long TcpSessions,
+    long UdpSessions)
 {
     /// <summary>Gets a zero counter set.</summary>
     public static TrafficCounters Zero => default;
 
     /// <summary>Gets the total transferred bytes.</summary>
-    public ulong TotalBytes => DownlinkBytes + UplinkBytes;
+    public long TotalBytes => DownlinkBytes + UplinkBytes;
 
     /// <summary>Adds another counter set.</summary>
     public TrafficCounters Add(TrafficCounters other) => new(
@@ -30,13 +30,23 @@ public readonly record struct TrafficCounters(
         UdpSessions + other.UdpSessions);
 
     /// <summary>Creates counters from an SSMv1 stats object.</summary>
-    public static TrafficCounters From(SSMv1StatsBase stats) => new(
-        stats.DownlinkPackets,
-        stats.DownlinkBytes,
-        stats.UplinkPackets,
-        stats.UplinkBytes,
-        stats.TcpSessions,
-        stats.UdpSessions);
+    public static TrafficCounters From(SSMv1StatsBase stats)
+    {
+        ArgumentNullException.ThrowIfNull(stats);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.DownlinkPackets);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.DownlinkBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.UplinkPackets);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.UplinkBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.TcpSessions);
+        ArgumentOutOfRangeException.ThrowIfNegative(stats.UdpSessions);
+        return new(
+            stats.DownlinkPackets,
+            stats.DownlinkBytes,
+            stats.UplinkPackets,
+            stats.UplinkBytes,
+            stats.TcpSessions,
+            stats.UdpSessions);
+    }
 }
 
 /// <summary>A half-open time range. The start is inclusive and the end is exclusive.</summary>
@@ -185,15 +195,15 @@ public sealed record SsmUserGroupTraffic(string Group, TrafficCounters Counters)
 public sealed record TrafficMemberUsage(
     string UserName,
     TrafficCounters Traffic,
-    ulong OutlineBytes,
-    ulong DataLimitInBytes,
-    ulong LifetimeBytesUsed,
-    ulong BytesRemaining)
+    long OutlineBytes,
+    long DataLimitInBytes,
+    long LifetimeBytesUsed,
+    long BytesRemaining)
 {
     /// <summary>Gets the SSMv1 bytes in the requested range. Outline's current counter is reported separately.</summary>
-    public ulong TotalBytes => Traffic.TotalBytes;
+    public long TotalBytes => Traffic.TotalBytes;
     /// <summary>Gets SSMv1 bytes plus Outline's current counter for lifetime limit calculations.</summary>
-    public ulong CombinedBytes => Traffic.TotalBytes + OutlineBytes;
+    public long CombinedBytes => Traffic.TotalBytes + OutlineBytes;
 }
 
 /// <summary>One group's usage report.</summary>
@@ -201,32 +211,32 @@ public sealed record TrafficGroupUsage(
     string Group,
     TrafficRange Range,
     TrafficCounters Traffic,
-    ulong OutlineBytes,
-    ulong DataLimitInBytes,
-    ulong PerUserDataLimitInBytes,
-    ulong LifetimeBytesUsed,
-    ulong BytesRemaining,
+    long OutlineBytes,
+    long DataLimitInBytes,
+    long PerUserDataLimitInBytes,
+    long LifetimeBytesUsed,
+    long BytesRemaining,
     IReadOnlyList<TrafficMemberUsage> Members)
 {
     /// <summary>Gets the SSMv1 bytes in the requested range. Outline's current counter is reported separately.</summary>
-    public ulong TotalBytes => Traffic.TotalBytes;
+    public long TotalBytes => Traffic.TotalBytes;
     /// <summary>Gets SSMv1 bytes plus Outline's current counter for lifetime limit calculations.</summary>
-    public ulong CombinedBytes => Traffic.TotalBytes + OutlineBytes;
+    public long CombinedBytes => Traffic.TotalBytes + OutlineBytes;
 }
 
 /// <summary>One user's usage in one group.</summary>
 public sealed record TrafficUserGroupUsage(
     string Group,
     TrafficCounters Traffic,
-    ulong OutlineBytes,
-    ulong DataLimitInBytes,
-    ulong LifetimeBytesUsed,
-    ulong BytesRemaining)
+    long OutlineBytes,
+    long DataLimitInBytes,
+    long LifetimeBytesUsed,
+    long BytesRemaining)
 {
     /// <summary>Gets the SSMv1 bytes in the requested range. Outline's current counter is reported separately.</summary>
-    public ulong TotalBytes => Traffic.TotalBytes;
+    public long TotalBytes => Traffic.TotalBytes;
     /// <summary>Gets SSMv1 bytes plus Outline's current counter for lifetime limit calculations.</summary>
-    public ulong CombinedBytes => Traffic.TotalBytes + OutlineBytes;
+    public long CombinedBytes => Traffic.TotalBytes + OutlineBytes;
 }
 
 /// <summary>
@@ -264,19 +274,20 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
 
         var sampleQuery = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => x.GroupId == groupId), range);
-        var samples = await sampleQuery
-            .Select(x => new
+        var summary = await sampleQuery
+            .GroupBy(_ => 1)
+            .Select(g => new
             {
-                x.Id,
-                x.DownlinkPackets,
-                x.DownlinkBytes,
-                x.UplinkPackets,
-                x.UplinkBytes,
-                x.TcpSessions,
-                x.UdpSessions,
+                SampleCount = g.Count(),
+                DownlinkPackets = g.Sum(x => x.DownlinkPackets),
+                DownlinkBytes = g.Sum(x => x.DownlinkBytes),
+                UplinkPackets = g.Sum(x => x.UplinkPackets),
+                UplinkBytes = g.Sum(x => x.UplinkBytes),
+                TcpSessions = g.Sum(x => x.TcpSessions),
+                UdpSessions = g.Sum(x => x.UdpSessions),
             })
-            .ToArrayAsync(cancellationToken);
-        if (samples.Length == 0)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (summary is null)
         {
             await transaction.CommitAsync(cancellationToken);
             return new(groupName, range, TrafficCounters.Zero, [], 0);
@@ -285,35 +296,41 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var sampleIdsQuery = sampleQuery.Select(x => new { x.Id });
         var userRows = await (from user in db.SsmUserTrafficSamples.AsNoTracking()
                               join sample in sampleIdsQuery on user.SampleId equals sample.Id
+                              join localUser in db.Users.AsNoTracking() on user.UserId equals localUser.Id into localUsers
+                              from localUser in localUsers.DefaultIfEmpty()
+                              let resolvedName = localUser != null ? localUser.Name : (user.UserName ?? "")
+                              group user by new { user.UserId, UserName = resolvedName } into g
                               select new
                               {
-                                  user.UserName,
-                                  user.UserId,
-                                  user.DownlinkPackets,
-                                  user.DownlinkBytes,
-                                  user.UplinkPackets,
-                                  user.UplinkBytes,
-                                  user.TcpSessions,
-                                  user.UdpSessions,
+                                  g.Key.UserName,
+                                  g.Key.UserId,
+                                  DownlinkPackets = g.Sum(x => x.DownlinkPackets),
+                                  DownlinkBytes = g.Sum(x => x.DownlinkBytes),
+                                  UplinkPackets = g.Sum(x => x.UplinkPackets),
+                                  UplinkBytes = g.Sum(x => x.UplinkBytes),
+                                  TcpSessions = g.Sum(x => x.TcpSessions),
+                                  UdpSessions = g.Sum(x => x.UdpSessions),
                               })
             .ToArrayAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        TrafficCounters totals = TrafficCounters.Zero;
-        foreach (var sample in samples)
-            totals = totals.Add(new TrafficCounters(
-                sample.DownlinkPackets,
-                sample.DownlinkBytes,
-                sample.UplinkPackets,
-                sample.UplinkBytes,
-                sample.TcpSessions,
-                sample.UdpSessions));
+        var totals = new TrafficCounters(
+            summary.DownlinkPackets,
+            summary.DownlinkBytes,
+            summary.UplinkPackets,
+            summary.UplinkBytes,
+            summary.TcpSessions,
+            summary.UdpSessions);
 
-        var users = AggregateUsers(userRows.Select(x => new UserSample(
-            x.UserName,
-            x.UserId,
-            new TrafficCounters(x.DownlinkPackets, x.DownlinkBytes, x.UplinkPackets, x.UplinkBytes, x.TcpSessions, x.UdpSessions))));
-        return new(groupName, range, totals, users, samples.Length);
+        var users = userRows
+            .Select(x => new SsmUserTraffic(
+                x.UserName,
+                x.UserId,
+                new TrafficCounters(x.DownlinkPackets, x.DownlinkBytes, x.UplinkPackets, x.UplinkBytes, x.TcpSessions, x.UdpSessions)))
+            .OrderByDescending(x => x.Counters.TotalBytes)
+            .ThenBy(x => x.UserName, StringComparer.Ordinal)
+            .ToArray();
+        return new(groupName, range, totals, users, summary.SampleCount);
     }
 
     /// <summary>Gets aggregated SSMv1 traffic for one user across all groups.</summary>
@@ -332,35 +349,38 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         TrafficRange range,
         CancellationToken cancellationToken)
     {
-        var rows = await UserSamples(db, userId, range)
-            .Select(x => new
-            {
-                x.GroupName,
-                x.DownlinkPackets,
-                x.DownlinkBytes,
-                x.UplinkPackets,
-                x.UplinkBytes,
-                x.TcpSessions,
-                x.UdpSessions,
-            })
+        DateTimeOffset? fromInstant = range.From;
+        DateTimeOffset? toInstant = range.ToExclusive;
+        var rows = await (from sample in db.SsmUserTrafficSamples.AsNoTracking()
+                          join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
+                          join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
+                          where sample.UserId == userId
+                          where fromInstant == null || parent.CollectedAt >= fromInstant
+                          where toInstant == null || parent.CollectedAt < toInstant
+                          group sample by g.Name into grouped
+                          select new
+                          {
+                              GroupName = grouped.Key,
+                              DownlinkPackets = grouped.Sum(x => x.DownlinkPackets),
+                              DownlinkBytes = grouped.Sum(x => x.DownlinkBytes),
+                              UplinkPackets = grouped.Sum(x => x.UplinkPackets),
+                              UplinkBytes = grouped.Sum(x => x.UplinkBytes),
+                              TcpSessions = grouped.Sum(x => x.TcpSessions),
+                              UdpSessions = grouped.Sum(x => x.UdpSessions),
+                          })
             .ToArrayAsync(cancellationToken);
 
-        var totals = new Dictionary<string, TrafficCounters>(StringComparer.Ordinal);
-        foreach (var row in rows)
-        {
-            var counters = new TrafficCounters(
-                row.DownlinkPackets,
-                row.DownlinkBytes,
-                row.UplinkPackets,
-                row.UplinkBytes,
-                row.TcpSessions,
-                row.UdpSessions);
-            totals[row.GroupName] = totals.TryGetValue(row.GroupName, out var current)
-                ? current.Add(counters)
-                : counters;
-        }
-        return [.. totals.OrderBy(x => x.Key, StringComparer.Ordinal)
-            .Select(x => new SsmUserGroupTraffic(x.Key, x.Value))];
+        return [.. rows
+            .OrderBy(x => x.GroupName, StringComparer.Ordinal)
+            .Select(x => new SsmUserGroupTraffic(
+                x.GroupName,
+                new TrafficCounters(
+                    x.DownlinkPackets,
+                    x.DownlinkBytes,
+                    x.UplinkPackets,
+                    x.UplinkBytes,
+                    x.TcpSessions,
+                    x.UdpSessions)))];
     }
 
     /// <summary>Gets usage reports for all groups.</summary>
@@ -403,8 +423,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
 
         var membershipRows = await db.Memberships.AsNoTracking()
             .Where(x => groupId == null || x.GroupId == groupId)
-            .OrderBy(x => x.UserName)
-            .Select(x => new { x.UserName, x.GroupId, x.DataLimitInBytes })
+            .Select(x => new { x.UserId, x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
         var userRows = await db.Users.AsNoTracking()
             .Select(x => new { x.Id, x.Name, x.PerGroupDataLimitInBytes })
@@ -420,7 +439,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .ToArrayAsync(cancellationToken);
 
         var memberships = membershipRows
-            .Select(x => new { x.UserName, GroupName = groupNamesById[x.GroupId], x.DataLimitInBytes })
+            .Select(x => new { UserName = userNamesById[x.UserId], GroupName = groupNamesById[x.GroupId], x.DataLimitInBytes })
+            .OrderBy(x => x.UserName, StringComparer.Ordinal)
             .ToArray();
         var outlineKeys = outlineKeyRows
             .Select(x => new { GroupName = groupNamesById[x.GroupId], x.Id, x.Name, x.DataLimit })
@@ -451,12 +471,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                 key.Id,
                 key.Name,
                 key.DataLimit,
-                ParseKeyId(key.Id) is int keyId ? outlineUsage.GetValueOrDefault((key.GroupName, keyId)) : 0UL))
+                ParseKeyId(key.Id) is int keyId ? outlineUsage.GetValueOrDefault((key.GroupName, keyId)) : 0L))
             .GroupBy(x => x.GroupName, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.ToArray(), StringComparer.Ordinal);
         var outlineByGroup = keysByGroup.ToDictionary(
             x => x.Key,
-            x => x.Value.Aggregate(0UL, (sum, key) => sum + key.Bytes),
+            x => x.Value.Aggregate(0L, (sum, key) => sum + key.Bytes),
             StringComparer.Ordinal);
         var membershipsByGroup = memberships
             .GroupBy(x => x.GroupName, StringComparer.Ordinal)
@@ -481,8 +501,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             {
                 var membership = members.FirstOrDefault(x => string.Equals(x.UserName, userName, StringComparison.Ordinal));
                 TrafficCounters periodCounters;
-                ulong lifetimeBytes;
-                ulong userPerGroupLimit;
+                long lifetimeBytes;
+                long userPerGroupLimit;
                 if (usersByName.TryGetValue(userName, out var existingUser))
                 {
                     periodCounters = periodByUserId.GetValueOrDefault((group.Name, existingUser.Id));
@@ -493,27 +513,27 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                 {
                     periodCounters = periodByUnlinkedName.GetValueOrDefault((group.Name, userName));
                     lifetimeBytes = lifetimeByUnlinkedName.GetValueOrDefault((group.Name, userName)).TotalBytes;
-                    userPerGroupLimit = 0UL;
+                    userPerGroupLimit = 0L;
                 }
-                ulong outlineBytes = outline
+                long outlineBytes = outline
                     .Where(x => string.Equals(x.Name, userName, StringComparison.Ordinal))
-                    .Aggregate(0UL, (sum, key) => sum + key.Bytes);
-                ulong limit = membership is { DataLimitInBytes: > 0 }
+                    .Aggregate(0L, (sum, key) => sum + key.Bytes);
+                long limit = membership is { DataLimitInBytes: > 0 }
                     ? membership.DataLimitInBytes
                     : userPerGroupLimit > 0
                         ? userPerGroupLimit
                         : group.PerUserDataLimitInBytes;
-                ulong used = lifetimeBytes + outlineBytes;
+                long used = lifetimeBytes + outlineBytes;
                 memberRows.Add(new(
                     userName,
                     periodCounters,
                     outlineBytes,
                     limit,
                     used,
-                    limit > used ? limit - used : 0UL));
+                    limit > used ? limit - used : 0L));
             }
 
-            ulong groupLifetime = lifetimeByGroup.GetValueOrDefault(group.Name).TotalBytes + outlineByGroup.GetValueOrDefault(group.Name);
+            long groupLifetime = lifetimeByGroup.GetValueOrDefault(group.Name).TotalBytes + outlineByGroup.GetValueOrDefault(group.Name);
             result.Add(new(
                 group.Name,
                 range,
@@ -522,7 +542,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                 group.DataLimitInBytes,
                 group.PerUserDataLimitInBytes,
                 groupLifetime,
-                group.DataLimitInBytes > groupLifetime ? group.DataLimitInBytes - groupLifetime : 0UL,
+                group.DataLimitInBytes > groupLifetime ? group.DataLimitInBytes - groupLifetime : 0L,
                 memberRows));
         }
         return result;
@@ -542,12 +562,12 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
 
-        ulong userPerGroupLimit = await db.Users.AsNoTracking()
+        long userPerGroupLimit = await db.Users.AsNoTracking()
             .Where(x => x.Id == userId)
             .Select(x => x.PerGroupDataLimitInBytes)
             .SingleOrDefaultAsync(cancellationToken);
         var memberships = await db.Memberships.AsNoTracking()
-            .Where(x => x.UserName == userName)
+            .Where(x => x.UserId == userId)
             .OrderBy(x => x.GroupId)
             .Select(x => new { x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
@@ -578,7 +598,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var outlineByGroup = outlineUsageRows
             .Where(x => keyIds.Contains((x.GroupId, x.KeyId)))
             .GroupBy(x => x.GroupId)
-            .ToDictionary(x => x.Key, x => x.Aggregate(0UL, (sum, row) => sum + row.Bytes));
+            .ToDictionary(x => x.Key, x => x.Aggregate(0L, (sum, row) => sum + row.Bytes));
 
         var period = (await GetSsmUserAsync(db, userId, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
@@ -593,43 +613,42 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             if (!groups.TryGetValue(membership.GroupId, out var group))
                 return null;
             var periodCounters = period.GetValueOrDefault(group.Name);
-            ulong lifetimeBytes = lifetimeRange.GetValueOrDefault(group.Name).TotalBytes;
-            ulong outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupId);
-            ulong limit = membership.DataLimitInBytes > 0
+            long lifetimeBytes = lifetimeRange.GetValueOrDefault(group.Name).TotalBytes;
+            long outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupId);
+            long limit = membership.DataLimitInBytes > 0
                 ? membership.DataLimitInBytes
                 : userPerGroupLimit > 0
                     ? userPerGroupLimit
                     : group.PerUserDataLimitInBytes;
-            ulong used = lifetimeBytes + outlineBytes;
+            long used = lifetimeBytes + outlineBytes;
             return new TrafficUserGroupUsage(
                 group.Name,
                 periodCounters,
                 outlineBytes,
                 limit,
                 used,
-                limit > used ? limit - used : 0UL);
+                limit > used ? limit - used : 0L);
         }).OfType<TrafficUserGroupUsage>()];
     }
 
     /// <summary>Gets a user's lifetime SSMv1 bytes plus Outline's current counter.</summary>
-    public async Task<ulong> GetLifetimeUserBytesAsync(int userId, string userName, CancellationToken cancellationToken = default)
+    public async Task<long> GetLifetimeUserBytesAsync(int userId, string userName, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         return await GetLifetimeUserBytesAsync(db, userId, userName, cancellationToken);
     }
 
-    internal static async Task<ulong> GetLifetimeUserBytesAsync(
+    internal static async Task<long> GetLifetimeUserBytesAsync(
         StorageContext db,
         int userId,
         string userName,
         CancellationToken cancellationToken = default)
     {
-        var ssmBytes = (await UserSamples(db, userId, TrafficRange.All)
-            .Select(x => new { x.DownlinkBytes, x.UplinkBytes })
-            .ToArrayAsync(cancellationToken))
-            .Aggregate(0UL, (sum, row) => sum + row.DownlinkBytes + row.UplinkBytes);
+        long ssmBytes = await db.SsmUserTrafficSamples.AsNoTracking()
+            .Where(x => x.UserId == userId)
+            .SumAsync(x => (long?)(x.DownlinkBytes + x.UplinkBytes), cancellationToken) ?? 0L;
         var groups = await db.Memberships.AsNoTracking()
-            .Where(x => x.UserName == userName)
+            .Where(x => x.UserId == userId)
             .Select(x => x.GroupId)
             .ToArrayAsync(cancellationToken);
         if (groups.Length == 0)
@@ -643,32 +662,30 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .Where(x => x.KeyId is >= 0)
             .Select(x => (x.GroupId, KeyId: x.KeyId!.Value))
             .ToArray();
-        var outlineBytes = (await db.OutlineUsage.AsNoTracking()
+        long outlineBytes = (await db.OutlineUsage.AsNoTracking()
             .Where(x => groups.Contains(x.GroupId))
             .Select(x => new { x.GroupId, x.KeyId, x.Bytes })
             .ToArrayAsync(cancellationToken))
             .Where(x => parsed.Contains((x.GroupId, x.KeyId)))
-            .Aggregate(0UL, (sum, row) => sum + row.Bytes);
+            .Aggregate(0L, (sum, row) => sum + row.Bytes);
         return ssmBytes + outlineBytes;
     }
 
     /// <summary>Gets the Outline access keys' current cumulative bytes for one group.</summary>
-    public async Task<ulong> GetOutlineGroupBytesAsync(string group, CancellationToken cancellationToken = default)
+    public async Task<long> GetOutlineGroupBytesAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
-        return groupId is null ? 0UL : await GetOutlineGroupBytesAsync(groupId.Value, cancellationToken);
+        return groupId is null ? 0L : await GetOutlineGroupBytesAsync(groupId.Value, cancellationToken);
     }
 
     /// <summary>Gets the Outline access keys' current cumulative bytes for one group by numeric group ID.</summary>
-    public async Task<ulong> GetOutlineGroupBytesAsync(int groupId, CancellationToken cancellationToken = default)
+    public async Task<long> GetOutlineGroupBytesAsync(int groupId, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var rows = await db.OutlineUsage.AsNoTracking()
+        return await db.OutlineUsage.AsNoTracking()
             .Where(x => x.GroupId == groupId)
-            .Select(x => x.Bytes)
-            .ToArrayAsync(cancellationToken);
-        return rows.Aggregate(0UL, (sum, bytes) => sum + bytes);
+            .SumAsync(x => (long?)x.Bytes, cancellationToken) ?? 0L;
     }
 
     /// <summary>Deletes SSMv1 samples for a group in a range.</summary>
@@ -724,9 +741,8 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)
     {
-        long cutoffMilliseconds = cutoff.ToUnixTimeMilliseconds();
         var sampleQuery = db.SsmTrafficSamples
-            .Where(x => x.GroupId == groupId && x.CollectedAtUnixTimeMilliseconds < cutoffMilliseconds);
+            .Where(x => x.GroupId == groupId && x.CollectedAt < cutoff);
         int removed = await sampleQuery.CountAsync(cancellationToken);
         if (removed == 0)
             return 0;
@@ -741,33 +757,10 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
     private static IQueryable<SsmTrafficSampleRecord> ApplyRange(IQueryable<SsmTrafficSampleRecord> query, TrafficRange range)
     {
         if (range.From is DateTimeOffset from)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds >= from.ToUnixTimeMilliseconds());
+            query = query.Where(x => x.CollectedAt >= from);
         if (range.ToExclusive is DateTimeOffset to)
-            query = query.Where(x => x.CollectedAtUnixTimeMilliseconds < to.ToUnixTimeMilliseconds());
+            query = query.Where(x => x.CollectedAt < to);
         return query;
-    }
-
-    private static IQueryable<UserSampleRow> UserSamples(StorageContext db, int userId, TrafficRange range)
-    {
-        long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
-        long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
-        return from sample in db.SsmUserTrafficSamples.AsNoTracking()
-               join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
-               join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
-               where sample.UserId == userId
-               where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
-               where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
-               select new UserSampleRow(
-                   g.Name,
-                   parent.CollectedAtUnixTimeMilliseconds,
-                   sample.UserName,
-                   sample.UserId,
-                   sample.DownlinkPackets,
-                   sample.DownlinkBytes,
-                   sample.UplinkPackets,
-                   sample.UplinkBytes,
-                   sample.TcpSessions,
-                   sample.UdpSessions);
     }
 
     private static async Task<GroupSampleRow[]> SampleRows(StorageContext db, int? groupId, TrafficRange range, CancellationToken cancellationToken)
@@ -775,38 +768,39 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var query = ApplyRange(db.SsmTrafficSamples.AsNoTracking().Where(x => groupId == null || x.GroupId == groupId), range);
         return await (from sample in query
                       join g in db.Groups.AsNoTracking() on sample.GroupId equals g.Id
+                      group sample by g.Name into grouped
                       select new GroupSampleRow(
-                          g.Name,
-                          sample.DownlinkPackets,
-                          sample.DownlinkBytes,
-                          sample.UplinkPackets,
-                          sample.UplinkBytes,
-                          sample.TcpSessions,
-                          sample.UdpSessions))
+                          grouped.Key,
+                          grouped.Sum(x => x.DownlinkPackets),
+                          grouped.Sum(x => x.DownlinkBytes),
+                          grouped.Sum(x => x.UplinkPackets),
+                          grouped.Sum(x => x.UplinkBytes),
+                          grouped.Sum(x => x.TcpSessions),
+                          grouped.Sum(x => x.UdpSessions)))
             .ToArrayAsync(cancellationToken);
     }
 
     private static async Task<UserSampleRow[]> UserSampleRows(StorageContext db, int? groupId, TrafficRange range, CancellationToken cancellationToken)
     {
-        long? fromMilliseconds = range.From?.ToUnixTimeMilliseconds();
-        long? toMilliseconds = range.ToExclusive?.ToUnixTimeMilliseconds();
+        DateTimeOffset? fromInstant = range.From;
+        DateTimeOffset? toInstant = range.ToExclusive;
         var query = from sample in db.SsmUserTrafficSamples.AsNoTracking()
                     join parent in db.SsmTrafficSamples.AsNoTracking() on sample.SampleId equals parent.Id
                     join g in db.Groups.AsNoTracking() on parent.GroupId equals g.Id
                     where groupId == null || parent.GroupId == groupId
-                    where fromMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds >= fromMilliseconds
-                    where toMilliseconds == null || parent.CollectedAtUnixTimeMilliseconds < toMilliseconds
+                    where fromInstant == null || parent.CollectedAt >= fromInstant
+                    where toInstant == null || parent.CollectedAt < toInstant
+                    group sample by new { GroupName = g.Name, sample.UserId, sample.UserName } into grouped
                     select new UserSampleRow(
-                        g.Name,
-                        parent.CollectedAtUnixTimeMilliseconds,
-                        sample.UserName,
-                        sample.UserId,
-                        sample.DownlinkPackets,
-                        sample.DownlinkBytes,
-                        sample.UplinkPackets,
-                        sample.UplinkBytes,
-                        sample.TcpSessions,
-                        sample.UdpSessions);
+                        grouped.Key.GroupName,
+                        grouped.Key.UserName,
+                        grouped.Key.UserId,
+                        grouped.Sum(x => x.DownlinkPackets),
+                        grouped.Sum(x => x.DownlinkBytes),
+                        grouped.Sum(x => x.UplinkPackets),
+                        grouped.Sum(x => x.UplinkBytes),
+                        grouped.Sum(x => x.TcpSessions),
+                        grouped.Sum(x => x.UdpSessions));
         return await query.ToArrayAsync(cancellationToken);
     }
 
@@ -854,7 +848,7 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         var result = new Dictionary<(string, string), TrafficCounters>();
         foreach (var row in rows)
         {
-            if (row.UserId is not null)
+            if (row.UserId is not null || row.UserName is null)
                 continue;
             var key = (row.GroupName, row.UserName);
             var counters = new TrafficCounters(
@@ -869,44 +863,26 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
         return result;
     }
 
-    private static List<SsmUserTraffic> AggregateUsers(IEnumerable<UserSample> rows)
-    {
-        var totals = new Dictionary<(int? UserId, string UserName), TrafficCounters>();
-        var names = new Dictionary<(int? UserId, string UserName), string>();
-        foreach (var row in rows)
-        {
-            var key = (row.UserId, row.UserName);
-            totals[key] = totals.TryGetValue(key, out var current) ? current.Add(row.Counters) : row.Counters;
-            names[key] = row.UserName;
-        }
-        return [.. totals
-            .OrderByDescending(x => x.Value.TotalBytes)
-            .ThenBy(x => x.Key.UserName, StringComparer.Ordinal)
-            .Select(x => new SsmUserTraffic(names[x.Key], x.Key.UserId, x.Value))];
-    }
-
     /// <summary>Parses an Outline access key ID. Outline IDs are unsigned decimal integers; anything else has no usage.</summary>
     internal static int? ParseKeyId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
 
     private sealed record GroupSampleRow(
         string GroupName,
-        ulong DownlinkPackets,
-        ulong DownlinkBytes,
-        ulong UplinkPackets,
-        ulong UplinkBytes,
-        ulong TcpSessions,
-        ulong UdpSessions);
+        long DownlinkPackets,
+        long DownlinkBytes,
+        long UplinkPackets,
+        long UplinkBytes,
+        long TcpSessions,
+        long UdpSessions);
     private sealed record UserSampleRow(
         string GroupName,
-        long CollectedAtUnixTimeMilliseconds,
-        string UserName,
+        string? UserName,
         int? UserId,
-        ulong DownlinkPackets,
-        ulong DownlinkBytes,
-        ulong UplinkPackets,
-        ulong UplinkBytes,
-        ulong TcpSessions,
-        ulong UdpSessions);
-    private sealed record UserSample(string UserName, int? UserId, TrafficCounters Counters);
-    private sealed record OutlineKeyRow(string GroupName, string Id, string Name, ulong? DataLimit, ulong Bytes);
+        long DownlinkPackets,
+        long DownlinkBytes,
+        long UplinkPackets,
+        long UplinkBytes,
+        long TcpSessions,
+        long UdpSessions);
+    private sealed record OutlineKeyRow(string GroupName, string Id, string Name, long? DataLimit, long Bytes);
 }

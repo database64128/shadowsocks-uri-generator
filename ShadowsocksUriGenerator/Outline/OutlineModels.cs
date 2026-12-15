@@ -14,8 +14,27 @@ public record OutlineServerName(string Name);
 public record OutlineServerHostname(string Hostname);
 
 /// <summary>Represents a data transfer limit in bytes for an Outline server or access key.</summary>
-/// <param name="Bytes">The data limit in bytes.</param>
-public record OutlineDataLimit(ulong Bytes);
+public record OutlineDataLimit
+{
+    /// <summary>Initializes a new instance of the <see cref="OutlineDataLimit"/> record.</summary>
+    /// <param name="bytes">The non-negative data limit in bytes.</param>
+    public OutlineDataLimit(long bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(bytes);
+        Bytes = bytes;
+    }
+
+    /// <summary>Gets the data limit in bytes.</summary>
+    public long Bytes
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+            field = value;
+        }
+    }
+}
 
 /// <summary>Request payload wrapping an <see cref="OutlineDataLimit"/>.</summary>
 /// <param name="Limit">The data limit to apply.</param>
@@ -35,4 +54,4 @@ public record OutlineAccessKeysResponse(List<OutlineAccessKey> AccessKeys);
 
 /// <summary>Response payload containing data usage per Outline access key ID.</summary>
 /// <param name="BytesTransferredByUserId">The bytes transferred keyed by numeric access key ID.</param>
-public record OutlineDataUsage(Dictionary<int, ulong> BytesTransferredByUserId);
+public record OutlineDataUsage(Dictionary<int, long> BytesTransferredByUserId);

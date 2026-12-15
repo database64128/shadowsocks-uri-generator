@@ -62,7 +62,7 @@ internal sealed partial class OnlineConfigEndpoints
         return Results.Ok(new OOCv1ShadowsocksConfig()
         {
             Username = username,
-            BytesUsed = user.BytesUsed > 0UL ? user.BytesUsed : null,
+            BytesUsed = user.BytesUsed > 0L ? user.BytesUsed : null,
             BytesRemaining = await GetBytesRemainingAsync(user, cancellationToken),
             Shadowsocks = servers.Select(x => new OOCv1ShadowsocksServer(x)),
         });

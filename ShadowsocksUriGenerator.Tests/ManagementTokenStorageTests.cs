@@ -34,7 +34,6 @@ public class ManagementTokenStorageTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 42, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -227,6 +226,7 @@ public class ManagementTokenStorageTests
         command.CommandText = """
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserId INTEGER NOT NULL);
             INSERT INTO TelegramApprovals VALUES (42, 1);
+            DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
             DROP TABLE SsmUserTrafficSamples;
             DROP TABLE SsmTrafficSamples;
             ALTER TABLE Groups DROP COLUMN IsPublic;

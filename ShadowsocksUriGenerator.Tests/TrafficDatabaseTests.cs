@@ -16,12 +16,11 @@ public class TrafficDatabaseTests
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero), 10, 100, 1, 10, 2, 3, 50, 5, 1, 5),
                     Sample(1, new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero), 20, 200, 2, 20, 3, 4, 150, 15, 2, 6),
                     Sample(1, new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero), 40, 400, 4, 40, 5, 6, 300, 30, 3, 7));
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
             await Assert.That(TrafficRange.TryParseDateRange("2026-01-01", "2026-01-31", out var january)).IsTrue();
@@ -29,19 +28,19 @@ public class TrafficDatabaseTests
             var januaryUsage = await traffic.GetSsmGroupAsync("alpha", january);
             await Assert.That(januaryUsage).IsNotNull();
             await Assert.That(januaryUsage!.SampleCount).IsEqualTo(2);
-            await Assert.That(januaryUsage.Totals.DownlinkPackets).IsEqualTo(30UL);
-            await Assert.That(januaryUsage.Totals.DownlinkBytes).IsEqualTo(300UL);
-            await Assert.That(januaryUsage.Totals.UplinkPackets).IsEqualTo(3UL);
-            await Assert.That(januaryUsage.Totals.UplinkBytes).IsEqualTo(30UL);
-            await Assert.That(januaryUsage.Totals.TcpSessions).IsEqualTo(5UL);
-            await Assert.That(januaryUsage.Totals.UdpSessions).IsEqualTo(7UL);
-            await Assert.That(januaryUsage.Users.Single().Counters.TotalBytes).IsEqualTo(220UL);
+            await Assert.That(januaryUsage.Totals.DownlinkPackets).IsEqualTo(30L);
+            await Assert.That(januaryUsage.Totals.DownlinkBytes).IsEqualTo(300L);
+            await Assert.That(januaryUsage.Totals.UplinkPackets).IsEqualTo(3L);
+            await Assert.That(januaryUsage.Totals.UplinkBytes).IsEqualTo(30L);
+            await Assert.That(januaryUsage.Totals.TcpSessions).IsEqualTo(5L);
+            await Assert.That(januaryUsage.Totals.UdpSessions).IsEqualTo(7L);
+            await Assert.That(januaryUsage.Users.Single().Counters.TotalBytes).IsEqualTo(220L);
 
             int removed = await traffic.DeleteSsmGroupRangeAsync("alpha", january);
             await Assert.That(removed).IsEqualTo(2);
             var all = await traffic.GetSsmGroupAsync("alpha", TrafficRange.All);
             await Assert.That(all!.SampleCount).IsEqualTo(1);
-            await Assert.That(all.Totals.DownlinkBytes).IsEqualTo(400UL);
+            await Assert.That(all.Totals.DownlinkBytes).IsEqualTo(400L);
             await Assert.That(await store.ReadAsync(db => db.SsmUserTrafficSamples.CountAsync())).IsEqualTo(1);
         }
         finally
@@ -58,7 +57,7 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
@@ -66,7 +65,7 @@ public class TrafficDatabaseTests
                     Sample(1, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
                     Sample(1, new DateTimeOffset(2026, 1, 10, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1),
                     Sample(1, new DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero), 1, 10, 1, 1, 1, 1, 2, 1, 1, 1));
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
 
             int removed = 0;
@@ -95,11 +94,11 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
             await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False"))
             {
@@ -142,7 +141,7 @@ public class TrafficDatabaseTests
             await store.UpgradeAsync();
             var usage = await new TrafficDatabase(store.Options).GetSsmGroupAsync("alpha", TrafficRange.All);
             await Assert.That(usage!.SampleCount).IsEqualTo(1);
-            await Assert.That(usage.Totals.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That(usage.Totals.DownlinkBytes).IsEqualTo(100L);
             await Assert.That(usage.Users.Single().UserName).IsEqualTo("alice");
             await Assert.That(await store.ReadAsync(db => db.SsmUserTrafficSamples.CountAsync())).IsEqualTo(1);
         }
@@ -193,10 +192,10 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
             var telegram = new TelegramStore(store.Options);
             await Assert.That(await telegram.LinkByUserIdAsync(1001, 1)).IsEqualTo(TelegramAssociationResult.Success);
@@ -218,32 +217,32 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
                     Sample(1, new DateTimeOffset(2026, 1, 20, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
             await Assert.That(TrafficRange.TryParseDateRange("2026-01-01", "2026-01-10", out var range)).IsTrue();
             var trafficDb = new TrafficDatabase(store.Options);
 
             var user = await trafficDb.GetSsmUserAsync(1, range);
             await Assert.That(user.Count).IsEqualTo(1);
-            await Assert.That(user[0].Counters.DownlinkBytes).IsEqualTo(100UL);
-            await Assert.That(user[0].Counters.UplinkBytes).IsEqualTo(20UL);
+            await Assert.That(user[0].Counters.DownlinkBytes).IsEqualTo(100L);
+            await Assert.That(user[0].Counters.UplinkBytes).IsEqualTo(20L);
 
             var userUsage = await trafficDb.GetUserUsageAsync(1, "alice", range);
-            await Assert.That(userUsage.Single().Traffic.DownlinkBytes).IsEqualTo(100UL);
-            await Assert.That(userUsage.Single().Traffic.UplinkBytes).IsEqualTo(20UL);
+            await Assert.That(userUsage.Single().Traffic.DownlinkBytes).IsEqualTo(100L);
+            await Assert.That(userUsage.Single().Traffic.UplinkBytes).IsEqualTo(20L);
 
             var groupUsage = (await trafficDb.ListGroupUsageAsync(range)).Single();
-            await Assert.That(groupUsage.Traffic.DownlinkBytes).IsEqualTo(100UL);
-            await Assert.That(groupUsage.Traffic.UplinkBytes).IsEqualTo(20UL);
-            await Assert.That(groupUsage.Members.Single().Traffic.DownlinkBytes).IsEqualTo(100UL);
+            await Assert.That(groupUsage.Traffic.DownlinkBytes).IsEqualTo(100L);
+            await Assert.That(groupUsage.Traffic.UplinkBytes).IsEqualTo(20L);
+            await Assert.That(groupUsage.Members.Single().Traffic.DownlinkBytes).IsEqualTo(100L);
         }
         finally
         {
@@ -259,17 +258,18 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
             await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(directory, ApplicationDatabase.DefaultFileName)};Pooling=False"))
             {
                 await connection.OpenAsync();
                 await using var command = connection.CreateCommand();
                 command.CommandText = """
+                    DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
                     DROP TABLE SsmUserTrafficSamples;
                     DROP TABLE SsmTrafficSamples;
                     ALTER TABLE Users ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
@@ -342,28 +342,28 @@ public class TrafficDatabaseTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
                     Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                return Task.CompletedTask;
             });
             var trafficDb = new TrafficDatabase(store.Options);
 
             await Assert.That(TrafficRange.TryParseRange("2026-01-05T11:59:59", "2026-01-05T12:00:00", out var before)).IsTrue();
             var group = await trafficDb.GetSsmGroupAsync("alpha", before);
             await Assert.That(group!.SampleCount).IsEqualTo(1);
-            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(100UL);
-            await Assert.That((await trafficDb.GetSsmUserAsync(1, before)).Single().Counters.UplinkBytes).IsEqualTo(20UL);
+            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(100L);
+            await Assert.That((await trafficDb.GetSsmUserAsync(1, before)).Single().Counters.UplinkBytes).IsEqualTo(20L);
 
             await Assert.That(TrafficRange.TryParseRange("2026-01-05T12:00:00", "2026-01-05T12:00:01", out var after)).IsTrue();
             group = await trafficDb.GetSsmGroupAsync("alpha", after);
             await Assert.That(group!.SampleCount).IsEqualTo(1);
-            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(200UL);
+            await Assert.That(group.Totals.DownlinkBytes).IsEqualTo(200L);
         }
         finally
         {
@@ -374,16 +374,16 @@ public class TrafficDatabaseTests
     private static SsmTrafficSampleRecord Sample(
         int groupId,
         DateTimeOffset collectedAt,
-        ulong downlinkPackets,
-        ulong downlinkBytes,
-        ulong uplinkPackets,
-        ulong uplinkBytes,
-        ulong tcpSessions,
-        ulong udpSessions,
-        ulong userDownlinkBytes,
-        ulong userUplinkBytes,
-        ulong userDownlinkPackets,
-        ulong userUplinkPackets)
+        long downlinkPackets,
+        long downlinkBytes,
+        long uplinkPackets,
+        long uplinkBytes,
+        long tcpSessions,
+        long udpSessions,
+        long userDownlinkBytes,
+        long userUplinkBytes,
+        long userDownlinkPackets,
+        long userUplinkPackets)
     {
         var sample = new SsmTrafficSampleRecord
         {
@@ -400,7 +400,6 @@ public class TrafficDatabaseTests
         {
             sample.Users.Add(new SsmUserTrafficSampleRecord
             {
-                UserName = "alice",
                 UserId = 1,
                 DownlinkPackets = userDownlinkPackets,
                 DownlinkBytes = userDownlinkBytes,

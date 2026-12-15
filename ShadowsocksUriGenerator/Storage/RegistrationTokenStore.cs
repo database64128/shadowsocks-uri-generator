@@ -64,13 +64,14 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     // Called by schema initialization and upgrade within the caller's transaction.
     internal static Task EnsureSchemaAsync(StorageContext db, CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlRawAsync("""
-            CREATE TABLE IF NOT EXISTS bearer_tokens (
+            CREATE TABLE IF NOT EXISTS "bearer_tokens" (
                 token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
                 purpose TEXT NOT NULL,
-                owner_user_id INTEGER NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                owner_user_id INTEGER NULL REFERENCES "Users"(Id) ON DELETE CASCADE,
                 expires_at INTEGER NOT NULL,
                 CHECK((purpose='registration' AND owner_user_id IS NULL) OR (purpose='bot-link' AND owner_user_id IS NOT NULL))
             );
+            CREATE INDEX IF NOT EXISTS IX_bearer_tokens_owner_user_id ON bearer_tokens (owner_user_id);
             """, cancellationToken);
 
     /// <summary>Creates an administrator-issued registration credential. Expiry is bounded to one second through seven days.</summary>
@@ -176,21 +177,16 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
             return new(RegistrationTokenStatus.ChatAlreadyLinked);
 
-        int userId = await db.Revisions.AsNoTracking()
-            .Where(x => x.Id == 1)
-            .Select(x => x.NextUserId)
-            .SingleAsync(cancellationToken);
-        int advanced = await db.Revisions.Where(x => x.Id == 1 && x.NextUserId == userId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, userId + 1), cancellationToken);
-        if (advanced != 1)
-            throw new DbUpdateConcurrencyException("The next user ID changed concurrently.");
-        db.Users.Add(new UserRecord { Name = username, Id = userId, DeliverySecret = DeliverySecretGenerator.Generate() });
+        var user = new UserRecord { Name = username, DeliverySecret = DeliverySecretGenerator.Generate() };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(cancellationToken);
+        int userId = user.Id;
         int[] publicGroupIds = await db.Groups.AsNoTracking()
             .Where(x => x.IsPublic)
             .Select(x => x.Id)
             .ToArrayAsync(cancellationToken);
         foreach (int groupId in publicGroupIds)
-            db.Memberships.Add(new MembershipRecord { UserName = username, GroupId = groupId });
+            db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = groupId });
         var (managementToken, managementHash) = ManagementToken.Generate();
         db.ManagementTokens.Add(new ManagementTokenRecord { UserId = userId, Name = "registration", Hash = managementHash });
         if (telegramUserId is long telegramId)
@@ -239,13 +235,14 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     {
         await DeleteExpiredAsync(db, ct);
         var (token, hash) = ManagementToken.Generate();
-        var expires = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().Add(duration).ToUnixTimeMilliseconds());
-        await db.Database.ExecuteSqlAsync($"INSERT INTO bearer_tokens (token_hash, purpose, owner_user_id, expires_at) VALUES ({Convert.FromHexString(hash)}, {purpose}, {ownerId}, {expires.ToUnixTimeMilliseconds()})", ct);
+        long expiresAtSeconds = clock.GetUtcNow().Add(duration).ToUnixTimeSeconds();
+        var expires = DateTimeOffset.FromUnixTimeSeconds(expiresAtSeconds);
+        await db.Database.ExecuteSqlAsync($"INSERT INTO bearer_tokens (token_hash, purpose, owner_user_id, expires_at) VALUES ({Convert.FromHexString(hash)}, {purpose}, {ownerId}, {expiresAtSeconds})", ct);
         return new IssuedRegistrationToken(token, expires);
     }
 
     private Task<int> DeleteExpiredAsync(StorageContext db, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync($"DELETE FROM bearer_tokens WHERE expires_at <= {clock.GetUtcNow().ToUnixTimeMilliseconds()}", ct);
+        db.Database.ExecuteSqlAsync($"DELETE FROM bearer_tokens WHERE expires_at <= {clock.GetUtcNow().ToUnixTimeSeconds()}", ct);
 
     private async Task<(RegistrationTokenStatus Status, byte[]? Hash, int? OwnerId)> FindAsync(StorageContext db, string? token, string purpose, CancellationToken ct)
     {
@@ -260,7 +257,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return (RegistrationTokenStatus.InvalidToken, null, null);
         int? owner = reader.IsDBNull(0) ? null : checked((int)reader.GetInt64(0));
-        return reader.GetInt64(1) <= clock.GetUtcNow().ToUnixTimeMilliseconds()
+        return reader.GetInt64(1) <= clock.GetUtcNow().ToUnixTimeSeconds()
             ? (RegistrationTokenStatus.Expired, null, null)
             : (RegistrationTokenStatus.Success, hash, owner);
     }

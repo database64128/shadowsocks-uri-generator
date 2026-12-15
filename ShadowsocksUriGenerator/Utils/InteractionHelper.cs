@@ -1,4 +1,6 @@
-﻿namespace ShadowsocksUriGenerator.Utils;
+﻿using System.Globalization;
+
+namespace ShadowsocksUriGenerator.Utils;
 
 /// <summary>Provides helper methods for parsing and formatting user-facing data sizes.</summary>
 public static class InteractionHelper
@@ -9,31 +11,31 @@ public static class InteractionHelper
     /// <param name="dataLimit">The data limit string to parse.</param>
     /// <param name="dataLimitInBytes">The parsed data limit in bytes.</param>
     /// <returns>True on successful parsing. False on failure.</returns>
-    public static bool TryParseDataLimitString(ReadOnlySpan<char> dataLimit, out ulong dataLimitInBytes)
+    public static bool TryParseDataLimitString(ReadOnlySpan<char> dataLimit, out long dataLimitInBytes)
     {
-        dataLimitInBytes = 0UL;
+        dataLimitInBytes = 0L;
 
         if (dataLimit.Length == 0)
             return false;
 
         var multiplier = dataLimit[^1] switch
         {
-            'K' => 1024UL,
-            'M' => 1024UL * 1024UL,
-            'G' => 1024UL * 1024UL * 1024UL,
-            'T' => 1024UL * 1024UL * 1024UL * 1024UL,
-            'P' => 1024UL * 1024UL * 1024UL * 1024UL * 1024UL,
-            'E' => 1024UL * 1024UL * 1024UL * 1024UL * 1024UL * 1024UL,
-            _ => 1UL,
+            'K' => 1024L,
+            'M' => 1024L * 1024L,
+            'G' => 1024L * 1024L * 1024L,
+            'T' => 1024L * 1024L * 1024L * 1024L,
+            'P' => 1024L * 1024L * 1024L * 1024L * 1024L,
+            'E' => 1024L * 1024L * 1024L * 1024L * 1024L * 1024L,
+            _ => 1L,
         };
 
-        if (multiplier == 1UL)
+        if (multiplier == 1L)
         {
-            return ulong.TryParse(dataLimit, out dataLimitInBytes);
+            return long.TryParse(dataLimit, NumberStyles.None, CultureInfo.InvariantCulture, out dataLimitInBytes);
         }
-        else if (ulong.TryParse(dataLimit[0..^1], out var dataLimitBeforeMultiplication))
+        else if (long.TryParse(dataLimit.Slice(0, dataLimit.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var dataLimitBeforeMultiplication))
         {
-            if (dataLimitBeforeMultiplication > ulong.MaxValue / multiplier)
+            if (dataLimitBeforeMultiplication > long.MaxValue / multiplier)
                 return false;
             dataLimitInBytes = dataLimitBeforeMultiplication * multiplier;
             return true;
@@ -63,7 +65,7 @@ public static class InteractionHelper
     /// <returns>
     /// A human readable string representation of the amount of data.
     /// </returns>
-    public static string HumanReadableDataString(ulong dataInBytes, bool middle_i = false, bool trailingB = true)
+    public static string HumanReadableDataString(long dataInBytes, bool middle_i = false, bool trailingB = true)
     {
         if (middle_i)
             return HumanReadableDataString1024(dataInBytes, middle_i, trailingB);
@@ -87,18 +89,19 @@ public static class InteractionHelper
     /// <returns>
     /// A human readable string representation of the amount of data.
     /// </returns>
-    public static string HumanReadableDataString1000(ulong dataInBytes, bool trailingB = true)
+    public static string HumanReadableDataString1000(long dataInBytes, bool trailingB = true)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(dataInBytes);
         var stringTail = trailingB ? "B" : "";
 
         return dataInBytes switch
         {
-            < 1000UL => $"{dataInBytes}{(trailingB ? " B" : "")}",
-            < 1000UL * 1000UL => $"{dataInBytes / 1000.0:G4} K{stringTail}",
-            < 1000UL * 1000UL * 1000UL => $"{dataInBytes / 1000.0 / 1000.0:G4} M{stringTail}",
-            < 1000UL * 1000UL * 1000UL * 1000UL => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0:G4} G{stringTail}",
-            < 1000UL * 1000UL * 1000UL * 1000UL * 1000UL => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0 / 1000.0:G4} T{stringTail}",
-            < 1000UL * 1000UL * 1000UL * 1000UL * 1000UL * 1000UL => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0 / 1000.0 / 1000.0:G4} P{stringTail}",
+            < 1000L => $"{dataInBytes}{(trailingB ? " B" : "")}",
+            < 1000L * 1000L => $"{dataInBytes / 1000.0:G4} K{stringTail}",
+            < 1000L * 1000L * 1000L => $"{dataInBytes / 1000.0 / 1000.0:G4} M{stringTail}",
+            < 1000L * 1000L * 1000L * 1000L => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0:G4} G{stringTail}",
+            < 1000L * 1000L * 1000L * 1000L * 1000L => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0 / 1000.0:G4} T{stringTail}",
+            < 1000L * 1000L * 1000L * 1000L * 1000L * 1000L => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0 / 1000.0 / 1000.0:G4} P{stringTail}",
             _ => $"{dataInBytes / 1000.0 / 1000.0 / 1000.0 / 1000.0 / 1000.0 / 1000.0:G4} E{stringTail}",
         };
     }
@@ -124,18 +127,19 @@ public static class InteractionHelper
     /// <returns>
     /// A human readable string representation of the amount of data.
     /// </returns>
-    public static string HumanReadableDataString1024(ulong dataInBytes, bool middle_i = true, bool trailingB = true)
+    public static string HumanReadableDataString1024(long dataInBytes, bool middle_i = true, bool trailingB = true)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(dataInBytes);
         var stringTail = $"{(middle_i ? "i" : "")}{(trailingB ? "B" : "")}";
 
         return dataInBytes switch
         {
-            < 1024UL => $"{dataInBytes}{(trailingB ? " B" : "")}",
-            < 1024UL * 1024UL => $"{dataInBytes / 1024.0:G4} K{stringTail}",
-            < 1024UL * 1024UL * 1024UL => $"{dataInBytes / 1024.0 / 1024.0:G4} M{stringTail}",
-            < 1024UL * 1024UL * 1024UL * 1024UL => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0:G4} G{stringTail}",
-            < 1024UL * 1024UL * 1024UL * 1024UL * 1024UL => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0 / 1024.0:G4} T{stringTail}",
-            < 1024UL * 1024UL * 1024UL * 1024UL * 1024UL * 1024UL => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0 / 1024.0 / 1024.0:G4} P{stringTail}",
+            < 1024L => $"{dataInBytes}{(trailingB ? " B" : "")}",
+            < 1024L * 1024L => $"{dataInBytes / 1024.0:G4} K{stringTail}",
+            < 1024L * 1024L * 1024L => $"{dataInBytes / 1024.0 / 1024.0:G4} M{stringTail}",
+            < 1024L * 1024L * 1024L * 1024L => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0:G4} G{stringTail}",
+            < 1024L * 1024L * 1024L * 1024L * 1024L => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0 / 1024.0:G4} T{stringTail}",
+            < 1024L * 1024L * 1024L * 1024L * 1024L * 1024L => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0 / 1024.0 / 1024.0:G4} P{stringTail}",
             _ => $"{dataInBytes / 1024.0 / 1024.0 / 1024.0 / 1024.0 / 1024.0 / 1024.0:G4} E{stringTail}",
         };
     }

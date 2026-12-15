@@ -184,7 +184,7 @@ public class ServerSecurityAndEdgeCaseTests
     public async Task DeliveryFormatsDistinguishExhaustedAndUnlimitedQuotas(int limit, int? expectedRemaining)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
-        var store = await InitializeAsync(connection, (ulong)limit);
+        var store = await InitializeAsync(connection, limit);
         await store.WriteAsync(db =>
         {
             AddOutlineUsage(db, 1, "alpha", 50);
@@ -267,8 +267,8 @@ public class ServerSecurityAndEdgeCaseTests
         var details = await new OwnedResourceDatabase(options).GetGroupMembersAsync(1, 1);
 
         var member = details!.Members.Single();
-        await Assert.That(member.BytesUsed).IsEqualTo(50UL);
-        await Assert.That(member.BytesRemaining).IsEqualTo(50UL);
+        await Assert.That(member.BytesUsed).IsEqualTo(50L);
+        await Assert.That(member.BytesRemaining).IsEqualTo(50L);
         await Assert.That(trafficQueries.Commands.Count).IsEqualTo(4);
         foreach (var command in trafficQueries.Commands)
             await Assert.That(command).Contains("WHERE").And.Contains("\"GroupId\" =");
@@ -294,7 +294,7 @@ public class ServerSecurityAndEdgeCaseTests
         await app.Build()(context);
     }
 
-    private static async Task<StorageDatabase> InitializeAsync(SqliteConnection connection, ulong limit = 0)
+    private static async Task<StorageDatabase> InitializeAsync(SqliteConnection connection, long limit = 0)
     {
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
@@ -307,10 +307,10 @@ public class ServerSecurityAndEdgeCaseTests
         return store;
     }
 
-    private static void AddOutlineUsage(StorageContext db, int groupId, string groupName, ulong bytes)
+    private static void AddOutlineUsage(StorageContext db, int groupId, string groupName, long bytes)
     {
         db.Groups.Add(new GroupRecord { Id = groupId, Name = groupName, OwnerUserId = 1, PerUserDataLimitInBytes = 100 });
-        db.Memberships.Add(new MembershipRecord { GroupId = groupId, UserName = "alice" });
+        db.Memberships.Add(new MembershipRecord { GroupId = groupId, UserId = 1 });
         db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = groupId, Id = "0", Name = "alice" });
         db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = groupId, KeyId = 0, Bytes = bytes });
     }

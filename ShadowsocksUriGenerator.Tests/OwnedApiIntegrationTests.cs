@@ -29,7 +29,6 @@ public class OwnedApiIntegrationTests
                 db.Users.AddRange(
                     new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                     new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
                 return Task.CompletedTask;
             });
             var (aliceToken, aliceHash) = MakeToken();

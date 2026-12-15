@@ -58,18 +58,18 @@ internal sealed partial class OnlineConfigEndpoints(
         return new(true, username, user, selected, null);
     }
 
-    private async Task<ulong?> GetBytesRemainingAsync(OnlineConfigUser user, CancellationToken cancellationToken)
+    private async Task<long?> GetBytesRemainingAsync(OnlineConfigUser user, CancellationToken cancellationToken)
     {
         if (user.BytesRemaining > 0)
             return user.BytesRemaining;
 
         // The lookup represents both exhausted and unlimited quotas as zero.
         await using var db = new StorageContext(databaseOptions);
-        ulong limit = await db.Users.AsNoTracking()
+        long limit = await db.Users.AsNoTracking()
             .Where(x => x.Id == user.Id)
             .Select(x => x.DataLimitInBytes)
             .SingleOrDefaultAsync(cancellationToken);
-        return limit == 0 ? null : limit > user.BytesUsed ? limit - user.BytesUsed : 0UL;
+        return limit == 0 ? null : limit > user.BytesUsed ? limit - user.BytesUsed : 0L;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Username} (user ID {Id}) retrieved online config from {Ip} with query {Query}")]
