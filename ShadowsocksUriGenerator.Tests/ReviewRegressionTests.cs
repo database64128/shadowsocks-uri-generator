@@ -62,18 +62,18 @@ public class ReviewRegressionTests
                     SsmEndpointExempt = true,
                     SsmServerMethod = "2022-blake3-aes-128-gcm",
                 });
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 2));
                 return Task.CompletedTask;
             });
 
             var report = await new GroupSyncDatabase(store.Options).SyncAllAsync(pull: true);
 
             await Assert.That(report.FailedGroups.Count).IsEqualTo(0);
-            var userSamples = await store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking().OrderBy(x => x.UserName).ToArrayAsync());
+            var userSamples = await store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking().ToArrayAsync());
             await Assert.That(userSamples.Length).IsEqualTo(3);
-            await Assert.That(userSamples.Single(x => x.UserName == "alice").UserId).IsEqualTo(1);
-            await Assert.That(userSamples.Single(x => x.UserName == "bob").UserId).IsEqualTo(2);
-            await Assert.That(userSamples.Single(x => x.UserName == "deleted-user").UserId).IsNull();
+            await Assert.That(userSamples.Single(x => x.UserId == 1).UserName).IsNull();
+            await Assert.That(userSamples.Single(x => x.UserId == 2).UserName).IsNull();
+            var unlinked = userSamples.Single(x => x.UserId is null);
+            await Assert.That(unlinked.UserName).IsEqualTo("deleted-user");
         }
         finally
         {
@@ -104,7 +104,7 @@ public class ReviewRegressionTests
 
             var reopened = await ApplicationDatabase.OpenAsync(directory);
             var alice = await new AdminDatabase(reopened.Options).GetUserAsync("alice");
-            await Assert.That(alice!.PerGroupDataLimitInBytes).IsEqualTo(10UL * 1024UL * 1024UL * 1024UL);
+            await Assert.That(alice!.PerGroupDataLimitInBytes).IsEqualTo(10L * 1024L * 1024L * 1024L);
         }
         finally
         {
@@ -132,8 +132,9 @@ public class ReviewRegressionTests
 
             await Assert.That(exitCode).IsEqualTo(0).Because(output);
             var store = await ApplicationDatabase.OpenAsync(directory);
+            var alice = await store.FindUserAsync("alice");
             var membership = await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync());
-            await Assert.That(membership.UserName).IsEqualTo("alice");
+            await Assert.That(membership.UserId).IsEqualTo(alice!.Id);
             await Assert.That(membership.Method).IsEqualTo("aes-256-gcm");
             await Assert.That(membership.Password).IsEqualTo("legacy-password");
         }
@@ -261,7 +262,7 @@ public class ReviewRegressionTests
     [Test]
     public async Task TelegramReportShowsRemainingColumnWhenAUserLimitIsSet()
     {
-        await using var fixture = await TelegramFixture.CreateAsync(usersCanSeeAllGroups: true, aliceDataLimitInBytes: 1UL << 30);
+        await using var fixture = await TelegramFixture.CreateAsync(usersCanSeeAllGroups: true, aliceDataLimitInBytes: 1L << 30);
 
         string reply = await fixture.SendAsync("/report");
 
@@ -297,7 +298,8 @@ public class ReviewRegressionTests
         await Assert.That(addResult.Status).IsEqualTo(GroupMembershipBatchStatus.Success);
         await Assert.That(addResult.MissingUsers.Count).IsEqualTo(0);
 
-        await Assert.That(await fixture.Store.ReadAsync(db => db.Memberships.CountAsync(x => x.UserName == "alice"))).IsEqualTo(1);
+        var alice = await fixture.Store.FindUserAsync("alice");
+        await Assert.That(await fixture.Store.ReadAsync(db => db.Memberships.CountAsync(x => x.UserId == alice!.Id))).IsEqualTo(1);
     }
 
     [Test]
@@ -310,7 +312,8 @@ public class ReviewRegressionTests
         await Assert.That(credResult.Status).IsEqualTo(GroupCredentialBatchStatus.Success);
         await Assert.That(credResult.Users.Single().Status).IsEqualTo(GroupCredentialUserStatus.Applied);
 
-        var bob = await fixture.Store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserName == "bob"));
+        var bobUser = await fixture.Store.FindUserAsync("bob");
+        var bob = await fixture.Store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserId == bobUser!.Id));
         await Assert.That(bob.Method).IsEqualTo("aes-256-gcm");
         await Assert.That(bob.Password).IsEqualTo("secret");
     }
@@ -335,10 +338,10 @@ public class ReviewRegressionTests
         });
         var traffic = new TrafficDatabase(fixture.Store.Options);
 
-        await Assert.That((await groups.ListMembersAsync("team")).Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(500UL);
-        await Assert.That(await traffic.GetLifetimeUserBytesAsync(1, "alice")).IsEqualTo(500UL);
-        await Assert.That((await traffic.GetUserUsageAsync(1, "alice", TrafficRange.All)).Single().OutlineBytes).IsEqualTo(500UL);
-        await Assert.That((await traffic.ListGroupUsageAsync(TrafficRange.All)).Single().Members.Single(x => x.UserName == "alice").OutlineBytes).IsEqualTo(500UL);
+        await Assert.That((await groups.ListMembersAsync("team")).Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(500L);
+        await Assert.That(await traffic.GetLifetimeUserBytesAsync(1, "alice")).IsEqualTo(500L);
+        await Assert.That((await traffic.GetUserUsageAsync(1, "alice", TrafficRange.All)).Single().OutlineBytes).IsEqualTo(500L);
+        await Assert.That((await traffic.ListGroupUsageAsync(TrafficRange.All)).Single().Members.Single(x => x.UserName == "alice").OutlineBytes).IsEqualTo(500L);
     }
 
     [Test]
@@ -368,9 +371,9 @@ public class ReviewRegressionTests
     [Test]
     public async Task DataLimitStringRejectsMultiplicationOverflow()
     {
-        await Assert.That(InteractionHelper.TryParseDataLimitString("16E", out _)).IsFalse();
-        await Assert.That(InteractionHelper.TryParseDataLimitString("15E", out ulong fifteenEiB)).IsTrue();
-        await Assert.That(fifteenEiB).IsEqualTo(15UL * 1024UL * 1024UL * 1024UL * 1024UL * 1024UL * 1024UL);
+        await Assert.That(InteractionHelper.TryParseDataLimitString("8E", out _)).IsFalse();
+        await Assert.That(InteractionHelper.TryParseDataLimitString("7E", out long sevenEiB)).IsTrue();
+        await Assert.That(sevenEiB).IsEqualTo(7L * 1024L * 1024L * 1024L * 1024L * 1024L * 1024L);
     }
 
     // Schema upgrade
@@ -388,7 +391,6 @@ public class ReviewRegressionTests
             {
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "g" });
                 db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "n1", Uuid = nodeId, Host = "example.test", Port = 8388 });
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextGroupId, 2));
                 return Task.CompletedTask;
             });
 
@@ -539,7 +541,6 @@ public class ReviewRegressionTests
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-secret" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", OwnerUserId = 1 });
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
                 return Task.CompletedTask;
             });
             var (token, hash) = ManagementToken.Generate();
@@ -576,7 +577,7 @@ public class ReviewRegressionTests
 
         public StorageDatabase Store => _database.Store;
 
-        public static async Task<TelegramFixture> CreateAsync(bool usersCanSeeAllGroups = false, ulong aliceDataLimitInBytes = 0)
+        public static async Task<TelegramFixture> CreateAsync(bool usersCanSeeAllGroups = false, long aliceDataLimitInBytes = 0)
         {
             var database = await InMemoryStore.CreateAsync(db =>
             {
@@ -588,13 +589,12 @@ public class ReviewRegressionTests
                     new GroupRecord { Id = VipGroupId, Name = "VIP", OwnerUserId = 1, PerUserDataLimitInBytes = 2048 },
                     new GroupRecord { Id = QuotedVipGroupId, Name = "\"VIP\"", OwnerUserId = 1 });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserName = "bob", GroupId = 1 },
-                    new MembershipRecord { UserName = "alice", GroupId = VipGroupId });
+                    new MembershipRecord { UserId = 2, GroupId = 1 },
+                    new MembershipRecord { UserId = 1, GroupId = VipGroupId });
                 var collectedAt = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
                 db.SsmTrafficSamples.AddRange(
                     new SsmTrafficSampleRecord { GroupId = VipGroupId, CollectedAt = collectedAt, DownlinkBytes = 100 },
                     new SsmTrafficSampleRecord { GroupId = QuotedVipGroupId, CollectedAt = collectedAt, DownlinkBytes = 200 });
-                db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 4));
                 return Task.CompletedTask;
             });
             await new TelegramStore(database.Store.Options).LinkByUserIdAsync(AliceTelegramId, 1);

@@ -19,8 +19,8 @@ public sealed record GroupDetails(
     string Name,
     bool IsPublic,
     string Owner,
-    ulong DataLimitInBytes,
-    ulong PerUserDataLimitInBytes,
+    long DataLimitInBytes,
+    long PerUserDataLimitInBytes,
     string? SsmBaseUri,
     string? SsmServerMethod,
     string? SsmServerName,
@@ -38,17 +38,17 @@ public sealed record GroupMember(
     string UserName,
     string Method,
     string Password,
-    ulong DataLimitInBytes,
-    ulong BytesUsed,
-    ulong BytesRemaining);
+    long DataLimitInBytes,
+    long BytesUsed,
+    long BytesRemaining);
 
 /// <summary>Aggregated data usage for a group and its members.</summary>
 public sealed record GroupDataUsage(
     string Name,
-    ulong BytesUsed,
-    ulong BytesRemaining,
-    ulong DataLimitInBytes,
-    IReadOnlyList<(string UserName, ulong BytesUsed, ulong BytesRemaining)> Members);
+    long BytesUsed,
+    long BytesRemaining,
+    long DataLimitInBytes,
+    IReadOnlyList<(string UserName, long BytesUsed, long BytesRemaining)> Members);
 
 /// <summary>Outcome of attempting to add a single group.</summary>
 public sealed record GroupAddResult(string Name, bool Added);
@@ -224,8 +224,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 ownerId = user.Id;
         }
         var results = new List<GroupAddResult>(groups.Count);
+        var addedGroups = new List<GroupRecord>();
         var batchNames = new HashSet<string>(StringComparer.Ordinal);
-        bool changed = false;
         foreach (string name in groups)
         {
             if (!batchNames.Add(name) || await db.Groups.AnyAsync(x => x.Name == name, cancellationToken))
@@ -233,10 +233,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 results.Add(new(name, false));
                 continue;
             }
-            int groupId = await GroupIds.AllocateAsync(db, cancellationToken);
-            db.Groups.Add(new GroupRecord
+            var record = new GroupRecord
             {
-                Id = groupId,
                 Name = name,
                 OwnerUserId = ownerId,
                 IsPublic = isPublic ?? false,
@@ -247,20 +245,26 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                     : string.IsNullOrEmpty(ssmv1ServerMethod)
                         ? ShadowsocksMethods.DefaultSsmv1ServerMethod
                         : ssmv1ServerMethod,
-            });
+            };
+            db.Groups.Add(record);
+            addedGroups.Add(record);
+            results.Add(new(name, true));
+        }
+        if (addedGroups.Count > 0)
+        {
+            await db.SaveChangesAsync(cancellationToken);
             if (isPublic is true)
             {
-                var users = await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken);
-                foreach (string user in users)
-                    db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = groupId });
+                int[] userIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
+                if (userIds.Length > 0)
+                {
+                    foreach (var group in addedGroups)
+                        foreach (int userId in userIds)
+                            db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = group.Id });
+                    await db.SaveChangesAsync(cancellationToken);
+                }
             }
-            results.Add(new(name, true));
-            changed = true;
-        }
-        if (changed)
-        {
             await BumpRevisionAsync(db, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         return results;
@@ -310,13 +314,13 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 g.IsPublic = value;
                 if (value && !wasPublic)
                 {
-                    var users = await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken);
-                    var existing = await db.Memberships.AsNoTracking()
+                    int[] userIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
+                    int[] existing = await db.Memberships.AsNoTracking()
                         .Where(x => x.GroupId == g.Id)
-                        .Select(x => x.UserName)
+                        .Select(x => x.UserId)
                         .ToArrayAsync(cancellationToken);
-                    foreach (string user in users.Except(existing, StringComparer.Ordinal))
-                        db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = g.Id });
+                    foreach (int userId in userIds.Except(existing))
+                        db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
                 }
             }
             if (unsetOwner)
@@ -407,9 +411,19 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         var groupRecord = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (groupRecord is null)
             return [];
-        var memberships = await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupId == groupRecord.Id)
-            .OrderBy(x => x.UserName)
+        var memberships = await (from membership in db.Memberships.AsNoTracking()
+                                 join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
+                                 where membership.GroupId == groupRecord.Id
+                                 orderby user.Name
+                                 select new
+                                 {
+                                     membership.UserId,
+                                     UserName = user.Name,
+                                     user.PerGroupDataLimitInBytes,
+                                     membership.Method,
+                                     membership.Password,
+                                     membership.DataLimitInBytes,
+                                 })
             .ToArrayAsync(cancellationToken);
         var ssm = await new TrafficDatabase(options).GetSsmGroupAsync(group, TrafficRange.All, cancellationToken);
         var keys = await db.OutlineKeys.AsNoTracking()
@@ -425,31 +439,19 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             .GroupBy(x => x.Name, StringComparer.Ordinal)
             .ToDictionary(
                 x => x.Key,
-                x => x.Aggregate(0UL, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId!.Value)),
+                x => x.Aggregate(0L, (sum, key) => sum + usage.GetValueOrDefault(key.KeyId!.Value)),
                 StringComparer.Ordinal);
-        var userNames = memberships.Select(x => x.UserName).ToArray();
-        var usersByName = userNames.Length == 0
-            ? new Dictionary<string, (int Id, ulong PerGroupDataLimitInBytes)>(StringComparer.Ordinal)
-            : (await db.Users.AsNoTracking()
-                .Where(x => userNames.Contains(x.Name))
-                .Select(x => new { x.Id, x.Name, x.PerGroupDataLimitInBytes })
-                .ToArrayAsync(cancellationToken))
-                .ToDictionary(x => x.Name, x => (x.Id, x.PerGroupDataLimitInBytes), StringComparer.Ordinal);
         return [.. memberships.Select(membership =>
         {
-            bool hasUser = usersByName.TryGetValue(membership.UserName, out var userInfo);
-            ulong ssmBytes = hasUser
-                ? ssm?.Users
-                    .Where(x => x.UserId == userInfo.Id)
-                    .Aggregate(0UL, (sum, x) => sum + x.Counters.TotalBytes) ?? 0UL
-                : 0UL;
-            ulong outlineBytes = outlineByName.GetValueOrDefault(membership.UserName);
-            ulong used = ssmBytes + outlineBytes;
-            ulong userPerGroupLimit = hasUser ? userInfo.PerGroupDataLimitInBytes : 0UL;
-            ulong limit = membership.DataLimitInBytes > 0
+            long ssmBytes = ssm?.Users
+                .Where(x => x.UserId == membership.UserId)
+                .Aggregate(0L, (sum, x) => sum + x.Counters.TotalBytes) ?? 0L;
+            long outlineBytes = outlineByName.GetValueOrDefault(membership.UserName);
+            long used = ssmBytes + outlineBytes;
+            long limit = membership.DataLimitInBytes > 0
                 ? membership.DataLimitInBytes
-                : userPerGroupLimit > 0
-                    ? userPerGroupLimit
+                : membership.PerGroupDataLimitInBytes > 0
+                    ? membership.PerGroupDataLimitInBytes
                     : groupRecord.PerUserDataLimitInBytes;
             return new GroupMember(
                 membership.UserName,
@@ -457,7 +459,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 membership.Password,
                 membership.DataLimitInBytes,
                 used,
-                limit > used ? limit - used : 0UL);
+                limit > used ? limit - used : 0L);
         })];
     }
 
@@ -471,22 +473,50 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return new(GroupMembershipBatchStatus.GroupNotFound, [], [], 0);
         if (g.IsPublic)
             return new(GroupMembershipBatchStatus.PublicGroup, [], [], 0);
-        var names = allUsers
-            ? await db.Users.AsNoTracking().Select(x => x.Name).ToArrayAsync(cancellationToken)
-            : [.. users.Distinct(StringComparer.Ordinal)];
         var missingUsers = new List<string>();
         int changedCount = 0;
-        foreach (string user in names)
+        if (allUsers)
         {
-            if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == user, cancellationToken))
+            int[] allUserIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
+            var existingMemberIds = (await db.Memberships.AsNoTracking()
+                .Where(x => x.GroupId == g.Id)
+                .Select(x => x.UserId)
+                .ToArrayAsync(cancellationToken))
+                .ToHashSet();
+            foreach (int userId in allUserIds)
             {
-                missingUsers.Add(user);
-                continue;
+                if (existingMemberIds.Contains(userId))
+                    continue;
+                db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
+                changedCount++;
             }
-            if (await db.Memberships.AnyAsync(x => x.UserName == user && x.GroupId == g.Id, cancellationToken))
-                continue;
-            db.Memberships.Add(new MembershipRecord { UserName = user, GroupId = g.Id });
-            changedCount++;
+        }
+        else
+        {
+            string[] names = [.. users.Distinct(StringComparer.Ordinal)];
+            var userIdsByName = await db.Users.AsNoTracking()
+                .Where(x => names.Contains(x.Name))
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+            int[] foundIds = [.. userIdsByName.Values];
+            var existingMemberIds = foundIds.Length == 0
+                ? new HashSet<int>()
+                : (await db.Memberships.AsNoTracking()
+                    .Where(x => x.GroupId == g.Id && foundIds.Contains(x.UserId))
+                    .Select(x => x.UserId)
+                    .ToArrayAsync(cancellationToken))
+                    .ToHashSet();
+            foreach (string user in names)
+            {
+                if (!userIdsByName.TryGetValue(user, out int userId))
+                {
+                    missingUsers.Add(user);
+                    continue;
+                }
+                if (existingMemberIds.Contains(userId))
+                    continue;
+                db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
+                changedCount++;
+            }
         }
         if (changedCount > 0)
         {
@@ -517,20 +547,21 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         else
         {
             string[] distinct = [.. users.Distinct(StringComparer.Ordinal)];
-            var existingUsers = (await db.Users.AsNoTracking()
+            var existingUsers = await db.Users.AsNoTracking()
                 .Where(x => distinct.Contains(x.Name))
-                .Select(x => x.Name)
-                .ToArrayAsync(cancellationToken))
-                .ToHashSet(StringComparer.Ordinal);
-            memberships = await db.Memberships
-                .Where(x => x.GroupId == g.Id && distinct.Contains(x.UserName))
-                .ToArrayAsync(cancellationToken);
-            var memberSet = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+            int[] foundIds = [.. existingUsers.Values];
+            memberships = foundIds.Length == 0
+                ? []
+                : await db.Memberships
+                    .Where(x => x.GroupId == g.Id && foundIds.Contains(x.UserId))
+                    .ToArrayAsync(cancellationToken);
+            var memberIdSet = memberships.Select(x => x.UserId).ToHashSet();
             foreach (string user in distinct)
             {
-                if (!existingUsers.Contains(user))
+                if (!existingUsers.TryGetValue(user, out int userId))
                     missingUsers.Add(user);
-                else if (!memberSet.Contains(user))
+                else if (!memberIdSet.Contains(userId))
                     notMembers.Add(user);
             }
         }
@@ -562,22 +593,26 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         var g = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == group, cancellationToken);
         if (g is null)
             return new(GroupCredentialBatchStatus.GroupNotFound, []);
-        var names = allUsers
-            ? await db.Users.AsNoTracking().OrderBy(x => x.Name).Select(x => x.Name).ToArrayAsync(cancellationToken)
+        var targetUsers = allUsers
+            ? await db.Users.AsNoTracking().OrderBy(x => x.Name).Select(x => new { x.Name, x.Id }).ToArrayAsync(cancellationToken)
+            : await db.Users.AsNoTracking().Where(x => users.Contains(x.Name)).Select(x => new { x.Name, x.Id }).ToArrayAsync(cancellationToken);
+        var userIdsByName = targetUsers.ToDictionary(x => x.Name, x => x.Id, StringComparer.Ordinal);
+        string[] names = allUsers
+            ? [.. targetUsers.Select(x => x.Name)]
             : [.. users.Distinct(StringComparer.Ordinal)];
         var userResults = new List<GroupCredentialUserResult>(names.Length);
         bool changed = false;
         foreach (string user in names)
         {
-            var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserName == user && x.GroupId == g.Id, cancellationToken);
+            if (!userIdsByName.TryGetValue(user, out int userId))
+            {
+                userResults.Add(new(user, GroupCredentialUserStatus.UserNotFound));
+                continue;
+            }
+            var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserId == userId && x.GroupId == g.Id, cancellationToken);
             if (membership is null)
             {
-                if (!await db.Users.AsNoTracking().AnyAsync(x => x.Name == user, cancellationToken))
-                {
-                    userResults.Add(new(user, GroupCredentialUserStatus.UserNotFound));
-                    continue;
-                }
-                membership = new MembershipRecord { UserName = user, GroupId = g.Id };
+                membership = new MembershipRecord { UserId = userId, GroupId = g.Id };
                 db.Memberships.Add(membership);
             }
             if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwrite)
@@ -613,40 +648,47 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         {
             var memberships = await db.Memberships
                 .Where(x => x.GroupId == g.Id)
-                .OrderBy(x => x.UserName)
                 .ToArrayAsync(cancellationToken);
-            foreach (var membership in memberships)
+            int[] memberUserIds = [.. memberships.Select(x => x.UserId).Distinct()];
+            var namesById = memberUserIds.Length == 0
+                ? new Dictionary<int, string>()
+                : await db.Users.AsNoTracking()
+                    .Where(x => memberUserIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+            foreach (var membership in memberships.OrderBy(x => namesById.GetValueOrDefault(x.UserId) ?? "", StringComparer.Ordinal))
             {
+                string userName = namesById.GetValueOrDefault(membership.UserId) ?? "";
                 if (string.IsNullOrEmpty(membership.Method) && string.IsNullOrEmpty(membership.Password))
                 {
-                    userResults.Add(new(membership.UserName, GroupCredentialUserStatus.NoCredential));
+                    userResults.Add(new(userName, GroupCredentialUserStatus.NoCredential));
                     continue;
                 }
                 membership.Method = "";
                 membership.Password = "";
-                userResults.Add(new(membership.UserName, GroupCredentialUserStatus.Applied));
+                userResults.Add(new(userName, GroupCredentialUserStatus.Applied));
                 changed = true;
             }
         }
         else
         {
             string[] distinct = [.. users.Distinct(StringComparer.Ordinal)];
-            var existingUsers = (await db.Users.AsNoTracking()
+            var existingUsers = await db.Users.AsNoTracking()
                 .Where(x => distinct.Contains(x.Name))
-                .Select(x => x.Name)
-                .ToArrayAsync(cancellationToken))
-                .ToHashSet(StringComparer.Ordinal);
-            var memberships = await db.Memberships
-                .Where(x => x.GroupId == g.Id && distinct.Contains(x.UserName))
-                .ToDictionaryAsync(x => x.UserName, StringComparer.Ordinal, cancellationToken);
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+            int[] foundIds = [.. existingUsers.Values];
+            var memberships = foundIds.Length == 0
+                ? new Dictionary<int, MembershipRecord>()
+                : await db.Memberships
+                    .Where(x => x.GroupId == g.Id && foundIds.Contains(x.UserId))
+                    .ToDictionaryAsync(x => x.UserId, cancellationToken);
             foreach (string user in distinct)
             {
-                if (!existingUsers.Contains(user))
+                if (!existingUsers.TryGetValue(user, out int userId))
                 {
                     userResults.Add(new(user, GroupCredentialUserStatus.UserNotFound));
                     continue;
                 }
-                if (!memberships.TryGetValue(user, out var membership))
+                if (!memberships.TryGetValue(userId, out var membership))
                 {
                     userResults.Add(new(user, GroupCredentialUserStatus.NotMember));
                     continue;
@@ -672,22 +714,23 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
     }
 
     /// <summary>Gets custom per-user data limits configured on memberships or Outline keys in a group.</summary>
-    public async Task<IReadOnlyList<(string UserName, ulong DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<(string UserName, long DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
         if (groupId is null)
             return [];
-        var membershipLimits = await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupId == groupId && x.DataLimitInBytes != 0UL)
-            .OrderBy(x => x.UserName)
-            .Select(x => new { x.UserName, x.DataLimitInBytes })
+        var membershipLimits = await (from membership in db.Memberships.AsNoTracking()
+                                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
+                                      where membership.GroupId == groupId && membership.DataLimitInBytes != 0L
+                                      orderby user.Name
+                                      select new { UserName = user.Name, membership.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
-        var byUser = new SortedDictionary<string, ulong>(StringComparer.Ordinal);
+        var byUser = new SortedDictionary<string, long>(StringComparer.Ordinal);
         foreach (var item in membershipLimits)
             byUser[item.UserName] = item.DataLimitInBytes;
         var outlineLimits = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupId == groupId && x.DataLimit != null && x.DataLimit != 0UL)
+            .Where(x => x.GroupId == groupId && x.DataLimit != null && x.DataLimit != 0L)
             .OrderBy(x => x.Position)
             .Select(x => new { x.Name, Limit = x.DataLimit!.Value })
             .ToArrayAsync(cancellationToken);
@@ -706,8 +749,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         var members = await ListMembersAsync(group, cancellationToken);
         var usage = (await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken))
             .FirstOrDefault(x => string.Equals(x.Group, group, StringComparison.Ordinal));
-        ulong bytesUsed = usage?.CombinedBytes ?? members.Aggregate(0UL, (sum, member) => sum + member.BytesUsed);
-        ulong bytesRemaining = g.DataLimitInBytes > bytesUsed ? g.DataLimitInBytes - bytesUsed : 0UL;
+        long bytesUsed = usage?.CombinedBytes ?? members.Aggregate(0L, (sum, member) => sum + member.BytesUsed);
+        long bytesRemaining = g.DataLimitInBytes > bytesUsed ? g.DataLimitInBytes - bytesUsed : 0L;
         return new(
             group,
             bytesUsed,
@@ -719,24 +762,26 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
     /// <summary>Sets global, default per-user, or member-specific data limits on one or more groups.</summary>
     public async Task<IReadOnlyList<GroupDataLimitResult>> SetDataLimitAsync(
         IReadOnlyCollection<string> groups,
-        ulong? global,
-        ulong? perUser,
+        long? global,
+        long? perUser,
         IReadOnlyCollection<string> users,
         CancellationToken cancellationToken = default)
     {
+        if (global is < 0)
+            throw new ArgumentOutOfRangeException(nameof(global), "Data limit must be non-negative.");
+        if (perUser is < 0)
+            throw new ArgumentOutOfRangeException(nameof(perUser), "Data limit must be non-negative.");
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var results = new List<GroupDataLimitResult>();
         bool changed = false;
-        HashSet<string>? existingUsers = null;
+        Dictionary<string, int>? existingUsers = null;
         if (perUser is not null && users.Count > 0)
         {
             string[] distinctUsers = [.. users.Distinct(StringComparer.Ordinal)];
-            existingUsers = (await db.Users.AsNoTracking()
+            existingUsers = await db.Users.AsNoTracking()
                 .Where(x => distinctUsers.Contains(x.Name))
-                .Select(x => x.Name)
-                .ToArrayAsync(cancellationToken))
-                .ToHashSet(StringComparer.Ordinal);
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
         }
         foreach (string name in groups)
         {
@@ -746,12 +791,12 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 results.Add(new(name, null, GroupDataLimitTargetStatus.GroupNotFound));
                 continue;
             }
-            if (global is ulong value)
+            if (global is long value)
             {
                 g.DataLimitInBytes = value;
                 changed = true;
             }
-            if (perUser is not ulong limit)
+            if (perUser is not long limit)
             {
                 results.Add(new(name, null, GroupDataLimitTargetStatus.Success));
                 continue;
@@ -765,12 +810,12 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             }
             foreach (string user in users.Distinct(StringComparer.Ordinal))
             {
-                if (!existingUsers!.Contains(user))
+                if (!existingUsers!.TryGetValue(user, out int userId))
                 {
                     results.Add(new(name, user, GroupDataLimitTargetStatus.UserNotFound));
                     continue;
                 }
-                int updated = await db.Memberships.Where(x => x.UserName == user && x.GroupId == g.Id)
+                int updated = await db.Memberships.Where(x => x.UserId == userId && x.GroupId == g.Id)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DataLimitInBytes, limit), cancellationToken);
                 if (updated == 0)
                     results.Add(new(name, user, GroupDataLimitTargetStatus.NotMember));

@@ -8,8 +8,8 @@ public sealed record BotUser(
     int Id,
     string Name,
     string DeliverySecret,
-    ulong DataLimitInBytes,
-    ulong PerGroupDataLimitInBytes);
+    long DataLimitInBytes,
+    long PerGroupDataLimitInBytes);
 
 /// <summary>A group visible to a bot user.</summary>
 public sealed record BotGroup(string Name, bool IsPublic, string? OwnerName);
@@ -21,13 +21,13 @@ public sealed record BotNode(string Group, string Name, string? OwnerName, Owned
 public sealed record BotGroupMemberUsage(string UserName);
 
 /// <summary>A custom data limit attached to a group key or member.</summary>
-public sealed record BotCustomLimit(string Name, ulong DataLimitInBytes);
+public sealed record BotCustomLimit(string Name, long DataLimitInBytes);
 
 /// <summary>A group limit view.</summary>
 public sealed record BotGroupLimits(
     string Group,
-    ulong DataLimitInBytes,
-    ulong PerUserDataLimitInBytes,
+    long DataLimitInBytes,
+    long PerUserDataLimitInBytes,
     IReadOnlyList<BotCustomLimit> CustomLimits);
 
 /// <summary>A credential belonging to a user.</summary>
@@ -97,7 +97,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         {
             query = query.Where(group => group.IsPublic
                 || group.OwnerUserId == user.Id
-                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserName == user.Name));
+                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserId == user.Id));
         }
 
         var rows = await query
@@ -192,17 +192,24 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         int? groupId = await GroupIds.ResolveAsync(db, groupName, cancellationToken);
         if (groupId is null)
             return [];
-        return await db.Memberships.AsNoTracking()
-            .Where(x => x.GroupId == groupId)
-            .OrderBy(x => x.UserName)
-            .Select(x => new BotGroupMemberUsage(x.UserName))
+        return await (from membership in db.Memberships.AsNoTracking()
+                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
+                      where membership.GroupId == groupId
+                      orderby user.Name
+                      select new BotGroupMemberUsage(user.Name))
             .ToArrayAsync(cancellationToken);
     }
 
     public async Task<BotCredential[]> ListCredentialsAsync(string userName, string? group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var query = db.Memberships.AsNoTracking().Where(x => x.UserName == userName);
+        int? userId = await db.Users.AsNoTracking()
+            .Where(x => x.Name == userName)
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (userId is null)
+            return [];
+        var query = db.Memberships.AsNoTracking().Where(x => x.UserId == userId.Value);
         if (!string.IsNullOrEmpty(group))
         {
             int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
@@ -221,8 +228,9 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         return await (from membership in db.Memberships.AsNoTracking()
+                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
                       join g in db.Groups.AsNoTracking() on membership.GroupId equals g.Id
-                      where membership.UserName == userName && membership.DataLimitInBytes > 0
+                      where user.Name == userName && membership.DataLimitInBytes > 0
                       orderby g.Name
                       select new BotCustomLimit(g.Name, membership.DataLimitInBytes))
             .ToArrayAsync(cancellationToken);
@@ -236,7 +244,7 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
             && (allGroups
                 || group.IsPublic
                 || group.OwnerUserId == user.Id
-                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserName == user.Name)),
+                || db.Memberships.Any(m => m.GroupId == group.Id && m.UserId == user.Id)),
             cancellationToken);
     }
 

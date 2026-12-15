@@ -53,7 +53,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         await Assert.That(firstNewUser).IsEqualTo(3);
         await new AdminDatabase(store.Options).RemoveUsersAsync(["carol"]);
         var nextNewUser = await RegisterAsync(registrations, "dave");
-        await Assert.That(nextNewUser).IsEqualTo(4);
+        await Assert.That(nextNewUser).IsEqualTo(3);
 
         var rotated = await registrations.RotateDeliverySecretAuthorizedAsync(database.ManagementBearer);
         await Assert.That(rotated.Status).IsEqualTo(RegistrationTokenStatus.Success);

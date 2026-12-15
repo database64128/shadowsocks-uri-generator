@@ -64,7 +64,7 @@ internal sealed partial class OnlineConfigEndpoints
         {
             Username = username,
             Id = id,
-            BytesUsed = user.BytesUsed > 0UL ? user.BytesUsed : null,
+            BytesUsed = user.BytesUsed > 0L ? user.BytesUsed : null,
             BytesRemaining = await GetBytesRemainingAsync(user, cancellationToken),
             Servers = servers.Select(x => new SIP008Server(x)),
         };

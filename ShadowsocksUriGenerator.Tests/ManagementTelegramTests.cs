@@ -26,7 +26,6 @@ public class ManagementTelegramTests
             db.Users.AddRange(
                 new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
                 new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 3));
             db.BotAssociations.AddRange(
                 new BotAssociationRecord { TelegramUserId = 1, UserId = 1 },
                 new BotAssociationRecord { TelegramUserId = 2, UserId = 2 });

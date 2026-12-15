@@ -72,7 +72,6 @@ public class ScheduledTaskTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
                 .SetProperty(x => x.ServicePullFromServers, false)
                 .SetProperty(x => x.ServiceDeployToServers, false));

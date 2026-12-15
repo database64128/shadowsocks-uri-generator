@@ -35,8 +35,9 @@ public class StorageBatchTests
         var results = await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
 
         await Assert.That(results.Single().Changed).IsTrue();
+        var alice = await store.FindUserAsync("alice");
         await Assert.That(await store.ReadAsync(db => db.Memberships.AsNoTracking()
-            .CountAsync(x => x.UserName == "alice" && x.GroupId == 1))).IsEqualTo(1);
+            .CountAsync(x => x.UserId == alice!.Id && x.GroupId == 1))).IsEqualTo(1);
     }
 
     [Test]

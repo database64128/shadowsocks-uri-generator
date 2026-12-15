@@ -24,7 +24,6 @@ internal static class NewDatabaseWriter
                 await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON", token);
                 var revision = await db.Revisions.SingleAsync(x => x.Id == 1, token);
                 revision.Revision = 1;
-                revision.NextUserId = users.NextUserId;
 
                 foreach (var (name, user) in users.Users)
                     db.Users.Add(new UserRecord
@@ -32,8 +31,8 @@ internal static class NewDatabaseWriter
                         Name = name,
                         Id = user.Id,
                         DeliverySecret = user.DeliverySecret,
-                        DataLimitInBytes = user.DataLimitInBytes,
-                        PerGroupDataLimitInBytes = user.PerGroupDataLimitInBytes,
+                        DataLimitInBytes = ToInt64(user.DataLimitInBytes, $"Users[\"{name}\"].DataLimitInBytes"),
+                        PerGroupDataLimitInBytes = ToInt64(user.PerGroupDataLimitInBytes, $"Users[\"{name}\"].PerGroupDataLimitInBytes"),
                     });
                 var groupIdsByName = new Dictionary<string, int>(nodes.Groups.Count, StringComparer.Ordinal);
                 int nextGroupId = 1;
@@ -43,7 +42,6 @@ internal static class NewDatabaseWriter
                     groupIdsByName.Add(name, groupId);
                     db.Groups.Add(ToGroupRecord(groupId, name, group));
                 }
-                revision.NextGroupId = nextGroupId;
                 await db.SaveChangesAsync(token);
 
                 foreach (var (name, user) in users.Users)
@@ -51,11 +49,11 @@ internal static class NewDatabaseWriter
                         if (groupIdsByName.TryGetValue(groupName, out int groupId))
                             db.Memberships.Add(new MembershipRecord
                             {
-                                UserName = name,
+                                UserId = user.Id,
                                 GroupId = groupId,
                                 Method = membership.Method,
                                 Password = membership.Password,
-                                DataLimitInBytes = membership.DataLimitInBytes,
+                                DataLimitInBytes = ToInt64(membership.DataLimitInBytes, $"Users[\"{name}\"].Memberships[\"{groupName}\"].DataLimitInBytes"),
                             });
 
                 var userIdsByName = users.Users.ToDictionary(x => x.Key, x => x.Value.Id, StringComparer.Ordinal);
@@ -103,7 +101,11 @@ internal static class NewDatabaseWriter
                         }
                     if (group.OutlineDataUsage is { } usage)
                         foreach (var (keyId, bytes) in usage.BytesTransferredByUserId)
+                        {
+                            if (bytes < 0L)
+                                throw new InvalidDataException($"Group \"{groupName}\" OutlineDataUsage key {keyId} has a negative byte count.");
                             db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = groupId, KeyId = keyId, Bytes = bytes });
+                        }
 
                     if (group.SSMv1Server is { } ssm)
                     {
@@ -146,15 +148,15 @@ internal static class NewDatabaseWriter
             Name = name,
             OwnerUserId = group.OwnerId,
             IsPublic = group.IsPublic,
-            DataLimitInBytes = group.DataLimitInBytes,
-            PerUserDataLimitInBytes = group.PerUserDataLimitInBytes,
+            DataLimitInBytes = ToInt64(group.DataLimitInBytes, $"Groups[\"{name}\"].DataLimitInBytes"),
+            PerUserDataLimitInBytes = ToInt64(group.PerUserDataLimitInBytes, $"Groups[\"{name}\"].PerUserDataLimitInBytes"),
             OutlineApiUrl = group.OutlineApiKey?.ApiUrl.OriginalString,
             OutlineCertSha256 = group.OutlineApiKey?.CertSha256,
             HasOutlineServerInfo = info is not null,
             OutlineName = info?.Name,
             OutlineServerId = info is not null && Guid.TryParse(info.ServerId, out var serverId) && serverId != Guid.Empty ? serverId : null,
             OutlineMetricsEnabled = info?.MetricsEnabled ?? false,
-            OutlineCreatedTimestamp = info?.CreatedTimestampMs ?? default,
+            OutlineCreatedTimestamp = info?.CreatedTimestampMs,
             OutlineVersion = info?.Version,
             OutlineAccessKeyDataLimit = info?.AccessKeyDataLimit?.Bytes,
             OutlinePortForNewAccessKeys = info?.PortForNewAccessKeys ?? 0,
@@ -184,25 +186,33 @@ internal static class NewDatabaseWriter
         {
             GroupId = groupId,
             CollectedAt = new DateTimeOffset(stats.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
-            DownlinkPackets = stats.GroupStats.DownlinkPackets,
-            DownlinkBytes = stats.GroupStats.DownlinkBytes,
-            UplinkPackets = stats.GroupStats.UplinkPackets,
-            UplinkBytes = stats.GroupStats.UplinkBytes,
-            TcpSessions = stats.GroupStats.TcpSessions,
-            UdpSessions = stats.GroupStats.UdpSessions,
+            DownlinkPackets = ToInt64(stats.GroupStats.DownlinkPackets, "GroupStats.DownlinkPackets"),
+            DownlinkBytes = ToInt64(stats.GroupStats.DownlinkBytes, "GroupStats.DownlinkBytes"),
+            UplinkPackets = ToInt64(stats.GroupStats.UplinkPackets, "GroupStats.UplinkPackets"),
+            UplinkBytes = ToInt64(stats.GroupStats.UplinkBytes, "GroupStats.UplinkBytes"),
+            TcpSessions = ToInt64(stats.GroupStats.TcpSessions, "GroupStats.TcpSessions"),
+            UdpSessions = ToInt64(stats.GroupStats.UdpSessions, "GroupStats.UdpSessions"),
         };
         foreach (var (userName, userStats) in stats.UserStats)
+        {
+            int? userId = userIdsByName.TryGetValue(userName, out int id) ? id : null;
             sample.Users.Add(new SsmUserTrafficSampleRecord
             {
-                UserName = userName,
-                UserId = userIdsByName.TryGetValue(userName, out int userId) ? userId : null,
-                DownlinkPackets = userStats.DownlinkPackets,
-                DownlinkBytes = userStats.DownlinkBytes,
-                UplinkPackets = userStats.UplinkPackets,
-                UplinkBytes = userStats.UplinkBytes,
-                TcpSessions = userStats.TcpSessions,
-                UdpSessions = userStats.UdpSessions,
+                UserId = userId,
+                UserName = userId is null ? userName : null,
+                DownlinkPackets = ToInt64(userStats.DownlinkPackets, $"UserStats[\"{userName}\"].DownlinkPackets"),
+                DownlinkBytes = ToInt64(userStats.DownlinkBytes, $"UserStats[\"{userName}\"].DownlinkBytes"),
+                UplinkPackets = ToInt64(userStats.UplinkPackets, $"UserStats[\"{userName}\"].UplinkPackets"),
+                UplinkBytes = ToInt64(userStats.UplinkBytes, $"UserStats[\"{userName}\"].UplinkBytes"),
+                TcpSessions = ToInt64(userStats.TcpSessions, $"UserStats[\"{userName}\"].TcpSessions"),
+                UdpSessions = ToInt64(userStats.UdpSessions, $"UserStats[\"{userName}\"].UdpSessions"),
             });
+        }
         db.SsmTrafficSamples.Add(sample);
     }
+
+    private static long ToInt64(ulong value, string fieldName) =>
+        value <= long.MaxValue
+            ? (long)value
+            : throw new InvalidDataException($"{fieldName} exceeds the maximum supported 64-bit signed integer value.");
 }

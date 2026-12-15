@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ShadowsocksUriGenerator.Storage;
 
 /// <summary>
-/// Resolves group names to their stable numeric identities and allocates new ones.
+/// Resolves group names to their numeric identities.
 /// </summary>
 public static class GroupIds
 {
@@ -13,13 +13,4 @@ public static class GroupIds
             .Where(x => x.Name == name)
             .Select(x => (int?)x.Id)
             .SingleOrDefaultAsync(cancellationToken);
-
-    /// <summary>Allocates the next group ID from the revision row. The caller owns the transaction.</summary>
-    public static async Task<int> AllocateAsync(StorageContext db, CancellationToken cancellationToken = default)
-    {
-        var revision = await db.Revisions.SingleAsync(x => x.Id == 1, cancellationToken);
-        int id = revision.NextGroupId;
-        revision.NextGroupId = checked(revision.NextGroupId + 1);
-        return id;
-    }
 }

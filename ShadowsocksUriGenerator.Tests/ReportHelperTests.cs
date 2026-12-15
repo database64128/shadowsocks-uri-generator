@@ -10,7 +10,7 @@ public class ReportHelperTests
     public async Task UserAndGroupNamesRoundTripThroughCsv()
     {
         string[] names = ["QA", "\"QA\"", "East, West", "Team \"A\", West"];
-        var records = names.Select(name => (name, 12UL, 0UL)).ToArray();
+        var records = names.Select(name => (name, 12L, 0L)).ToArray();
         var (groups, users) = ReportHelper.GenerateDataUsageCSV(records, records);
 
         foreach (var (report, header) in new[] { (groups, "Group"), (users, "User") })

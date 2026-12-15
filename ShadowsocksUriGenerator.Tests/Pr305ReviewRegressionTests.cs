@@ -71,7 +71,6 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-secret" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", OwnerUserId = 1 });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
             return Task.CompletedTask;
         });
 
@@ -89,7 +88,7 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-secret" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "secret" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "secret" });
             db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "n1", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388 });
             db.NodeValues.Add(new NodeValueRecord { GroupId = 1, NodeName = "n1", IsIdentityPsk = false, Position = 0, Value = "US-West" });
             return Task.CompletedTask;
@@ -188,9 +187,9 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "a", PerGroupDataLimitInBytes = 1000 });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", PerUserDataLimitInBytes = 5000 });
-            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "pw" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "pw" });
             var sample = new SsmTrafficSampleRecord { GroupId = 1, CollectedAt = DateTimeOffset.UtcNow, DownlinkBytes = 800 };
-            sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice", UserId = 1, DownlinkBytes = 100 });
+            sample.Users.Add(new SsmUserTrafficSampleRecord { UserId = 1, DownlinkBytes = 100 });
             sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice-old", UserId = 1, DownlinkBytes = 200 });
             // Unlinked sample with UserId == null must NOT be attributed to user ID 1.
             sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice", UserId = null, DownlinkBytes = 500 });
@@ -199,12 +198,12 @@ public class Pr305ReviewRegressionTests
         });
 
         var members = await new GroupDatabase(fixture.Store.Options).ListMembersAsync("alpha");
-        await Assert.That(members.Single().BytesUsed).IsEqualTo(300UL);
-        await Assert.That(members.Single().BytesRemaining).IsEqualTo(700UL);
+        await Assert.That(members.Single().BytesUsed).IsEqualTo(300L);
+        await Assert.That(members.Single().BytesRemaining).IsEqualTo(700L);
 
         var userUsage = await new TrafficDatabase(fixture.Store.Options).GetUserUsageAsync(1, "alice", TrafficRange.All);
-        await Assert.That(userUsage.Single().DataLimitInBytes).IsEqualTo(1000UL);
-        await Assert.That(userUsage.Single().BytesRemaining).IsEqualTo(700UL);
+        await Assert.That(userUsage.Single().DataLimitInBytes).IsEqualTo(1000L);
+        await Assert.That(userUsage.Single().BytesRemaining).IsEqualTo(700L);
     }
 
     [Test]
@@ -264,7 +263,6 @@ public class Pr305ReviewRegressionTests
                 new UserRecord { Id = 1, Name = "alice", DeliverySecret = "a", PerGroupDataLimitInBytes = 2048 },
                 new UserRecord { Id = 2, Name = "bob", DeliverySecret = "b" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", PerUserDataLimitInBytes = 0 });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 2));
             return Task.CompletedTask;
         });
 
@@ -288,7 +286,7 @@ public class Pr305ReviewRegressionTests
         {
             var g = await db.Groups.SingleAsync(x => x.Id == 1);
             g.PerUserDataLimitInBytes = 4096;
-            db.Memberships.Add(new MembershipRecord { UserName = "bob", GroupId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 1 });
         });
         requests.Clear();
         var deployReport = await sync.SyncAsync(["alpha"], pull: false);
@@ -378,7 +376,7 @@ public class Pr305ReviewRegressionTests
         await fixture.Store.WriteAsync(db =>
         {
             db.Groups.Add(new GroupRecord { Id = 2, Name = "secretGroup", OwnerUserId = 2 });
-            db.Memberships.Add(new MembershipRecord { UserName = "bob", GroupId = 2, DataLimitInBytes = 1024 });
+            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 2, DataLimitInBytes = 1024 });
             return Task.CompletedTask;
         });
 
@@ -418,7 +416,7 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-1" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
             var sample = new SsmTrafficSampleRecord
             {
                 GroupId = 1,
@@ -428,13 +426,11 @@ public class Pr305ReviewRegressionTests
             };
             sample.Users.Add(new SsmUserTrafficSampleRecord
             {
-                UserName = "alice",
                 UserId = 1,
                 DownlinkBytes = 500,
                 UplinkBytes = 100,
             });
             db.SsmTrafficSamples.Add(sample);
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 2).SetProperty(x => x.NextGroupId, 2));
             return Task.CompletedTask;
         });
 
@@ -445,24 +441,24 @@ public class Pr305ReviewRegressionTests
         var recreated = await admin.AddUsersAsync(["alice"]);
         await Assert.That(recreated.Single().Changed).IsTrue();
         var newAlice = await admin.GetUserAsync("alice");
-        await Assert.That(newAlice!.Id).IsEqualTo(2);
+        await Assert.That(newAlice!.Id).IsEqualTo(1);
         await admin.JoinGroupAsync("alice", "alpha");
 
         var trafficDb = new TrafficDatabase(fixture.Store.Options);
         await Assert.That((await trafficDb.GetSsmUserAsync(newAlice.Id, TrafficRange.All)).Count).IsEqualTo(0);
-        await Assert.That(await trafficDb.GetLifetimeUserBytesAsync(newAlice.Id, newAlice.Name)).IsEqualTo(0UL);
+        await Assert.That(await trafficDb.GetLifetimeUserBytesAsync(newAlice.Id, newAlice.Name)).IsEqualTo(0L);
         var userUsage = await trafficDb.GetUserUsageAsync(newAlice.Id, newAlice.Name, TrafficRange.All);
-        await Assert.That(userUsage.Single().TotalBytes).IsEqualTo(0UL);
-        await Assert.That(userUsage.Single().LifetimeBytesUsed).IsEqualTo(0UL);
+        await Assert.That(userUsage.Single().TotalBytes).IsEqualTo(0L);
+        await Assert.That(userUsage.Single().LifetimeBytesUsed).IsEqualTo(0L);
 
         var groupUsage = (await trafficDb.ListGroupUsageAsync(TrafficRange.All)).Single();
-        await Assert.That(groupUsage.TotalBytes).IsEqualTo(600UL);
+        await Assert.That(groupUsage.TotalBytes).IsEqualTo(600L);
         var memberRow = groupUsage.Members.Single(x => x.UserName == "alice");
-        await Assert.That(memberRow.TotalBytes).IsEqualTo(0UL);
-        await Assert.That(memberRow.LifetimeBytesUsed).IsEqualTo(0UL);
+        await Assert.That(memberRow.TotalBytes).IsEqualTo(0L);
+        await Assert.That(memberRow.LifetimeBytesUsed).IsEqualTo(0L);
 
         var members = await new GroupDatabase(fixture.Store.Options).ListMembersAsync("alpha");
-        await Assert.That(members.Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(0UL);
+        await Assert.That(members.Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(0L);
     }
 
     [Test]
@@ -516,7 +512,7 @@ public class Pr305ReviewRegressionTests
         await SeedBotFixtureAsync(fixture.Store);
         await fixture.Store.WriteAsync(db =>
         {
-            db.Memberships.Add(new MembershipRecord { UserName = "alice", GroupId = 1, Method = "aes-256-gcm", Password = "super-secret-password" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "super-secret-password" });
             for (int i = 0; i < 60; i++)
                 db.Nodes.Add(new NodeRecord { GroupId = 1, Name = $"long-node-name-number-{i:D3}", Uuid = Guid.CreateVersion7(), Host = $"node-{i:D3}.very-long-example-domain.test", Port = 8388 });
             return Task.CompletedTask;
@@ -624,7 +620,7 @@ public class Pr305ReviewRegressionTests
             await store.WriteAsync(db =>
             {
                 db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = 1, Position = 0, Id = "1", Name = "alice", Password = "p", Port = 8388, Method = "chacha20-ietf-poly1305", AccessUrl = "ss://1" });
-                db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = 1, KeyId = 1, Bytes = 1024UL * 1024UL });
+                db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = 1, KeyId = 1, Bytes = 1024L * 1024L });
                 return Task.CompletedTask;
             });
             var userUsage = await RunCli(directory, "user", "get-data-usage", "alice");
@@ -704,7 +700,6 @@ public class Pr305ReviewRegressionTests
         db.BotAssociations.AddRange(
             new BotAssociationRecord { TelegramUserId = 1, UserId = 1 },
             new BotAssociationRecord { TelegramUserId = 2, UserId = 2 });
-        db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(s => s.SetProperty(x => x.NextUserId, 3).SetProperty(x => x.NextGroupId, 2));
         return Task.CompletedTask;
     });
 

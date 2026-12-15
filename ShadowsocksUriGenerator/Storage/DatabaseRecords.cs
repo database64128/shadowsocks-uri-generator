@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations.Schema;
-
 namespace ShadowsocksUriGenerator.Storage;
 
 /// <summary>Stores the schema version and the global change revision.</summary>
@@ -13,38 +11,32 @@ public sealed class RevisionRecord
 
     /// <summary>Gets or sets the monotonic revision incremented by every data-changing operation.</summary>
     public long Revision { get; set; }
-
-    /// <summary>Gets or sets the next numeric user ID to allocate.</summary>
-    public int NextUserId { get; set; } = 1;
-
-    /// <summary>Gets or sets the next numeric group ID to allocate.</summary>
-    public int NextGroupId { get; set; } = 1;
 }
 
 /// <summary>Represents a user and the user's delivery and data-limit settings.</summary>
 public sealed class UserRecord
 {
-    /// <summary>Gets or sets the unique user name used by commands, memberships, and delivery URLs.</summary>
-    public string Name { get; set; } = "";
-
-    /// <summary>Gets or sets the stable numeric identity used by ownership and bot associations.</summary>
+    /// <summary>Gets or sets the numeric primary key used by memberships, ownership, and bot associations.</summary>
     public int Id { get; set; }
+
+    /// <summary>Gets or sets the unique user name used by commands and administrative operations.</summary>
+    public string Name { get; set; } = "";
 
     /// <summary>Gets or sets the secret embedded in this user's delivery URLs.</summary>
     public string DeliverySecret { get; set; } = "";
 
     /// <summary>Gets or sets the global data limit of the user in bytes.</summary>
-    public ulong DataLimitInBytes { get; set; }
+    public long DataLimitInBytes { get; set; }
 
     /// <summary>Gets or sets the default per-group data limit of the user in bytes.</summary>
-    public ulong PerGroupDataLimitInBytes { get; set; }
+    public long PerGroupDataLimitInBytes { get; set; }
 }
 
 /// <summary>Stores a user's credential and data limit in one group.</summary>
 public sealed class MembershipRecord
 {
-    /// <summary>Gets or sets the user name. Part of the composite primary key.</summary>
-    public string UserName { get; set; } = "";
+    /// <summary>Gets or sets the numeric user ID. Part of the composite primary key.</summary>
+    public int UserId { get; set; }
 
     /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
     public int GroupId { get; set; }
@@ -59,7 +51,7 @@ public sealed class MembershipRecord
     /// Gets or sets the data limit applied to this membership in bytes.
     /// Zero means no membership-specific limit is applied.
     /// </summary>
-    public ulong DataLimitInBytes { get; set; }
+    public long DataLimitInBytes { get; set; }
 }
 
 /// <summary>
@@ -84,10 +76,10 @@ public sealed class GroupRecord
     public bool IsPublic { get; set; }
 
     /// <summary>Gets or sets the global data limit of the group in bytes.</summary>
-    public ulong DataLimitInBytes { get; set; }
+    public long DataLimitInBytes { get; set; }
 
     /// <summary>Gets or sets the default per-user data limit of the group in bytes.</summary>
-    public ulong PerUserDataLimitInBytes { get; set; }
+    public long PerUserDataLimitInBytes { get; set; }
 
     /// <summary>Gets or sets the Outline Access Keys Management API URL.</summary>
     public string? OutlineApiUrl { get; set; }
@@ -107,14 +99,14 @@ public sealed class GroupRecord
     /// <summary>Gets or sets whether Outline metrics collection is enabled.</summary>
     public bool OutlineMetricsEnabled { get; set; }
 
-    /// <summary>Gets or sets when the Outline server was created.</summary>
-    public DateTimeOffset OutlineCreatedTimestamp { get; set; }
+    /// <summary>Gets or sets when the Outline server was created, in UTC.</summary>
+    public DateTimeOffset? OutlineCreatedTimestamp { get; set; }
 
     /// <summary>Gets or sets the cached Outline server version.</summary>
     public string? OutlineVersion { get; set; }
 
     /// <summary>Gets or sets the server-wide per-access-key data limit reported by Outline, in bytes.</summary>
-    public ulong? OutlineAccessKeyDataLimit { get; set; }
+    public long? OutlineAccessKeyDataLimit { get; set; }
 
     /// <summary>Gets or sets the port used for new Outline access keys.</summary>
     public int OutlinePortForNewAccessKeys { get; set; }
@@ -230,7 +222,7 @@ public sealed class OutlineKeyRecord
     public string Method { get; set; } = "";
 
     /// <summary>Gets or sets the access-key-specific data limit in bytes, if one is set.</summary>
-    public ulong? DataLimit { get; set; }
+    public long? DataLimit { get; set; }
 
     /// <summary>Gets or sets the access URL reported by Outline.</summary>
     public string AccessUrl { get; set; } = "";
@@ -246,7 +238,7 @@ public sealed class OutlineUsageRecord
     public int KeyId { get; set; }
 
     /// <summary>Gets or sets the transferred bytes reported by Outline.</summary>
-    public ulong Bytes { get; set; }
+    public long Bytes { get; set; }
 }
 
 /// <summary>Stores one SSMv1 traffic statistics sample for a group.</summary>
@@ -258,34 +250,26 @@ public sealed class SsmTrafficSampleRecord
     /// <summary>Gets or sets the numeric group ID.</summary>
     public int GroupId { get; set; }
 
-    /// <summary>Gets or sets the sample collection time as Unix milliseconds. Stored as an integer so SQLite can filter it.</summary>
-    public long CollectedAtUnixTimeMilliseconds { get; set; }
-
-    /// <summary>Gets or sets when the sample was collected, in UTC.</summary>
-    [NotMapped]
-    public DateTimeOffset CollectedAt
-    {
-        get => DateTimeOffset.FromUnixTimeMilliseconds(CollectedAtUnixTimeMilliseconds);
-        set => CollectedAtUnixTimeMilliseconds = value.ToUnixTimeMilliseconds();
-    }
+    /// <summary>Gets or sets when the sample was collected, in UTC (stored as Unix epoch seconds).</summary>
+    public DateTimeOffset CollectedAt { get; set; }
 
     /// <summary>Gets or sets the number of downlink packets.</summary>
-    public ulong DownlinkPackets { get; set; }
+    public long DownlinkPackets { get; set; }
 
     /// <summary>Gets or sets the number of downlink bytes.</summary>
-    public ulong DownlinkBytes { get; set; }
+    public long DownlinkBytes { get; set; }
 
     /// <summary>Gets or sets the number of uplink packets.</summary>
-    public ulong UplinkPackets { get; set; }
+    public long UplinkPackets { get; set; }
 
     /// <summary>Gets or sets the number of uplink bytes.</summary>
-    public ulong UplinkBytes { get; set; }
+    public long UplinkBytes { get; set; }
 
     /// <summary>Gets or sets the number of TCP sessions.</summary>
-    public ulong TcpSessions { get; set; }
+    public long TcpSessions { get; set; }
 
     /// <summary>Gets or sets the number of UDP sessions.</summary>
-    public ulong UdpSessions { get; set; }
+    public long UdpSessions { get; set; }
 
     /// <summary>Gets or sets the per-user portions of this sample.</summary>
     public List<SsmUserTrafficSampleRecord> Users { get; set; } = [];
@@ -303,29 +287,32 @@ public sealed class SsmUserTrafficSampleRecord
     /// <summary>Gets or sets the parent sample.</summary>
     public SsmTrafficSampleRecord Sample { get; set; } = null!;
 
-    /// <summary>Gets or sets the user name reported by SSMv1 at collection time.</summary>
-    public string UserName { get; set; } = "";
-
     /// <summary>Gets or sets the local user ID, if the reported user was known when the sample was collected.</summary>
     public int? UserId { get; set; }
 
+    /// <summary>
+    /// Gets or sets the user name reported by SSMv1 when the user is unlinked or has been deleted.
+    /// Null when <see cref="UserId"/> identifies an existing local user.
+    /// </summary>
+    public string? UserName { get; set; }
+
     /// <summary>Gets or sets the number of downlink packets.</summary>
-    public ulong DownlinkPackets { get; set; }
+    public long DownlinkPackets { get; set; }
 
     /// <summary>Gets or sets the number of downlink bytes.</summary>
-    public ulong DownlinkBytes { get; set; }
+    public long DownlinkBytes { get; set; }
 
     /// <summary>Gets or sets the number of uplink packets.</summary>
-    public ulong UplinkPackets { get; set; }
+    public long UplinkPackets { get; set; }
 
     /// <summary>Gets or sets the number of uplink bytes.</summary>
-    public ulong UplinkBytes { get; set; }
+    public long UplinkBytes { get; set; }
 
     /// <summary>Gets or sets the number of TCP sessions.</summary>
-    public ulong TcpSessions { get; set; }
+    public long TcpSessions { get; set; }
 
     /// <summary>Gets or sets the number of UDP sessions.</summary>
-    public ulong UdpSessions { get; set; }
+    public long UdpSessions { get; set; }
 }
 
 /// <summary>Stores application-wide settings.</summary>

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -37,55 +37,86 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     /// <summary>Configures model-wide value conventions for the storage context.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
-        configurationBuilder.Properties<ulong>().HaveConversion<UnsignedLongConverter>();
+        configurationBuilder.Properties<DateTimeOffset>().HaveConversion<UnixTimeSecondsConverter>();
     }
 
     /// <summary>Configures entity keys, indexes, relationships, and constraints for the SQLite schema.</summary>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<RevisionRecord>().HasKey(x => x.Id);
-        modelBuilder.Entity<UserRecord>().HasKey(x => x.Name);
-        modelBuilder.Entity<UserRecord>().HasAlternateKey(x => x.Id);
+        modelBuilder.Entity<RevisionRecord>().Property(x => x.Id).ValueGeneratedNever();
+
+        modelBuilder.Entity<UserRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<UserRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<UserRecord>().HasIndex(x => x.Name).IsUnique();
         modelBuilder.Entity<UserRecord>().HasIndex(x => x.DeliverySecret);
-        modelBuilder.Entity<MembershipRecord>().HasKey(x => new { x.UserName, x.GroupId });
+        modelBuilder.Entity<UserRecord>().ToTable(t => t.HasCheckConstraint("CK_Users_NonNegative", "DataLimitInBytes >= 0 AND PerGroupDataLimitInBytes >= 0"));
+
+        modelBuilder.Entity<MembershipRecord>().HasKey(x => new { x.UserId, x.GroupId });
         modelBuilder.Entity<MembershipRecord>().HasIndex(x => x.GroupId);
-        modelBuilder.Entity<MembershipRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserName).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<MembershipRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<MembershipRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<MembershipRecord>().ToTable(t => t.HasCheckConstraint("CK_Memberships_NonNegative", "DataLimitInBytes >= 0"));
+
         modelBuilder.Entity<GroupRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<GroupRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
         modelBuilder.Entity<GroupRecord>().HasIndex(x => x.Name).IsUnique();
         modelBuilder.Entity<GroupRecord>().HasIndex(x => x.OwnerUserId);
-        modelBuilder.Entity<GroupRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<GroupRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<GroupRecord>().ToTable(t => t.HasCheckConstraint("CK_Groups_NonNegative", "DataLimitInBytes >= 0 AND PerUserDataLimitInBytes >= 0 AND (OutlineAccessKeyDataLimit IS NULL OR OutlineAccessKeyDataLimit >= 0)"));
+
         modelBuilder.Entity<NodeRecord>().HasKey(x => new { x.GroupId, x.Name });
         modelBuilder.Entity<NodeRecord>().HasIndex(x => x.Uuid);
         modelBuilder.Entity<NodeRecord>().HasIndex(x => x.OwnerUserId);
         modelBuilder.Entity<NodeRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<NodeRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<NodeRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.SetNull);
+
         modelBuilder.Entity<NodeValueRecord>().HasKey(x => new { x.GroupId, x.NodeName, x.IsIdentityPsk, x.Position });
         modelBuilder.Entity<NodeValueRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => new { x.GroupId, x.NodeName }).OnDelete(DeleteBehavior.Cascade);
+
         modelBuilder.Entity<OutlineKeyRecord>().HasKey(x => new { x.GroupId, x.Position });
+        modelBuilder.Entity<OutlineKeyRecord>().Property(x => x.Id).IsRequired();
         modelBuilder.Entity<OutlineKeyRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<OutlineKeyRecord>().ToTable(t => t.HasCheckConstraint("CK_OutlineKeys_NonNegative", "DataLimit IS NULL OR DataLimit >= 0"));
+
         modelBuilder.Entity<OutlineUsageRecord>().HasKey(x => new { x.GroupId, x.KeyId });
         modelBuilder.Entity<OutlineUsageRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<OutlineUsageRecord>().ToTable(t => t.HasCheckConstraint("CK_OutlineUsage_NonNegative", "Bytes >= 0"));
+
         modelBuilder.Entity<SsmTrafficSampleRecord>().HasKey(x => x.Id);
-        modelBuilder.Entity<SsmTrafficSampleRecord>().HasIndex(x => new { x.GroupId, x.CollectedAtUnixTimeMilliseconds });
+        modelBuilder.Entity<SsmTrafficSampleRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<SsmTrafficSampleRecord>().HasIndex(x => new { x.GroupId, x.CollectedAt });
         modelBuilder.Entity<SsmTrafficSampleRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<SsmTrafficSampleRecord>().ToTable(t => t.HasCheckConstraint("CK_SsmTrafficSamples_NonNegative", "DownlinkPackets >= 0 AND DownlinkBytes >= 0 AND UplinkPackets >= 0 AND UplinkBytes >= 0 AND TcpSessions >= 0 AND UdpSessions >= 0"));
+
         modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasKey(x => x.Id);
-        modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasIndex(x => new { x.SampleId, x.UserName });
+        modelBuilder.Entity<SsmUserTrafficSampleRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasIndex(x => x.SampleId);
         modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasIndex(x => x.UserId);
         modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasOne(x => x.Sample).WithMany(x => x.Users).HasForeignKey(x => x.SampleId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<SsmUserTrafficSampleRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<SsmUserTrafficSampleRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_SsmUserTrafficSamples_UserIdentity", "UserId IS NOT NULL OR UserName IS NOT NULL");
+            t.HasCheckConstraint("CK_SsmUserTrafficSamples_NonNegative", "DownlinkPackets >= 0 AND DownlinkBytes >= 0 AND UplinkPackets >= 0 AND UplinkBytes >= 0 AND TcpSessions >= 0 AND UdpSessions >= 0");
+        });
+
         modelBuilder.Entity<SettingsRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<SettingsRecord>().Property(x => x.Id).ValueGeneratedNever();
+
         modelBuilder.Entity<BotAssociationRecord>().HasKey(x => x.TelegramUserId);
+        modelBuilder.Entity<BotAssociationRecord>().Property(x => x.TelegramUserId).ValueGeneratedNever();
         modelBuilder.Entity<BotAssociationRecord>().HasIndex(x => x.UserId);
-        modelBuilder.Entity<BotAssociationRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<BotAssociationRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+
         modelBuilder.Entity<ManagementTokenRecord>().HasKey(x => new { x.UserId, x.Name });
-        modelBuilder.Entity<ManagementTokenRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).HasPrincipalKey(x => x.Id).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ManagementTokenRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ManagementTokenRecord>().HasIndex(x => x.Hash).IsUnique();
         modelBuilder.Entity<ManagementTokenRecord>().ToTable(t => t.HasCheckConstraint("CK_ManagementTokens_Hash", "length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'"));
     }
 }
 
-/// <summary>Converts <see cref="ulong"/> values to and from invariant decimal strings for SQLite storage.</summary>
-public sealed class UnsignedLongConverter() : ValueConverter<ulong, string>(
-    value => value.ToString(CultureInfo.InvariantCulture),
-    value => ulong.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture));
+/// <summary>Converts <see cref="DateTimeOffset"/> values to and from Unix epoch seconds for SQLite INTEGER storage.</summary>
+public sealed class UnixTimeSecondsConverter() : ValueConverter<DateTimeOffset, long>(
+    value => value.ToUnixTimeSeconds(),
+    value => DateTimeOffset.FromUnixTimeSeconds(value));

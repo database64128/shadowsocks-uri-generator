@@ -15,7 +15,6 @@ public class CredentialGenerationTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-secret" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             return Task.CompletedTask;
         });
         var groups = new GroupDatabase(store.Options);
@@ -32,7 +31,7 @@ public class CredentialGenerationTests
 
         await Assert.That(result.Status).IsEqualTo(GroupCredentialBatchStatus.Success);
         await Assert.That(result.Users.Single().Status).IsEqualTo(GroupCredentialUserStatus.Applied);
-        string password = (await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserName == "alice"))).Password;
+        string password = (await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserId == 1))).Password;
         await Assert.That(Convert.FromBase64String(password).Length).IsEqualTo(16);
     }
 }

@@ -24,7 +24,6 @@ public class WebhookBotTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
             return Task.CompletedTask;
         });
@@ -68,7 +67,6 @@ public class WebhookBotTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-            db.Revisions.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.NextUserId, 2));
             db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1, UserId = 1 });
             return Task.CompletedTask;
         });

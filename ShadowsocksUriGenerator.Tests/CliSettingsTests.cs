@@ -132,8 +132,8 @@ public class CliSettingsTests
             await Assert.That(psks.Output).Contains("\"alice\": \"password\"");
             await Assert.That((await Run(directory, ["user", "set-data-limit", "alice", "--global", "1024", "--per-group", "512", "--groups", "alpha"])).ExitCode).IsEqualTo(0);
             alice = await store.FindUserAsync("alice");
-            await Assert.That(alice!.DataLimitInBytes).IsEqualTo(1024UL);
-            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.DataLimitInBytes).IsEqualTo(512UL);
+            await Assert.That(alice!.DataLimitInBytes).IsEqualTo(1024L);
+            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.DataLimitInBytes).IsEqualTo(512L);
             var limitOutput = await Run(directory, ["user", "get-data-limit", "alice"]);
             await Assert.That(limitOutput.ExitCode).IsEqualTo(0);
             await Assert.That(limitOutput.Output).Contains("alpha");
@@ -141,8 +141,8 @@ public class CliSettingsTests
             await Assert.That(usageOutput.ExitCode).IsEqualTo(0);
             await Assert.That(usageOutput.Output).Contains("alpha");
             await Assert.That((await Run(directory, ["group", "set-data-limit", "alpha", "--global", "2048", "--per-user", "768", "--usernames", "alice"])).ExitCode).IsEqualTo(0);
-            await Assert.That((await store.FindGroupAsync("alpha"))!.DataLimitInBytes).IsEqualTo(2048UL);
-            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.DataLimitInBytes).IsEqualTo(768UL);
+            await Assert.That((await store.FindGroupAsync("alpha"))!.DataLimitInBytes).IsEqualTo(2048L);
+            await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.DataLimitInBytes).IsEqualTo(768L);
             var groupLimit = await Run(directory, ["group", "get-data-limit", "alpha"]);
             await Assert.That(groupLimit.ExitCode).IsEqualTo(0);
             await Assert.That(groupLimit.Output).Contains("alpha");
@@ -226,7 +226,7 @@ public class CliSettingsTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.WriteAsync(async db =>
+            await store.WriteAsync(db =>
             {
                 db.Groups.AddRange(
                     new GroupRecord { Id = 1, Name = "joined" },
@@ -234,16 +234,16 @@ public class CliSettingsTests
                     new GroupRecord { Id = 3, Name = "shared", IsPublic = true });
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserName = "alice", GroupId = 1 },
-                    new MembershipRecord { UserName = "alice", GroupId = 2 },
-                    new MembershipRecord { UserName = "alice", GroupId = 3, Method = "aes-256-gcm", Password = "fixture-password" });
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
+                    new MembershipRecord { UserId = 1, GroupId = 1 },
+                    new MembershipRecord { UserId = 1, GroupId = 2 },
+                    new MembershipRecord { UserId = 1, GroupId = 3, Method = "aes-256-gcm", Password = "fixture-password" });
+                return Task.CompletedTask;
             });
 
             var args = new[] { "user", "leave", "alice", "--all-groups" };
             await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, args)).ExitCode).IsEqualTo(0);
-            var memberships = await store.ReadAsync(db => db.Memberships.AsNoTracking().Where(x => x.UserName == "alice").ToArrayAsync());
+            var memberships = await store.ReadAsync(db => db.Memberships.AsNoTracking().Where(x => x.UserId == 1).ToArrayAsync());
             await Assert.That(memberships.Length).IsEqualTo(1);
             var remainingGroupName = await store.ReadAsync(db => db.Groups.AsNoTracking()
                 .Where(x => x.Id == memberships[0].GroupId)
@@ -331,7 +331,7 @@ public class CliSettingsTests
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.OwnerUserId).IsNull();
             await Assert.That((await Run(directory, ["node", "remove", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "remove", "beta"])).ExitCode).IsEqualTo(0);
-            await Assert.That(await store.ReadAsync(db => db.Memberships.AsNoTracking().CountAsync(x => x.UserName == "alice"))).IsEqualTo(0);
+            await Assert.That(await store.ReadAsync(db => db.Memberships.AsNoTracking().CountAsync(x => x.UserId == alice.Id))).IsEqualTo(0);
             await Assert.That(await store.ReadAsync(db => db.Groups.AsNoTracking().CountAsync())).IsEqualTo(0);
         }
         finally

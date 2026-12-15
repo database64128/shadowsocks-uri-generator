@@ -122,6 +122,7 @@ public class DatabaseSchemaStartupLockTests
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
         await ExecuteAsync(connection, """
+            DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
             DROP TABLE SsmUserTrafficSamples;
             DROP TABLE SsmTrafficSamples;
             CREATE TABLE Settings_v3 (

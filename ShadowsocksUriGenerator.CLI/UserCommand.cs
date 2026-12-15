@@ -325,21 +325,21 @@ namespace ShadowsocksUriGenerator.CLI
                 _ => records,
             };
 
-            ulong rangeTotal = records.Aggregate(0UL, (total, record) => total + record.CombinedBytes);
-            ulong rangeDownload = records.Aggregate(0UL, (total, record) => total + record.Traffic.DownlinkBytes);
-            ulong rangeUpload = records.Aggregate(0UL, (total, record) => total + record.Traffic.UplinkBytes);
-            ulong outlineBytes = records.Aggregate(0UL, (total, record) => total + record.OutlineBytes);
+            long rangeTotal = records.Aggregate(0L, (total, record) => total + record.CombinedBytes);
+            long rangeDownload = records.Aggregate(0L, (total, record) => total + record.Traffic.DownlinkBytes);
+            long rangeUpload = records.Aggregate(0L, (total, record) => total + record.Traffic.UplinkBytes);
+            long outlineBytes = records.Aggregate(0L, (total, record) => total + record.OutlineBytes);
             Console.WriteLine($"{"User",-18}{username}");
             Console.WriteLine($"{"Range",-18}{range.Describe()}");
             Console.WriteLine($"{"Total",-18}{InteractionHelper.HumanReadableDataString1024(rangeTotal)}");
             Console.WriteLine($"{"Download",-18}{InteractionHelper.HumanReadableDataString1024(rangeDownload)}");
             Console.WriteLine($"{"Upload",-18}{InteractionHelper.HumanReadableDataString1024(rangeUpload)}");
-            if (outlineBytes != 0UL)
+            if (outlineBytes != 0L)
                 Console.WriteLine($"{"Outline current",-18}{InteractionHelper.HumanReadableDataString1024(outlineBytes)}");
             Console.WriteLine($"{"Lifetime used",-18}{InteractionHelper.HumanReadableDataString1024(user.BytesUsed)}");
             if (user.DataLimitInBytes > user.BytesUsed)
                 Console.WriteLine($"{"Data remaining",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes - user.BytesUsed)}");
-            if (user.DataLimitInBytes != 0UL)
+            if (user.DataLimitInBytes != 0L)
                 Console.WriteLine($"{"Data limit",-18}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes)}");
 
             if (records.Count == 0)
@@ -349,7 +349,7 @@ namespace ShadowsocksUriGenerator.CLI
                 Total: InteractionHelper.HumanReadableDataString1024(record.CombinedBytes),
                 Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
                 Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
-                Remaining: record.BytesRemaining != 0UL ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
+                Remaining: record.BytesRemaining != 0L ? InteractionHelper.HumanReadableDataString1024(record.BytesRemaining) : string.Empty)).ToArray();
             bool showRemaining = rows.Any(x => x.Remaining.Length != 0);
             int[] widths = showRemaining
                 ? [
@@ -392,11 +392,11 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             Console.WriteLine($"{"User",-24}{username}");
-            if (user.DataLimitInBytes != 0UL)
+            if (user.DataLimitInBytes != 0L)
                 Console.WriteLine($"{"Global data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.DataLimitInBytes)}");
-            if (user.PerGroupDataLimitInBytes != 0UL)
+            if (user.PerGroupDataLimitInBytes != 0L)
                 Console.WriteLine($"{"Per-group data limit",-24}{InteractionHelper.HumanReadableDataString1024(user.PerGroupDataLimitInBytes)}");
-            var customLimits = (await admin.ListMembershipsAsync(username, null, cancellationToken)).Where(x => x.DataLimitInBytes > 0UL).ToArray();
+            var customLimits = (await admin.ListMembershipsAsync(username, null, cancellationToken)).Where(x => x.DataLimitInBytes > 0L).ToArray();
             if (customLimits.Length == 0)
                 return 0;
             var rows = customLimits.Select(membership => (
@@ -416,8 +416,8 @@ namespace ShadowsocksUriGenerator.CLI
         }
 
         public static Action<CommandResult> ValidateSetDataLimit(
-            Option<ulong?> globalDataLimitOption,
-            Option<ulong?> perGroupDataLimitOption,
+            Option<long?> globalDataLimitOption,
+            Option<long?> perGroupDataLimitOption,
             Option<string[]> groupsOption) =>
             commandResult =>
         {
@@ -430,7 +430,7 @@ namespace ShadowsocksUriGenerator.CLI
                 commandResult.AddError("Custom group targets must be used with per-group limits.");
         };
 
-        public static async Task<int> SetDataLimit(string[] usernames, ulong? global, ulong? perGroup, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
+        public static async Task<int> SetDataLimit(string[] usernames, long? global, long? perGroup, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
             var admin = new AdminDatabase(store.Options);
             bool hasError = false;

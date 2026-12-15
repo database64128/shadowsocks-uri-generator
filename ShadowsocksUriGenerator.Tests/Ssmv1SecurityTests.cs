@@ -386,6 +386,7 @@ public class Ssmv1SecurityTests
 
             // A v10 schema damaged like a discarded development build is rewound to v6 and every later step is replayed.
             await ExecuteSqlAsync(directory, """
+                DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
                 DROP TABLE SsmUserTrafficSamples;
                 DROP TABLE SsmTrafficSamples;
                 ALTER TABLE Users ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
@@ -426,7 +427,7 @@ public class Ssmv1SecurityTests
     /// configuration, and the group "plain" also owned by "owner" without SSMv1.
     /// </summary>
     private static Task SeedAsync(StorageDatabase store, string? ssmBaseUri = null, bool exempt = false) =>
-        store.WriteAsync(async db =>
+        store.WriteAsync(db =>
         {
             db.Users.AddRange(
                 new UserRecord { Id = OwnerId, Name = "owner", DeliverySecret = "owner-secret" },
@@ -442,10 +443,8 @@ public class Ssmv1SecurityTests
                     SsmServerMethod = ssmBaseUri is null ? null : ServerMethod,
                 },
                 new GroupRecord { Id = PlainGroupId, Name = "plain", OwnerUserId = OwnerId });
-            db.Memberships.Add(new MembershipRecord { UserName = "owner", GroupId = OwnedGroupId, Method = ServerMethod, Password = "old-owner-psk" });
-            await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.NextUserId, AliceId + 1)
-                .SetProperty(x => x.NextGroupId, PlainGroupId + 1));
+            db.Memberships.Add(new MembershipRecord { UserId = OwnerId, GroupId = OwnedGroupId, Method = ServerMethod, Password = "old-owner-psk" });
+            return Task.CompletedTask;
         });
 
     private static async Task ExecuteSqlAsync(string directory, string sql)

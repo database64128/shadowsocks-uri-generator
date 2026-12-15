@@ -91,7 +91,7 @@ namespace ShadowsocksUriGenerator.CLI
         /// </summary>
         /// <param name="argumentResult">The argument result.</param>
         /// <returns>The number of bytes. Null if not specified.</returns>
-        public static ulong? ParseDataString(ArgumentResult argumentResult)
+        public static long? ParseDataString(ArgumentResult argumentResult)
         {
             var dataString = argumentResult.Tokens.Single().Value;
 

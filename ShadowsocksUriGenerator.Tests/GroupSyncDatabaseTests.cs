@@ -27,13 +27,12 @@ public class GroupSyncDatabaseTests
                 });
                 db.Memberships.Add(new MembershipRecord
                 {
-                    UserName = "alice",
+                    UserId = 1,
                     GroupId = 1,
                     Method = "aes-256-gcm",
                     Password = "password",
                     DataLimitInBytes = 100,
                 });
-                await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(x => x.NextUserId, 2));
             });
 
             var removed = await new GroupSyncDatabase(store.Options).RemoveOutlineServerAsync("alpha", removeCredentials: true);
@@ -44,7 +43,7 @@ public class GroupSyncDatabaseTests
             await Assert.That(group.HasOutlineServerInfo).IsFalse();
             var membership = await store.FindMembershipAsync("alice", "alpha");
             await Assert.That(membership).IsNotNull();
-            await Assert.That(membership!.DataLimitInBytes).IsEqualTo(100UL);
+            await Assert.That(membership!.DataLimitInBytes).IsEqualTo(100L);
             await Assert.That(membership.Method).IsEqualTo("");
             await Assert.That(membership.Password).IsEqualTo("");
         }

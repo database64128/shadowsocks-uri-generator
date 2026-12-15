@@ -134,7 +134,7 @@ public class IdentityMigrationTests
         }
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TelegramApprovals'";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
-        command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES ('new', 3, 'new-secret', '0', '0')";
+        command.CommandText = "INSERT INTO Users (Name, Id, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES ('new', 3, 'new-secret', 0, 0)";
         await command.ExecuteNonQueryAsync();
     }
 
@@ -183,7 +183,7 @@ public class IdentityMigrationTests
     }
 
     [Test]
-    public async Task NewSecretsAndIdsRemainDistinctAndIdsAreNeverReused()
+    public async Task NewSecretsRemainDistinctAndDeletedUserIdsCanBeReused()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
@@ -200,9 +200,11 @@ public class IdentityMigrationTests
         await admin.RemoveUsersAsync(["bob"]);
         await admin.AddUsersAsync(["charlie"]);
         var afterAlice = await store.FindUserAsync("alice");
+        var charlie = await store.FindUserAsync("charlie");
         await Assert.That(afterAlice!.Id).IsEqualTo(beforeAlice.Id);
         await Assert.That(afterAlice.DeliverySecret).IsEqualTo(secret);
-        await Assert.That((await store.FindUserAsync("charlie"))!.Id).IsEqualTo(3);
+        await Assert.That(charlie!.Id).IsEqualTo(beforeBob.Id);
+        await Assert.That(charlie.DeliverySecret).IsNotEqualTo(beforeBob.DeliverySecret);
     }
 
     [Test]

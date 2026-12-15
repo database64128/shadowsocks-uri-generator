@@ -24,12 +24,12 @@ public class SIP008Config
     /// <summary>
     /// Gets or sets the data usage in bytes.
     /// </summary>
-    public ulong? BytesUsed { get; set; }
+    public long? BytesUsed { get; set; }
 
     /// <summary>
     /// Gets or sets the data remaining to be used in bytes.
     /// </summary>
-    public ulong? BytesRemaining { get; set; }
+    public long? BytesRemaining { get; set; }
 
     /// <summary>
     /// Gets or sets the list of servers.

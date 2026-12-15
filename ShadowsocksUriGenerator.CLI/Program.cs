@@ -380,17 +380,17 @@ var clearIPSKOption = new Option<bool>("--clear-iPSKs")
     Description = "Remove all identity PSKs from the node.",
 };
 
-var globalDataLimitOption = new Option<ulong?>("--global")
+var globalDataLimitOption = new Option<long?>("--global")
 {
     Description = "The global data limit in bytes. 0 is interpreted as unlimited. Examples: '1024', '2K', '4M', '8G', '16T', '32P'.",
     CustomParser = Parsers.ParseDataString,
 };
-var perUserDataLimitOption = new Option<ulong?>("--per-user")
+var perUserDataLimitOption = new Option<long?>("--per-user")
 {
     Description = "The per-user data limit in bytes. 0 is interpreted as unlimited. Examples: '1024', '2K', '4M', '8G', '16T', '32P'.",
     CustomParser = Parsers.ParseDataString,
 };
-var perGroupDataLimitOption = new Option<ulong?>("--per-group")
+var perGroupDataLimitOption = new Option<long?>("--per-group")
 {
     Description = "The per-group data limit in bytes. 0 is interpreted as unlimited. Examples: '1024', '2K', '4M', '8G', '16T', '32P'.",
     CustomParser = Parsers.ParseDataString,
