@@ -27,6 +27,9 @@ public static class ResourceCommands
         return await context.ReplyAsync(reply, cancellationToken, "handled");
     }
 
+    public static Task<string> UserRenameAsync(CommandContext context, CancellationToken cancellationToken = default)
+        => ExecuteAsync(context, RenameUserAsync, cancellationToken);
+
     public static Task<string> GroupCreateAsync(CommandContext context, CancellationToken cancellationToken = default)
         => ExecuteAsync(context, CreateGroupAsync, cancellationToken);
 
@@ -100,6 +103,22 @@ public static class ResourceCommands
 
         var (reply, result) = await action(tokens, user, context.OwnedDatabase, cancellationToken);
         return await context.ReplyAsync(reply, cancellationToken, result);
+    }
+
+    private static async Task<(string Reply, string Result)> RenameUserAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
+    {
+        if (tokens.Count != 1)
+            return Usage("user_rename", "<new_name>");
+        var newName = tokens[0];
+        if (!ResourceNames.IsValidName(newName))
+            return (Plain("Invalid username."), "invalid input");
+
+        var outcome = await store.RenameUserAsync(user.Id, newName, cancellationToken);
+        return outcome switch
+        {
+            OwnedResourceResult.Success => ($"*Username changed*\n\nOld name: {Bold(user.Name)}\nNew name: {Bold(newName)}", "success"),
+            _ => ResourceFailure(outcome, "Invalid username.", "Your linked user no longer exists.", "That username is already in use."),
+        };
     }
 
     private static async Task<(string Reply, string Result)> CreateGroupAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)

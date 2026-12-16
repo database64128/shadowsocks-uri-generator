@@ -81,6 +81,7 @@ public sealed partial class UpdateHandler
             new("register", "Register with a one-time registration token", true, true, RegistrationCommands.RegisterAsync),
             new("link", "Link using a one-time bot link token", true, true, RegistrationCommands.LinkAsync),
             new("unlink", "Unlink your Telegram account from the user", true, false, ResourceCommands.UnlinkAsync),
+            new("user_rename", "Change your username: <new_name>", true, false, ResourceCommands.UserRenameAsync),
             new("rotate_delivery", "Refresh your online config delivery secret", true, false, RegistrationCommands.RotateDeliveryAsync),
             new("get_ss_links", "Get your ss:// links to all servers or servers from the specified group", true, false, CredCommands.GetSsLinksAsync),
             new("get_online_config_links", "Get online config API URLs and tokens", true, false, CredCommands.GetOnlineConfigLinksAsync),

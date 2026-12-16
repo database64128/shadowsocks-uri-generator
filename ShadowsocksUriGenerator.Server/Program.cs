@@ -117,6 +117,9 @@ app.MapPost("/registration/v1/users", registration.Register).WithTags("Registrat
     var owned = new OwnedResourceEndpoints(sqliteStore.Options, managementCredentials, app.Services.GetRequiredService<ILogger<OwnedResourceEndpoints>>());
     var management = app.MapGroup("/manage/v1").WithTags("Owner management")
         .WithDescription("Requires HTTPS and a management bearer token. User IDs and delivery secrets are not management credentials.");
+    management.MapPatch("/user", owned.RenameUser).WithSummary("Rename the authenticated user")
+        .WithDescription("Changes the authenticated user's username. User IDs, delivery secrets, memberships, ownership, and tokens are preserved.")
+        .Produces(204).Produces(400).Produces(401).Produces(409).Produces(503);
     management.MapPost("/bot-link", registration.CreateBotLink).WithSummary("Create a single-use Telegram linking token")
         .WithDescription("Returns a token shown once and valid for one hour. Send it only to the intended Telegram bot.").Produces<IssuedBotLinkResponse>().Produces(401).Produces(503);
     management.MapGet("/delivery-secret", registration.GetDeliverySecret).WithSummary("Get the online config delivery secret")

@@ -430,6 +430,82 @@ public class TelegramCommandTests
         await Assert.That(registered.Status).IsEqualTo(RegistrationTokenStatus.Success);
     }
 
+    [Test]
+    public async Task PrivateUserRenameCommandValidatesInputEnforcesPrivacyAndRenamesUser()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(async db =>
+        {
+            db.Users.AddRange(
+                new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" },
+                new UserRecord { Name = "bob", Id = 2, DeliverySecret = "bob-id" });
+            var group = new GroupRecord { Name = "team", OwnerUserId = 1 };
+            db.Groups.Add(group);
+            await db.SaveChangesAsync();
+            db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = group.Id, Position = 0, Id = "1", Name = "alice" });
+        });
+        await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+
+        await Assert.That(handler.CreateBotCommands(includePrivateOnly: false).Any(c => c.Command == "user_rename")).IsFalse();
+        await Assert.That(handler.CreateBotCommands(includePrivateOnly: true).Any(c => c.Command == "user_rename")).IsTrue();
+
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(long sender, ChatType chatType, string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message
+            {
+                Id = 1,
+                Chat = new Chat { Id = chatType == ChatType.Private ? sender : -100, Type = chatType },
+                From = new Telegram.Bot.Types.User { Id = sender, FirstName = "Test" },
+                Text = text,
+            },
+        });
+
+        Add(1, ChatType.Group, "/user_rename alicia");
+        Add(99, ChatType.Private, "/user_rename alicia");
+        Add(1, ChatType.Private, "/user_rename");
+        Add(1, ChatType.Private, "/user_rename two words");
+        Add(1, ChatType.Private, "/user_rename \"unterminated");
+        Add(1, ChatType.Private, "/user_rename \"\"");
+        Add(1, ChatType.Private, "/user_rename \"bad/name\"");
+        Add(1, ChatType.Private, "/user_rename bob");
+        Add(1, ChatType.Private, "/user_rename alice");
+        Add(1, ChatType.Private, "/user_rename \"Alice \"\"Prime\"\"\"");
+        Add(1, ChatType.Private, "/list_group_members team");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        const string newUserName = "Alice \"Prime\"";
+        await Assert.That(responses.Replies.Count).IsEqualTo(11);
+        await Assert.That(responses.Replies[0]).IsEqualTo("This command must be used in a private chat.");
+        await Assert.That(responses.Replies[1]).Contains("Link your Telegram account first");
+        await Assert.That(responses.Replies[2]).Contains(@"Usage: /user\_rename <new\_name\>");
+        await Assert.That(responses.Replies[3]).Contains(@"Usage: /user\_rename <new\_name\>");
+        await Assert.That(responses.Replies[4]).Contains("Unbalanced quotes");
+        await Assert.That(responses.Replies[5]).Contains("Invalid username");
+        await Assert.That(responses.Replies[6]).Contains("Invalid username");
+        await Assert.That(responses.Replies[7]).Contains("already in use");
+        await Assert.That(responses.Replies[8]).Contains("already in use");
+        await Assert.That(responses.Replies[9]).Contains("Username changed");
+        await Assert.That(responses.Replies[9]).Contains("alice");
+        await Assert.That(responses.Replies[9]).Contains(newUserName);
+        await Assert.That(responses.Replies[10]).Contains("*Group: team*");
+
+        await Assert.That(await store.FindUserAsync("alice")).IsNull();
+        var renamed = await store.FindUserAsync(newUserName);
+        await Assert.That(renamed).IsNotNull();
+        await Assert.That(renamed!.Id).IsEqualTo(1);
+        await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking().Select(x => x.Name).SingleAsync())).IsEqualTo(newUserName);
+    }
+
     private sealed class ReplyHandler : HttpMessageHandler
     {
         public List<string> Replies { get; } = [];
