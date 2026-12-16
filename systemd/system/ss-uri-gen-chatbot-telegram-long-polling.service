@@ -4,7 +4,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=exec
+Type=notify
 WorkingDirectory=/etc/shadowsocks-uri-generator
 ExecStart=/usr/bin/ss-uri-gen-chatbot-telegram-long-polling
 

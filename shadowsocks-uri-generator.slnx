@@ -24,10 +24,6 @@
     <File Path="systemd/system/ss-uri-gen-chatbot-telegram-long-polling.service" />
     <File Path="systemd/system/ss-uri-gen-server.service" />
   </Folder>
-  <Folder Name="/Solution Items/systemd/user/">
-    <File Path="systemd/user/ss-uri-gen-chatbot-telegram-long-polling.service" />
-    <File Path="systemd/user/ss-uri-gen-server.service" />
-  </Folder>
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" />
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram/ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   <Project Path="ShadowsocksUriGenerator.CLI/ShadowsocksUriGenerator.CLI.csproj" />

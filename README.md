@@ -58,13 +58,14 @@ $ ss-uri-gen-server
 ```
 
 ```console
-$ systemctl --user enable --now ss-uri-gen-server.service
+# systemctl enable --now ss-uri-gen-server.service
 ```
 
 The shipped `appsettings.json` starts with scheduled tasks disabled, no trusted
 management proxies, and the Telegram webhook disabled (empty URL). Set these
-options for your deployment as described below. `appsettings.systemd.json`
-selects the systemd logging format. The SQLite database path is configured by
+options for your deployment as described below. When running under systemd, the
+server automatically uses the systemd console log formatter and sends readiness
+and shutdown notifications (`Type=notify`). The SQLite database path is configured by
 `Storage:DatabasePath` (default: `data.db`); relative paths resolve against the
 server content root. The server creates the database when the file does not
 exist and no legacy JSON files are present beside it.
