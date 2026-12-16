@@ -33,18 +33,11 @@ Prerequisites: .NET 11 SDK
 $ # Build with Release configuration
 $ dotnet build -c Release
 
-$ # Publish as framework-dependent
-$ dotnet publish ShadowsocksUriGenerator.CLI -c Release
+$ # Publish as framework-dependent for Linux x64
+$ dotnet publish ShadowsocksUriGenerator.CLI -c Release -r linux-x64 --no-self-contained
 
 $ # Publish as self-contained for Linux x64
-$ dotnet publish ShadowsocksUriGenerator.CLI -c Release \
-    -p:PublishSingleFile=true \
-    -p:PublishTrimmed=false \
-    -p:DebuggerSupport=false \
-    -p:EnableUnsafeBinaryFormatterSerialization=false \
-    -p:EnableUnsafeUTF7Encoding=false \
-    -p:InvariantGlobalization=true \
-    -r linux-x64 --self-contained
+$ dotnet publish ShadowsocksUriGenerator.CLI -c Release -r linux-x64 --self-contained
 ```
 
 ## API Server

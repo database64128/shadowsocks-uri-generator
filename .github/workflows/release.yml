@@ -5,22 +5,24 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
 jobs:
-  publish_upload:
-    name: Publish and upload
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-      fail-fast: false
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+  release:
+    name: Release
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup dotnet
+      - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11'
@@ -28,105 +30,97 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
-      # Publish
-      - name: Define MSBuild properties
-        run: echo "MSBUILD_PROPS=-p:PublishSingleFile=true -p:PublishTrimmed=false -p:DebuggerSupport=false -p:EnableUnsafeBinaryFormatterSerialization=false -p:EnableUnsafeUTF7Encoding=false -p:InvariantGlobalization=true" >> $GITHUB_ENV
-
-      - name: Publish framework-dependent
+      - name: Build and test
         run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release --no-restore
-          dotnet publish ShadowsocksUriGenerator.Server -c Release --no-restore
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release --no-restore
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release --no-restore
+          dotnet build -c Release --no-restore -p:ContinuousIntegrationBuild=true
+          dotnet test -c Release --no-build --verbosity normal
 
-      - name: Publish self-contained for Linux ARM64
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-arm64 --self-contained
-
-      - name: Publish self-contained for Linux x64
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r linux-x64 --self-contained
-
-      - name: Publish self-contained for Windows ARM64
-        if: matrix.os == 'windows-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-arm64 --self-contained
-
-      - name: Publish self-contained for Windows x64
-        if: matrix.os == 'windows-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r win-x64 --self-contained
-
-      - name: Publish self-contained for macOS ARM64
-        if: matrix.os == 'macos-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-arm64 --self-contained
-
-      - name: Publish self-contained for macOS x64
-        if: matrix.os == 'macos-latest'
-        run: |
-          dotnet publish ShadowsocksUriGenerator.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Server -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Rescue.CLI -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-          dotnet publish ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling -c Release $MSBUILD_PROPS -r osx-x64 --self-contained
-
-      # Package
-      - name: Package release assets
+      - name: Publish and package release assets
         env:
           ZSTD_CLEVEL: 19
-          ZSTD_NBTHREADS: 2
+          ZSTD_NBTHREADS: 0
         run: |
-          case "$RUNNER_OS" in
-            Linux) platform=linux; rid=linux; tar_command=tar ;;
-            macOS) platform=osx; rid=osx; tar_command=tar ;;
-            Windows) platform=windows; rid=win; tar_command="$SYSTEMROOT/System32/tar.exe" ;;
-            *) echo "Unsupported runner OS: $RUNNER_OS" >&2; exit 1 ;;
-          esac
-          for entry in CLI:ss-uri-gen Server:ss-uri-gen-server Rescue.CLI:ss-uri-gen-rescue Chatbot.Telegram.LongPolling:ss-uri-gen-chatbot-telegram-long-polling; do
-            project="${entry%%:*}"
-            name="${entry#*:}"
-            root="artifacts/publish/ShadowsocksUriGenerator.$project"
-            for arch in '' arm64 x64; do
-              dir=release
-              suffix="$platform"
-              if [ -n "$arch" ]; then
-                dir="release_$rid-$arch"
-                suffix="$platform-$arch"
-              fi
-              "$tar_command" -acf "$root/$name-$GITHUB_REF_NAME-$suffix.tar.zst" -C "$root/$dir" .
+          set -euo pipefail
+          mkdir -p artifacts/release
+
+          apps=(
+            "CLI:ss-uri-gen"
+            "Server:ss-uri-gen-server"
+            "Rescue.CLI:ss-uri-gen-rescue"
+            "Chatbot.Telegram.LongPolling:ss-uri-gen-chatbot-telegram-long-polling"
+          )
+
+          targets=(
+            "linux-arm64:linux-arm64"
+            "linux-x64:linux-x64"
+            "osx-arm64:osx-arm64"
+            "osx-x64:osx-x64"
+            "win-arm64:windows-arm64"
+            "win-x64:windows-x64"
+          )
+
+          for target in "${targets[@]}"; do
+            rid="${target%%:*}"
+            platform="${target#*:}"
+            for app in "${apps[@]}"; do
+              project="${app%%:*}"
+              name="${app#*:}"
+
+              fdd_dir="artifacts/publish/ShadowsocksUriGenerator.$project/release_${rid}_fdd"
+              dotnet publish "ShadowsocksUriGenerator.$project" \
+                -c Release \
+                -r "$rid" \
+                --no-self-contained \
+                -p:ContinuousIntegrationBuild=true \
+                -o "$fdd_dir"
+              tar --owner=0 --group=0 --numeric-owner -acf "artifacts/release/$name-$GITHUB_REF_NAME-$platform-framework-dependent.tar.zst" -C "$fdd_dir" .
+
+              sc_dir="artifacts/publish/ShadowsocksUriGenerator.$project/release_${rid}_sc"
+              dotnet publish "ShadowsocksUriGenerator.$project" \
+                -c Release \
+                -r "$rid" \
+                --self-contained \
+                -p:ContinuousIntegrationBuild=true \
+                -o "$sc_dir"
+              tar --owner=0 --group=0 --numeric-owner -acf "artifacts/release/$name-$GITHUB_REF_NAME-$platform-self-contained.tar.zst" -C "$sc_dir" .
             done
           done
 
-      # Release
-      - name: Upload release assets
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: artifacts/publish/ShadowsocksUriGenerator.*/*.tar.zst
-          tag: ${{ github.ref }}
-          file_glob: true
-          draft: true
+      - name: Pack NuGet package
+        run: dotnet pack ShadowsocksUriGenerator -c Release --no-build -p:ContinuousIntegrationBuild=true
 
-      # NuGet
-      - name: Package and upload NuGet package
-        if: matrix.os == 'ubuntu-latest'
+      - name: Attest release artifacts
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            artifacts/release/*.tar.zst
+            artifacts/package/release/*.nupkg
+
+      - name: Create draft release and upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dotnet pack ShadowsocksUriGenerator -c Release
-          dotnet nuget push artifacts/package/release/*.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_API_KEY }} --skip-duplicate
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber artifacts/release/*.tar.zst
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --draft \
+              --verify-tag \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes \
+              artifacts/release/*.tar.zst
+          fi
+
+      - name: Push NuGet package
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo "NUGET_API_KEY is not set; skipping NuGet push."
+            exit 0
+          fi
+          dotnet nuget push artifacts/package/release/*.nupkg \
+            -s https://api.nuget.org/v3/index.json \
+            -k "$NUGET_API_KEY" \
+            --skip-duplicate
