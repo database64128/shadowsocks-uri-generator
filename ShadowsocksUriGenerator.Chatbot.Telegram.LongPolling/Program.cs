@@ -3,6 +3,7 @@ using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
 using ShadowsocksUriGenerator.Storage;
 
 var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddSystemd();
 builder.Services.AddHttpClient();
 builder.Services.Configure<BotConfig>(builder.Configuration.GetSection(BotConfig.SectionName));
 var contentRoot = builder.Environment.ContentRootPath;

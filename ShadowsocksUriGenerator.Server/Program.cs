@@ -9,6 +9,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSystemd();
 // Capture the socket peer before our single trusted-proxy pass.
 builder.Configuration["ForwardedHeaders_Enabled"] = "false";
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
