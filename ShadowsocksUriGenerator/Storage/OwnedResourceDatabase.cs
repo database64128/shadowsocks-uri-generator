@@ -69,6 +69,28 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return removed != 0 ? TelegramAssociationResult.Success : TelegramAssociationResult.NotLinked;
     }
 
+    /// <summary>Renames the specified user and updates cached Outline keys.</summary>
+    public async Task<OwnedResourceResult> RenameUserAsync(int userId, string newName, CancellationToken cancellationToken = default)
+    {
+        if (!ResourceNames.IsValidName(newName))
+            return OwnedResourceResult.InvalidInput;
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+        if (user is null)
+            return OwnedResourceResult.UserNotFound;
+        if (await db.Users.AnyAsync(x => x.Name == newName, cancellationToken))
+            return OwnedResourceResult.Conflict;
+
+        await db.Users.Where(x => x.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
+        await db.OutlineKeys.Where(x => x.Name == user.Name)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
+        await BumpRevisionAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return OwnedResourceResult.Success;
+    }
+
     /// <summary>Lists all groups owned by the specified user.</summary>
     public async Task<IReadOnlyList<OwnedGroupInfo>> ListGroupsAsync(int userId, CancellationToken cancellationToken = default)
     {

@@ -197,4 +197,69 @@ public class ApplicationDatabaseTests
             TestDirectory.Delete(root, recursive: true);
         }
     }
+
+    [Test]
+    public async Task OwnedUserRenameUpdatesUserAndOutlineKeysAndEnforcesValidation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-owned-rename-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = await ApplicationDatabase.OpenAsync(root);
+            var admin = new AdminDatabase(store.Options);
+            await admin.AddUsersAsync(["alice", "bob"]);
+            var alice = await store.FindUserAsync("alice");
+            int groupId = 0;
+            await store.WriteAsync(async db =>
+            {
+                var group = new GroupRecord { Name = "group", OwnerUserId = alice!.Id, IsPublic = true };
+                db.Groups.Add(group);
+                await db.SaveChangesAsync();
+                groupId = group.Id;
+                db.Memberships.Add(new MembershipRecord { UserId = alice.Id, GroupId = group.Id, Method = "aes-256-gcm", Password = "secret" });
+                db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = group.Id, Position = 0, Name = "alice", Id = "key" });
+                db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1001, UserId = alice.Id });
+                var (_, hash) = ManagementToken.Generate();
+                db.ManagementTokens.Add(new ManagementTokenRecord { UserId = alice.Id, Name = "cli", Hash = hash });
+                var sample = new SsmTrafficSampleRecord { GroupId = group.Id };
+                db.SsmTrafficSamples.Add(sample);
+                await db.SaveChangesAsync();
+                db.SsmUserTrafficSamples.AddRange(
+                    new SsmUserTrafficSampleRecord { SampleId = sample.Id, UserId = alice.Id },
+                    new SsmUserTrafficSampleRecord { SampleId = sample.Id, UserName = "alice" });
+            });
+
+            var owned = new OwnedResourceDatabase(store.Options);
+            long initialRevision = await store.ReadAsync(db => db.Revisions.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync());
+
+            foreach (var invalid in new[] { "", "   ", ".", "..", "a/b", @"a\b", "bad\0name", new string('x', 129) })
+                await Assert.That(await owned.RenameUserAsync(alice!.Id, invalid)).IsEqualTo(OwnedResourceResult.InvalidInput);
+
+            await Assert.That(await owned.RenameUserAsync(999_999, "nobody")).IsEqualTo(OwnedResourceResult.UserNotFound);
+            await Assert.That(await owned.RenameUserAsync(alice!.Id, "bob")).IsEqualTo(OwnedResourceResult.Conflict);
+            await Assert.That(await owned.RenameUserAsync(alice.Id, "alice")).IsEqualTo(OwnedResourceResult.Conflict);
+            await Assert.That(await store.ReadAsync(db => db.Revisions.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync())).IsEqualTo(initialRevision);
+
+            await Assert.That(await owned.RenameUserAsync(alice.Id, "alicia")).IsEqualTo(OwnedResourceResult.Success);
+            await Assert.That(await store.ReadAsync(db => db.Revisions.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Revision).SingleAsync())).IsEqualTo(initialRevision + 1);
+            await Assert.That(await store.FindUserAsync("alice")).IsNull();
+            var renamed = await store.FindUserAsync("alicia");
+            await Assert.That(renamed).IsNotNull();
+            await Assert.That(renamed!.Id).IsEqualTo(alice.Id);
+            await Assert.That(renamed.DeliverySecret).IsEqualTo(alice.DeliverySecret);
+            await Assert.That((await owned.ResolveTelegramAsync(1001))!.Name).IsEqualTo("alicia");
+            await Assert.That((await owned.ListGroupsAsync(alice.Id)).Single().Id).IsEqualTo(groupId);
+            await Assert.That(await store.FindMembershipAsync("alicia", "group")).IsNotNull();
+            await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking()
+                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alicia");
+
+            var traffic = await new TrafficDatabase(store.Options).GetSsmGroupAsync("group", TrafficRange.All);
+            await Assert.That(traffic!.Users.Single(x => x.UserId == alice.Id).UserName).IsEqualTo("alicia");
+            await Assert.That(traffic.Users.Single(x => x.UserId is null).UserName).IsEqualTo("alice");
+        }
+        finally
+        {
+            TestDirectory.Delete(root, recursive: true);
+        }
+    }
 }

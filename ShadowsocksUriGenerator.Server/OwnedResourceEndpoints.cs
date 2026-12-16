@@ -69,6 +69,14 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
 {
     private readonly OwnedResourceDatabase _database = new(databaseOptions);
 
+    public Task<IResult> RenameUser(HttpContext context, RenameResourceRequest request, CancellationToken cancellationToken) =>
+        Mutate(
+            context,
+            (db, userId, ct) => db.RenameUserAsync(userId, request.Name, ct),
+            cancellationToken,
+            invalidMessage: "Invalid username.",
+            conflictMessage: "Username already exists.");
+
     public async Task<IResult> ListGroups(HttpContext context)
     {
         var (user, failure) = await AuthenticateAsync(context);
@@ -441,7 +449,8 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         HttpContext context,
         Func<OwnedResourceDatabase, int, CancellationToken, Task<OwnedResourceResult>> operation,
         CancellationToken cancellationToken,
-        string invalidMessage = "Invalid resource name, node details, or SSMv1 configuration.")
+        string invalidMessage = "Invalid resource name, node details, or SSMv1 configuration.",
+        string conflictMessage = "The resource conflicts with existing data or cannot be modified safely.")
     {
         var (user, failure) = await AuthenticateAsync(context);
         if (failure is not null)
@@ -462,7 +471,7 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
                 OwnedResourceResult.UserNotFound => Results.Unauthorized(),
                 OwnedResourceResult.NotFound => Results.NotFound(),
                 OwnedResourceResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
-                OwnedResourceResult.Conflict => Results.Conflict("The resource conflicts with existing data or cannot be modified safely."),
+                OwnedResourceResult.Conflict => Results.Conflict(conflictMessage),
                 _ => throw new InvalidOperationException($"Unexpected ownership result: {result}."),
             };
         }

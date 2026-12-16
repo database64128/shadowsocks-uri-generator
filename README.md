@@ -217,8 +217,8 @@ WAL permits readers alongside a writer, but SQLite still serializes writers.
 The main CLI uses SQLite by default. The old CLI `service` command no longer
 runs scheduled work: stop any old CLI service before enabling
 `ScheduledTasks:Enabled` on the SQLite server.
-User removal clears database ownership and Telegram associations; user rename,
-group pull/deploy, and Outline operations may call remote servers, whose effects
+User removal clears database ownership and Telegram associations; group
+pull/deploy and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
 
 `ss-uri-gen-rescue migrate-json` imports `ChatAssociations` from
@@ -370,6 +370,9 @@ and ReDoc):
   `yyyy-MM-ddTHH:mm:ss` for second-precision instants (exclusive end). Deletion
   requires both values. GET also returns current Outline usage and per-user
   counters.
+- `PATCH /manage/v1/user` with `{ "name": "new-name" }` changes the authenticated
+  user's username while preserving user IDs, delivery secrets, memberships,
+  ownership, and management tokens.
 - `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
 - `GET /manage/v1/delivery-secret` returns the authenticated user's current online config delivery secret.
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
@@ -434,6 +437,7 @@ spaces or double quotes in double quotes, doubling any literal double quote
 inside. For example, `"Blue ""Desk"""` represents `Blue "Desk"`.
 
 ```text
+/user_rename "New Name"
 /group_create "My group"
 /node_create "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
 /node_update "My group" "Node A" port=8389 deactivated=true

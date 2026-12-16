@@ -184,6 +184,70 @@ public class RegistrationWorkflowIntegrationTests
                 await Assert.That(bob!.Id).IsEqualTo(bobId);
                 await Assert.That(bob.DeliverySecret).IsEqualTo(botRotatedSecret);
 
+                using (var insecureRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, false, new { name = "alicia" }, timeout.Token))
+                {
+                    await Assert.That(insecureRename.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                    await AssertNoStore(insecureRename);
+                }
+                using (var unauthRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", null, true, new { name = "alicia" }, timeout.Token))
+                {
+                    await Assert.That(unauthRename.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+                    await AssertNoStore(unauthRename);
+                }
+                using (var invalidRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, true, new { name = "bad/name" }, timeout.Token))
+                {
+                    await Assert.That(invalidRename.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                    await AssertNoStore(invalidRename);
+                }
+                using (var missingNameRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, true, new { }, timeout.Token))
+                {
+                    await Assert.That(missingNameRename.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+                    await AssertNoStore(missingNameRename);
+                }
+                using (var conflictRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, true, new { name = "bob" }, timeout.Token))
+                {
+                    await Assert.That(conflictRename.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                    await AssertNoStore(conflictRename);
+                }
+                using (var sameNameRename = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, true, new { name = "alice" }, timeout.Token))
+                {
+                    await Assert.That(sameNameRename.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+                    await AssertNoStore(sameNameRename);
+                }
+                using (var renamedAlice = await Send(client, HttpMethod.Patch, "/manage/v1/user", apiManagementToken, true, new { name = "alicia" }, timeout.Token))
+                {
+                    await Assert.That(renamedAlice.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                    await AssertNoStore(renamedAlice);
+                }
+                await Assert.That(await store.FindUserAsync("alice", timeout.Token)).IsNull();
+                var alicia = await store.FindUserAsync("alicia", timeout.Token);
+                await Assert.That(alicia).IsNotNull();
+                await Assert.That(alicia!.Id).IsEqualTo(aliceId);
+                await Assert.That(alicia.DeliverySecret).IsEqualTo(apiRotatedSecret);
+                using (var oocAfterRename = await client.GetAsync($"/ooc/v1/{apiRotatedSecret}", timeout.Token))
+                {
+                    await Assert.That(oocAfterRename.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await oocAfterRename.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("alicia");
+                }
+                using (var secretAfterRename = await Send(client, HttpMethod.Get, "/manage/v1/delivery-secret", apiManagementToken, true, null, timeout.Token))
+                    await Assert.That(secretAfterRename.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+                await SendBotCommand(handler, 67890, "/user_rename alicia");
+                await Assert.That(botReplies.Texts[^1]).Contains("already in use");
+                await SendBotCommand(handler, 67890, "/user_rename bobby");
+                await Assert.That(botReplies.Texts[^1]).Contains("Username changed");
+                await Assert.That(await store.FindUserAsync("bob", timeout.Token)).IsNull();
+                var bobby = await store.FindUserAsync("bobby", timeout.Token);
+                await Assert.That(bobby).IsNotNull();
+                await Assert.That(bobby!.Id).IsEqualTo(bobId);
+                using (var oocBobAfterRename = await client.GetAsync($"/ooc/v1/{botRotatedSecret}", timeout.Token))
+                {
+                    await Assert.That(oocBobAfterRename.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    using var json = JsonDocument.Parse(await oocBobAfterRename.Content.ReadAsStringAsync(timeout.Token));
+                    await Assert.That(json.RootElement.GetProperty("username").GetString()).IsEqualTo("bobby");
+                }
+
                 var botLogs = string.Join(Environment.NewLine, logger.Messages);
                 foreach (var secret in new[] { Token, botIssue.Token, botLinkToken!, apiManagementToken!, apiInitialSecret!, apiRotatedSecret!, botManagementToken!, botInitialSecret!, botRotatedSecret! })
                     await Assert.That(botLogs.Contains(secret, StringComparison.Ordinal)).IsFalse();
@@ -246,6 +310,14 @@ public class RegistrationWorkflowIntegrationTests
         await Assert.That(registration.GetProperty("description").GetString()).Contains("Requires HTTPS");
         await Assert.That(registration.TryGetProperty("security", out _)).IsFalse();
         await Assert.That(registration.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+
+        var renameUser = paths.GetProperty("/manage/v1/user").GetProperty("patch");
+        await Assert.That(renameUser.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
+        await Assert.That(renameUser.GetProperty("responses").TryGetProperty("204", out _)).IsTrue();
+        await Assert.That(renameUser.GetProperty("responses").TryGetProperty("400", out _)).IsTrue();
+        await Assert.That(renameUser.GetProperty("responses").TryGetProperty("401", out _)).IsTrue();
+        await Assert.That(renameUser.GetProperty("responses").TryGetProperty("409", out _)).IsTrue();
+        await Assert.That(renameUser.GetProperty("responses").TryGetProperty("503", out _)).IsTrue();
 
         var getDeliverySecret = paths.GetProperty("/manage/v1/delivery-secret").GetProperty("get");
         await Assert.That(getDeliverySecret.GetProperty("security")[0].TryGetProperty("ManagementBearer", out _)).IsTrue();
