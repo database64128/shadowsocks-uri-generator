@@ -15,7 +15,35 @@ builder.Configuration["ForwardedHeaders_Enabled"] = "false";
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
-var managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
+TelegramBotWebhookOptions botWebhookOptions = new();
+var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
+botWebhookSection.Bind(botWebhookOptions);
+bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
+
+var contentRoot = builder.Environment.ContentRootPath;
+var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
+var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
+    ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
+    : Path.GetFullPath(configuredDatabasePath, contentRoot);
+var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
+
+ManagementCredentials managementCredentials;
+WebhookAuthentication? webhookAuthentication;
+StorageDatabase? sqliteStore = null;
+try
+{
+    managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
+    webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
+    sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
+}
+catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
+{
+    sqliteStore?.Dispose();
+    Console.Error.WriteLine(ex.Message);
+    Environment.ExitCode = 1;
+    return;
+}
+
 builder.Services.AddHttpClient();
 builder.Services.Configure<JsonOptions>(options =>
 {
@@ -26,20 +54,6 @@ builder.Services.Configure<JsonOptions>(options =>
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
 });
-
-TelegramBotWebhookOptions botWebhookOptions = new();
-var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
-botWebhookSection.Bind(botWebhookOptions);
-bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
-var webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
-
-var contentRoot = builder.Environment.ContentRootPath;
-var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
-var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
-    ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
-    : Path.GetFullPath(configuredDatabasePath, contentRoot);
-var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
-var sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
 if (scheduledTasksEnabled)

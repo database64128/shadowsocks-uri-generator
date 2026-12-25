@@ -274,6 +274,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await db.OutlineKeys.Where(x => x.Name == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
+        await db.Settings.Where(x => x.Id == 1 && x.OutlineServerGlobalDefaultUser == oldName)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.OutlineServerGlobalDefaultUser, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(newName, true);

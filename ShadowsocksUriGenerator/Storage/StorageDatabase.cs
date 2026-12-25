@@ -147,6 +147,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGuidStorageAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
+            if (!await SchemaStructureMatchesV12Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v12 layout.");
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
             await writeTransaction.CommitAsync(cancellationToken);
         }
@@ -473,10 +475,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return tables.Contains("SsmTrafficSamples") && tables.Contains("SsmUserTrafficSamples");
     }
 
-    private static async Task<bool> SchemaMatchesV12Async(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> SchemaMatchesV12Async(StorageContext db, CancellationToken cancellationToken) =>
+        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
+        && await SchemaStructureMatchesV12Async(db, cancellationToken);
+
+    private static async Task<bool> SchemaStructureMatchesV12Async(StorageContext db, CancellationToken cancellationToken)
     {
-        if (await TableExistsAsync(db, "sqlite_sequence", cancellationToken))
-            return false;
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
             || !userCols.Any(x => string.Equals(x.Name, "Id", StringComparison.Ordinal) && x.Pk == 1)

@@ -281,16 +281,29 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> GetSSLinks(string username, string[] groups, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var servers = await new AdminDatabase(store.Options).GetUserServersAsync(username, groups, cancellationToken);
-            if (servers.Count == 0)
+            var admin = new AdminDatabase(store.Options);
+            var user = await admin.GetUserAsync(username, cancellationToken);
+            if (user is null)
             {
-                var user = await new AdminDatabase(store.Options).GetUserAsync(username, cancellationToken);
-                if (user is null)
-                {
-                    Console.Error.WriteLine($"Error: user {username} doesn't exist.");
-                    return 1;
-                }
+                Console.Error.WriteLine($"Error: user {username} doesn't exist.");
+                return 1;
             }
+            if (groups.Length > 0)
+            {
+                var groupDb = new GroupDatabase(store.Options);
+                bool missingGroup = false;
+                foreach (string group in groups.Distinct(StringComparer.Ordinal))
+                {
+                    if (await groupDb.GetAsync(group, cancellationToken) is null)
+                    {
+                        Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                        missingGroup = true;
+                    }
+                }
+                if (missingGroup)
+                    return 1;
+            }
+            var servers = await admin.GetUserServersAsync(username, groups, cancellationToken);
             foreach (var server in servers)
                 Console.WriteLine(server.ToUri().AbsoluteUri);
             return 0;

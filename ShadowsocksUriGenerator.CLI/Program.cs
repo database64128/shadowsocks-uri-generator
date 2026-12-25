@@ -1083,6 +1083,14 @@ groupEditCommand.Options.Add(ssmv1ServerMethodOption);
 groupEditCommand.Options.Add(unsetOwnerOption);
 groupEditCommand.Options.Add(unsetSSMv1BaseUriOption);
 groupEditCommand.Validators.Add(validateOwnerOptions);
+groupEditCommand.Validators.Add(commandResult =>
+{
+    if (commandResult.GetValue(unsetSSMv1BaseUriOption)
+        && (commandResult.GetResult(ssmv1BaseUriOption) is not null || commandResult.GetResult(ssmv1ServerMethodOption) is not null))
+    {
+        commandResult.AddError("Cannot specify --unset-ssmv1-base-uri together with --ssmv1-base-uri or --ssmv1-server-method.");
+    }
+});
 groupEditCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;

@@ -12,7 +12,17 @@ var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
     : Path.GetFullPath(configuredDatabasePath, contentRoot);
 var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
-var database = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
+StorageDatabase database;
+try
+{
+    database = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
+}
+catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
+{
+    Console.Error.WriteLine(ex.Message);
+    Environment.ExitCode = 1;
+    return;
+}
 builder.Services.AddSingleton(database);
 builder.Services.AddSingleton(database.Options);
 builder.Services.AddHostedService<LongPollingBotService>();

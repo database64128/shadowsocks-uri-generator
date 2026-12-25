@@ -309,7 +309,7 @@ Example `appsettings.json` for a reverse proxy:
 Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
 For TLS termination at a reverse proxy, list each proxy's actual socket IP (or `"unix"` for a Unix domain socket) in
 `Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
-headers** and set its own `X-Forwarded-Proto` based on the client connection;
+headers** (including `X-Real-IP` and `X-Forwarded-*`) and set its own `X-Forwarded-Proto` based on the client connection;
 restrict direct access to the server and trusted proxy ports. Forwarded headers
 are ignored by default (`ForwardedHeaders_Enabled` is disabled) and are only
 honored from peers listed in `Management:TrustedProxies`. Configure the actual

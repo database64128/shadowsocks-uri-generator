@@ -384,15 +384,14 @@ public class Ssmv1SecurityTests
             await store.UpgradeAsync();
             await AssertExemptionsAsync();
 
-            // A v10 schema damaged like a discarded development build is rewound to v6 and every later step is replayed.
+            // A damaged v12 schema (missing traffic tables / extra legacy column) must be rejected instead of silently passing.
             await ExecuteSqlAsync(directory, """
                 DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
                 DROP TABLE SsmUserTrafficSamples;
                 DROP TABLE SsmTrafficSamples;
                 ALTER TABLE Users ADD COLUMN BytesUsed TEXT NOT NULL DEFAULT '0';
                 """);
-            await store.UpgradeAsync();
-            await AssertExemptionsAsync();
+            await Assert.That(() => store.UpgradeAsync()).Throws<InvalidDataException>();
 
             async Task AssertExemptionsAsync()
             {

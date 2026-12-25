@@ -79,12 +79,15 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
         if (user is null)
             return OwnedResourceResult.UserNotFound;
-        if (await db.Users.AnyAsync(x => x.Name == newName, cancellationToken))
+        if (await db.Users.AnyAsync(x => x.Name == newName, cancellationToken)
+            || await db.OutlineKeys.AnyAsync(x => x.Name == newName, cancellationToken))
             return OwnedResourceResult.Conflict;
 
         await db.Users.Where(x => x.Id == userId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        await db.OutlineKeys.Where(x => x.Name == user.Name)
+        var allowedGroupIds = db.Memberships.Where(x => x.UserId == userId).Select(x => x.GroupId)
+            .Concat(db.Groups.Where(x => x.OwnerUserId == userId).Select(x => x.Id));
+        await db.OutlineKeys.Where(x => x.Name == user.Name && allowedGroupIds.Contains(x.GroupId))
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);

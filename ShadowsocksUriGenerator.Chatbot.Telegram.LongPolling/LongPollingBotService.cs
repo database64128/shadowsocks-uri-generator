@@ -14,30 +14,55 @@ public sealed partial class LongPollingBotService(
     IHttpClientFactory httpClientFactory,
     DbContextOptions<StorageContext> databaseOptions) : BotService(logger, httpClientFactory.CreateClient(), databaseOptions, botConfigOptions)
 {
+    private Task? _startupTask;
     private Task? _pollUpdatesTask;
 
-    public override async Task StartAsync(CancellationToken cancellationToken)
+    public override Task StartAsync(CancellationToken cancellationToken)
     {
-        (TelegramBotClient bot, UpdateHandler updateHandler) = await InitializeBotAsync(cancellationToken);
-
-        // Disable webhook.
-        while (true)
-        {
-            try
-            {
-                await bot.SetWebhook("", cancellationToken: cancellationToken);
-                break;
-            }
-            catch (RequestException ex)
-            {
-                logger.LogWarning(ex, "Failed to disable webhook, retrying in 30 seconds");
-                await Task.Delay(s_startupRetryInterval, cancellationToken);
-            }
-        }
+        // Fail fast on missing bot token before signaling systemd READY=1.
+        _ = ResolveBotToken();
 
         CancellationTokenSource cts = BeginLifecycle();
-        StartHandlingUpdates(updateHandler);
-        _pollUpdatesTask = PollUpdatesAsync(bot, cts.Token);
+        // Run Telegram API initialization asynchronously so transient outages do not trigger systemd startup timeouts.
+        _startupTask = RunStartupAsync(cts.Token);
+        return Task.CompletedTask;
+    }
+
+    private async Task RunStartupAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            (TelegramBotClient bot, UpdateHandler updateHandler) = await InitializeBotAsync(stoppingToken);
+
+            // Disable webhook before polling updates.
+            while (true)
+            {
+                try
+                {
+                    await bot.SetWebhook("", cancellationToken: stoppingToken);
+                    break;
+                }
+                catch (RequestException ex)
+                {
+                    logger.LogWarning(ex, "Failed to disable webhook, retrying in 30 seconds");
+                    await Task.Delay(s_startupRetryInterval, stoppingToken);
+                }
+            }
+
+            if (stoppingToken.IsCancellationRequested)
+                return;
+
+            StartHandlingUpdates(updateHandler);
+            _pollUpdatesTask = PollUpdatesAsync(bot, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            UpdateWriter.TryComplete();
+            logger.LogError(ex, "Telegram long-polling bot startup failed.");
+        }
     }
 
     private async Task PollUpdatesAsync(ITelegramBotClient botClient, CancellationToken cancellationToken = default)
@@ -64,6 +89,10 @@ public sealed partial class LongPollingBotService(
             {
                 return;
             }
+            catch (System.Threading.Channels.ChannelClosedException)
+            {
+                return;
+            }
             catch (Exception ex)
             {
                 LogFailedToGetUpdates(ex);
@@ -87,15 +116,18 @@ public sealed partial class LongPollingBotService(
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (Cts is null)
-        {
-            return;
-        }
+        UpdateWriter.TryComplete();
+        var lifecycleCts = Cts;
+        lifecycleCts?.Cancel();
 
-        var pollUpdatesTask = _pollUpdatesTask;
+        var startupTask = _startupTask;
         try
         {
-            Cts.Cancel();
+            if (startupTask is not null)
+            {
+                await startupTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+            var pollUpdatesTask = _pollUpdatesTask;
             if (pollUpdatesTask is not null)
             {
                 await pollUpdatesTask.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -103,6 +135,7 @@ public sealed partial class LongPollingBotService(
         }
         finally
         {
+            _startupTask = null;
             _pollUpdatesTask = null;
             await base.StopAsync(cancellationToken);
         }
