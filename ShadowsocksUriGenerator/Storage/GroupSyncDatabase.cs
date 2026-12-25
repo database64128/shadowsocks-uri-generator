@@ -751,10 +751,6 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     if (membership.DataLimitInBytes != 0L || limit.Bytes != userInfo.PerGroupDataLimitInBytes)
                         membership.DataLimitInBytes = limit.Bytes;
                 }
-                else if (membership.DataLimitInBytes != 0L)
-                {
-                    membership.DataLimitInBytes = 0L;
-                }
             }
         }
     }

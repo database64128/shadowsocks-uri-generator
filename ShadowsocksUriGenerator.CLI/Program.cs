@@ -1086,7 +1086,7 @@ groupEditCommand.Validators.Add(validateOwnerOptions);
 groupEditCommand.Validators.Add(commandResult =>
 {
     if (commandResult.GetValue(unsetSSMv1BaseUriOption)
-        && (commandResult.GetValue(ssmv1BaseUriOption) is not null || commandResult.GetValue(ssmv1ServerMethodOption) is not null))
+        && (commandResult.GetResult(ssmv1BaseUriOption) is not null || commandResult.GetResult(ssmv1ServerMethodOption) is not null))
     {
         commandResult.AddError("Cannot specify --unset-ssmv1-base-uri together with --ssmv1-base-uri or --ssmv1-server-method.");
     }

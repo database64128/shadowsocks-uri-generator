@@ -59,6 +59,7 @@ public class PostMergeRegressionTests
     }
 
     [Test]
+    [NotInParallel("TELEGRAM_BOT_TOKEN")]
     public async Task LongPollingStartAsyncFailsFastWhenBotTokenIsMissing()
     {
         var previousToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
@@ -301,8 +302,8 @@ public class PostMergeRegressionTests
         builder.Logging.ClearProviders();
         await using var stub = builder.Build();
         stub.MapGet("/server", () => Results.Text("""{"name":"outline","serverId":"0194b1d2-0000-7000-8000-000000000001","metricsEnabled":true,"createdTimestampMs":1700000000000,"version":"1.9.0","portForNewAccessKeys":8388,"hostnameForAccessKeys":"outline.example.com"}""", "application/json"));
-        stub.MapGet("/access-keys", () => Results.Text("""{"accessKeys":[{"id":"1","name":"alice","password":"pw","port":8388,"method":"chacha20-ietf-poly1305","accessUrl":"ss://abc","dataLimit":{"bytes":1000000}}]}""", "application/json"));
-        stub.MapGet("/metrics/transfer", () => Results.Text("""{"bytesTransferredByUserId":{"1":1234}}""", "application/json"));
+        stub.MapGet("/access-keys", () => Results.Text("""{"accessKeys":[{"id":"1","name":"alice","password":"pw","port":8388,"method":"chacha20-ietf-poly1305","accessUrl":"ss://abc","dataLimit":{"bytes":1000000}},{"id":"2","name":"bob","password":"pw2","port":8388,"method":"chacha20-ietf-poly1305","accessUrl":"ss://def"}]}""", "application/json"));
+        stub.MapGet("/metrics/transfer", () => Results.Text("""{"bytesTransferredByUserId":{"1":1234,"2":5678}}""", "application/json"));
         await stub.StartAsync();
         var baseUrl = stub.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
 
@@ -312,26 +313,34 @@ public class PostMergeRegressionTests
         await store.InitializeAsync();
 
         int aliceId = 0;
+        int bobId = 0;
         int groupId = 0;
         await store.WriteAsync(async db =>
         {
             var alice = new UserRecord { Name = "alice", DeliverySecret = "alice-secret", PerGroupDataLimitInBytes = 1000000L };
+            var bob = new UserRecord { Name = "bob", DeliverySecret = "bob-secret", PerGroupDataLimitInBytes = 0L };
             var group = new GroupRecord { Name = "outline-g", OutlineApiUrl = baseUrl };
-            db.Users.Add(alice);
+            db.Users.AddRange(alice, bob);
             db.Groups.Add(group);
             await db.SaveChangesAsync();
             aliceId = alice.Id;
+            bobId = bob.Id;
             groupId = group.Id;
-            db.Memberships.Add(new MembershipRecord { UserId = aliceId, GroupId = groupId, DataLimitInBytes = 0L });
+            db.Memberships.AddRange(
+                new MembershipRecord { UserId = aliceId, GroupId = groupId, DataLimitInBytes = 0L },
+                new MembershipRecord { UserId = bobId, GroupId = groupId, DataLimitInBytes = 5000000L });
             await db.SaveChangesAsync();
         });
 
         var report = await new GroupSyncDatabase(store.Options).SyncAllAsync(pull: true);
         await Assert.That(report.FailedGroups.Count).IsEqualTo(0);
 
-        var membership = await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserId == aliceId && x.GroupId == groupId));
+        var aliceMembership = await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserId == aliceId && x.GroupId == groupId));
+        var bobMembership = await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync(x => x.UserId == bobId && x.GroupId == groupId));
         // Matching user's PerGroupDataLimitInBytes must stay 0 (inherited) instead of freezing as a per-membership override.
-        await Assert.That(membership!.DataLimitInBytes).IsEqualTo(0L);
+        await Assert.That(aliceMembership!.DataLimitInBytes).IsEqualTo(0L);
+        // Remote null dataLimit must NOT wipe an explicit local membership override that has not been deployed yet.
+        await Assert.That(bobMembership!.DataLimitInBytes).IsEqualTo(5000000L);
     }
 
     [Test]
@@ -366,9 +375,14 @@ public class PostMergeRegressionTests
             await Assert.That(ssmGroup!.SsmServerMethod).IsEqualTo("2022-blake3-aes-256-gcm");
             await Assert.That(ssmGroup.SsmEndpointExempt).IsTrue();
 
-            // Mutually exclusive --unset-ssmv1-base-uri with --ssmv1-base-uri or --ssmv1-server-method must fail.
+            // Mutually exclusive --unset-ssmv1-base-uri with --ssmv1-base-uri (valid or invalid) or --ssmv1-server-method must fail.
             var mutex = await RunCli(directory, "group", "edit", "ssm", "--ssmv1-base-uri", "http://127.0.0.1:8080/", "--unset-ssmv1-base-uri");
             await Assert.That(mutex.ExitCode).IsNotEqualTo(0);
+            var mutexMethod = await RunCli(directory, "group", "edit", "ssm", "--ssmv1-server-method", "2022-blake3-aes-256-gcm", "--unset-ssmv1-base-uri");
+            await Assert.That(mutexMethod.ExitCode).IsNotEqualTo(0);
+            var mutexInvalidUri = await RunCli(directory, "group", "edit", "ssm", "--ssmv1-base-uri", "not-a-uri", "--unset-ssmv1-base-uri");
+            await Assert.That(mutexInvalidUri.ExitCode).IsNotEqualTo(0);
+            await Assert.That(mutexInvalidUri.Output).Contains("Cannot specify --unset-ssmv1-base-uri");
 
             // Adding users to a public group must fail with a non-zero exit code.
             var addToPublic = await RunCli(directory, "group", "add-users", "pub", "alice");
@@ -403,7 +417,17 @@ public class PostMergeRegressionTests
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start CLI.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            throw;
+        }
         return (process.ExitCode, (await stdout) + (await stderr));
     }
 

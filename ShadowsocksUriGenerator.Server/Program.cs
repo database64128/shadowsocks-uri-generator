@@ -36,7 +36,7 @@ try
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
     sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
 }
-catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException)
+catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
 {
     sqliteStore?.Dispose();
     Console.Error.WriteLine(ex.Message);

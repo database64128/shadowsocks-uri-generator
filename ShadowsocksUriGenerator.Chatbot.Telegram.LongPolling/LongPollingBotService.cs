@@ -89,6 +89,10 @@ public sealed partial class LongPollingBotService(
             {
                 return;
             }
+            catch (System.Threading.Channels.ChannelClosedException)
+            {
+                return;
+            }
             catch (Exception ex)
             {
                 LogFailedToGetUpdates(ex);
