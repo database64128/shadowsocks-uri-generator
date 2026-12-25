@@ -44,13 +44,19 @@ public abstract partial class BotService : IHostedService
 
     public virtual Task StartAsync(CancellationToken cancellationToken) => StartBotAsync(cancellationToken);
 
-    protected async Task<(TelegramBotClient Bot, UpdateHandler Handler)> InitializeBotAsync(CancellationToken cancellationToken = default)
+    protected string ResolveBotToken()
     {
         var botToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
         if (string.IsNullOrEmpty(botToken))
             botToken = _botConfigOptions.CurrentValue.BotToken;
         if (string.IsNullOrEmpty(botToken))
             throw new InvalidOperationException("Please provide a bot token with environment variable 'TELEGRAM_BOT_TOKEN', or in TelegramBot:BotToken configuration.");
+        return botToken;
+    }
+
+    protected async Task<(TelegramBotClient Bot, UpdateHandler Handler)> InitializeBotAsync(CancellationToken cancellationToken = default)
+    {
+        var botToken = ResolveBotToken();
 
         TelegramBotClientOptions options = new(botToken)
         {

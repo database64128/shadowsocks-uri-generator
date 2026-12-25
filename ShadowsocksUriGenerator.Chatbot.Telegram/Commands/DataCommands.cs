@@ -180,14 +180,18 @@ public static class DataCommands
         }
 
         string groupName = requestedGroup;
+        BotGroup? groupInfo;
         if (!context.Config.UsersCanSeeAllGroups)
         {
             if (!await context.Database.CanSeeGroupAsync(user, groupName, allGroups: false, cancellationToken))
                 return await context.ReplyAsync(@"You are not authorized to access the information\.", cancellationToken, "permission denied");
+            groupInfo = await context.Database.GetGroupAsync(groupName, cancellationToken);
         }
-        else if (await context.Database.GetGroupAsync(groupName, cancellationToken) is null)
+        else
         {
-            return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
+            groupInfo = await context.Database.GetGroupAsync(groupName, cancellationToken);
+            if (groupInfo is null)
+                return await context.ReplyAsync(@"The specified group doesn't exist\.", cancellationToken, "nonexistent group");
         }
 
         var ssmGroup = await trafficDb.GetSsmGroupAsync(groupName, range, cancellationToken);
@@ -208,10 +212,15 @@ public static class DataCommands
             builder.AppendLine($"Data remaining: *{ChatHelper.EscapeMarkdownV2Plaintext(InteractionHelper.HumanReadableDataString1024(usage.BytesRemaining))}*");
         }
 
-        if (ssmGroup.Users.Count == 0)
+        bool canSeeAllMembers = context.Config.UsersCanSeeAllUsers
+            || string.Equals(groupInfo?.OwnerName, user.Name, StringComparison.Ordinal);
+        var visibleUsers = canSeeAllMembers
+            ? ssmGroup.Users
+            : [.. ssmGroup.Users.Where(record => record.UserId == user.Id)];
+        if (visibleUsers.Count == 0)
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
-        var rows = ssmGroup.Users.Select(record => (
+        var rows = visibleUsers.Select(record => (
             Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName),
             Total: FormatBytes(record.Counters.TotalBytes),
             Download: FormatBytes(record.Counters.DownlinkBytes),
