@@ -81,11 +81,6 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Error.WriteLine("Error: Group type must be public or private.");
                 return 1;
             }
-            if (ssmv1ServerMethod is not null && ssmv1BaseUri is null)
-            {
-                Console.Error.WriteLine("Error: --ssmv1-server-method requires --ssmv1-base-uri.");
-                return 1;
-            }
             var admin = new AdminDatabase(store.Options);
             if (!string.IsNullOrEmpty(owner) && await admin.GetUserAsync(owner, cancellationToken) is null)
             {
@@ -252,6 +247,11 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
                 return 1;
             }
+            if (result.Status == GroupMembershipBatchStatus.PublicGroup)
+            {
+                Console.Error.WriteLine($"Error: Group {group} is public. Switch it to private before adding members.");
+                return 1;
+            }
             foreach (string missing in result.MissingUsers)
                 Console.Error.WriteLine($"Error: User {missing} doesn't exist.");
             return result.MissingUsers.Count == 0 ? 0 : 1;
@@ -279,7 +279,13 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ListUsers(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var members = await new GroupDatabase(store.Options).ListMembersAsync(group, cancellationToken);
+            var groupDb = new GroupDatabase(store.Options);
+            if (await groupDb.GetAsync(group, cancellationToken) is null)
+            {
+                Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                return 1;
+            }
+            var members = await groupDb.ListMembersAsync(group, cancellationToken);
             Console.WriteLine($"Group: {group}");
             Console.WriteLine($"Members: {members.Count}");
             if (members.Count == 0)
@@ -300,7 +306,13 @@ namespace ShadowsocksUriGenerator.CLI
 
         public static async Task<int> ListUserPSKs(string group, StorageDatabase store, CancellationToken cancellationToken = default)
         {
-            var members = await new GroupDatabase(store.Options).ListMembersAsync(group, cancellationToken);
+            var groupDb = new GroupDatabase(store.Options);
+            if (await groupDb.GetAsync(group, cancellationToken) is null)
+            {
+                Console.Error.WriteLine($"Error: Group {group} doesn't exist.");
+                return 1;
+            }
+            var members = await groupDb.ListMembersAsync(group, cancellationToken);
             JsonWriterOptions options = new()
             {
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
