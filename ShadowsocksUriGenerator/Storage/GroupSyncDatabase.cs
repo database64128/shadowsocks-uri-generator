@@ -714,10 +714,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var knownUsers = keyNames.Length == 0
-            ? new Dictionary<string, int>(StringComparer.Ordinal)
+            ? new Dictionary<string, (int Id, long PerGroupDataLimitInBytes)>(StringComparer.Ordinal)
             : await db.Users.AsNoTracking()
                 .Where(x => keyNames.Contains(x.Name))
-                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+                .ToDictionaryAsync(x => x.Name, x => (x.Id, x.PerGroupDataLimitInBytes), StringComparer.Ordinal, cancellationToken);
         var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
         for (int i = 0; i < data.AccessKeys.Count; i++)
         {
@@ -735,18 +735,26 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 AccessUrl = key.AccessUrl,
             });
 
-            if (knownUsers.TryGetValue(key.Name, out int userId))
+            if (knownUsers.TryGetValue(key.Name, out var userInfo))
             {
-                if (!memberships.TryGetValue(userId, out var membership))
+                if (!memberships.TryGetValue(userInfo.Id, out var membership))
                 {
-                    membership = new MembershipRecord { UserId = userId, GroupId = group.Id };
+                    membership = new MembershipRecord { UserId = userInfo.Id, GroupId = group.Id };
                     db.Memberships.Add(membership);
-                    memberships.Add(userId, membership);
+                    memberships.Add(userInfo.Id, membership);
                 }
                 membership.Method = key.Method;
                 membership.Password = key.Password;
                 if (key.DataLimit is OutlineDataLimit limit)
-                    membership.DataLimitInBytes = limit.Bytes;
+                {
+                    // Avoid freezing a user's default per-group limit into an explicit membership override.
+                    if (membership.DataLimitInBytes != 0L || limit.Bytes != userInfo.PerGroupDataLimitInBytes)
+                        membership.DataLimitInBytes = limit.Bytes;
+                }
+                else if (membership.DataLimitInBytes != 0L)
+                {
+                    membership.DataLimitInBytes = 0L;
+                }
             }
         }
     }

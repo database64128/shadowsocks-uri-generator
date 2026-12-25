@@ -571,34 +571,6 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             .OrderBy(x => x.GroupId)
             .Select(x => new { x.GroupId, x.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
-        if (memberships.Length == 0)
-        {
-            await transaction.CommitAsync(cancellationToken);
-            return [];
-        }
-
-        int[] groupIds = [.. memberships.Select(x => x.GroupId).Distinct()];
-        var groups = await db.Groups.AsNoTracking()
-            .Where(x => groupIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
-            .ToDictionaryAsync(x => x.Id, x => x, cancellationToken);
-        var outlineKeyRows = await db.OutlineKeys.AsNoTracking()
-            .Where(x => groupIds.Contains(x.GroupId) && x.Name == userName)
-            .Select(x => new { x.GroupId, x.Id })
-            .ToArrayAsync(cancellationToken);
-        var keyIds = outlineKeyRows
-            .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
-            .Where(x => x.KeyId is >= 0)
-            .Select(x => (x.GroupId, KeyId: x.KeyId!.Value))
-            .ToArray();
-        var outlineUsageRows = await db.OutlineUsage.AsNoTracking()
-            .Where(x => groupIds.Contains(x.GroupId))
-            .Select(x => new { x.GroupId, x.KeyId, x.Bytes })
-            .ToArrayAsync(cancellationToken);
-        var outlineByGroup = outlineUsageRows
-            .Where(x => keyIds.Contains((x.GroupId, x.KeyId)))
-            .GroupBy(x => x.GroupId)
-            .ToDictionary(x => x.Key, x => x.Aggregate(0L, (sum, row) => sum + row.Bytes));
 
         var period = (await GetSsmUserAsync(db, userId, range, cancellationToken))
             .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
@@ -606,12 +578,51 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
             ? period
             : (await GetSsmUserAsync(db, userId, TrafficRange.All, cancellationToken))
                 .ToDictionary(x => x.Group, x => x.Counters, StringComparer.Ordinal);
+
+        if (memberships.Length == 0 && lifetimeRange.Count == 0 && period.Count == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return [];
+        }
+
+        int[] groupIds = [.. memberships.Select(x => x.GroupId).Distinct()];
+        var groups = groupIds.Length == 0
+            ? []
+            : await db.Groups.AsNoTracking()
+                .Where(x => groupIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Name, x.DataLimitInBytes, x.PerUserDataLimitInBytes })
+                .ToDictionaryAsync(x => x.Id, x => x, cancellationToken);
+        var outlineKeyRows = groupIds.Length == 0
+            ? []
+            : await db.OutlineKeys.AsNoTracking()
+                .Where(x => groupIds.Contains(x.GroupId) && x.Name == userName)
+                .Select(x => new { x.GroupId, x.Id })
+                .ToArrayAsync(cancellationToken);
+        var keyIds = outlineKeyRows
+            .Select(x => (x.GroupId, KeyId: ParseKeyId(x.Id)))
+            .Where(x => x.KeyId is >= 0)
+            .Select(x => (x.GroupId, KeyId: x.KeyId!.Value))
+            .ToArray();
+        var outlineUsageRows = groupIds.Length == 0
+            ? []
+            : await db.OutlineUsage.AsNoTracking()
+                .Where(x => groupIds.Contains(x.GroupId))
+                .Select(x => new { x.GroupId, x.KeyId, x.Bytes })
+                .ToArrayAsync(cancellationToken);
+        var outlineByGroup = outlineUsageRows
+            .Where(x => keyIds.Contains((x.GroupId, x.KeyId)))
+            .GroupBy(x => x.GroupId)
+            .ToDictionary(x => x.Key, x => x.Aggregate(0L, (sum, row) => sum + row.Bytes));
+
         await transaction.CommitAsync(cancellationToken);
 
-        return [.. memberships.Select(membership =>
+        var rows = new List<TrafficUserGroupUsage>(memberships.Length + lifetimeRange.Count);
+        var coveredGroups = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var membership in memberships)
         {
             if (!groups.TryGetValue(membership.GroupId, out var group))
-                return null;
+                continue;
+            coveredGroups.Add(group.Name);
             var periodCounters = period.GetValueOrDefault(group.Name);
             long lifetimeBytes = lifetimeRange.GetValueOrDefault(group.Name).TotalBytes;
             long outlineBytes = outlineByGroup.GetValueOrDefault(membership.GroupId);
@@ -621,14 +632,33 @@ public sealed class TrafficDatabase(DbContextOptions<StorageContext> options)
                     ? userPerGroupLimit
                     : group.PerUserDataLimitInBytes;
             long used = lifetimeBytes + outlineBytes;
-            return new TrafficUserGroupUsage(
+            rows.Add(new TrafficUserGroupUsage(
                 group.Name,
                 periodCounters,
                 outlineBytes,
                 limit,
                 used,
-                limit > used ? limit - used : 0L);
-        }).OfType<TrafficUserGroupUsage>()];
+                limit > used ? limit - used : 0L));
+        }
+
+        // Preserve historical SSMv1 usage from groups the user is no longer a member of.
+        foreach (string formerGroup in lifetimeRange.Keys.Concat(period.Keys)
+            .Where(name => !coveredGroups.Contains(name))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal))
+        {
+            var periodCounters = period.GetValueOrDefault(formerGroup);
+            long lifetimeBytes = lifetimeRange.GetValueOrDefault(formerGroup).TotalBytes;
+            rows.Add(new TrafficUserGroupUsage(
+                formerGroup,
+                periodCounters,
+                0L,
+                0L,
+                lifetimeBytes,
+                0L));
+        }
+
+        return rows;
     }
 
     /// <summary>Gets a user's lifetime SSMv1 bytes plus Outline's current counter.</summary>
