@@ -43,7 +43,7 @@ internal sealed class ManagementCredentials
 
         var options = new ForwardedHeadersOptions
         {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix,
             ForwardLimit = 1,
         };
         options.KnownIPNetworks.Clear();
@@ -54,16 +54,14 @@ internal sealed class ManagementCredentials
         // ForwardedHeadersMiddleware skips its known-proxy check when the peer IP is null.
         app.UseWhen(context => IsTrustedProxy(context.Features.GetRequiredFeature<OriginalTransport>()), branch =>
         {
+            branch.UseForwardedHeaders(options);
             branch.Use((context, next) =>
             {
-                // nginx resolves the client IP before sending X-Real-IP.
-                var headers = context.Request.Headers;
-                var realIp = headers["X-Real-IP"];
-                if (realIp.Count == 1 && IPAddress.TryParse(realIp[0], out var address))
-                    headers[options.ForwardedForHeaderName] = Normalize(address).ToString();
+                // OpenAPI appends PathBase verbatim to the server URL.
+                if (context.Request.PathBase.Value is { } prefix && prefix.EndsWith('/'))
+                    context.Request.PathBase = new PathString(prefix.TrimEnd('/'));
                 return next(context);
             });
-            branch.UseForwardedHeaders(options);
         });
     }
 

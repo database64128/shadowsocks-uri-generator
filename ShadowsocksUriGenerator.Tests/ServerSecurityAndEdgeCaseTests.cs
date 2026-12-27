@@ -45,7 +45,7 @@ public class ServerSecurityAndEdgeCaseTests
             credentials.UseTrustedProxyForwarding(app);
             app.MapGet("/transport", (HttpContext context) => new TransportInfo(
                 credentials.IsSecure(context), context.Request.Scheme,
-                context.Connection.RemoteIpAddress?.ToString(), context.Request.Host.ToString()));
+                context.Connection.RemoteIpAddress?.ToString(), context.Request.Host.ToString(), context.Request.PathBase.ToString()));
             app.MapGet("/manage/v1/groups", (Delegate)owned.ListGroups);
             await app.StartAsync();
 
@@ -60,21 +60,22 @@ public class ServerSecurityAndEdgeCaseTests
 
             client.DefaultRequestHeaders.Add("X-Forwarded-Host", "spoof.example");
             client.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.21, 192.0.2.10");
-            await CheckTransportAsync("https", new(true, "https", "198.51.100.77", "api.example"), realIp: "198.51.100.77");
-            await CheckTransportAsync("https", new(true, "https", "192.0.2.10", "api.example"));
-            await CheckTransportAsync("http", new(false, "http", "192.0.2.10", "api.example"));
-            await CheckTransportAsync("https, http", new(false, "http", "192.0.2.10", "api.example"));
+            client.DefaultRequestHeaders.Add("X-Forwarded-Prefix", "/nested/demo/");
+            await CheckTransportAsync("https", true);
+            await CheckTransportAsync("http", false);
+            await CheckTransportAsync("https, http", false);
             await app.StopAsync();
 
-            async Task CheckTransportAsync(string proto, TransportInfo expectedIfTrusted, string? realIp = null)
+            async Task CheckTransportAsync(string proto, bool secureIfTrusted)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, "/transport");
                 request.Headers.Add("X-Forwarded-Proto", proto);
-                if (realIp is not null)
-                    request.Headers.Add("X-Real-IP", realIp);
                 using var result = await client.SendAsync(request);
                 var transport = await result.Content.ReadFromJsonAsync<TransportInfo>();
-                await Assert.That(transport).IsEqualTo(trusted ? expectedIfTrusted : new TransportInfo(false, "http", null, "api.example"));
+                var expected = trusted
+                    ? new TransportInfo(secureIfTrusted, secureIfTrusted ? "https" : "http", "192.0.2.10", "api.example", "/nested/demo")
+                    : new TransportInfo(false, "http", null, "api.example", "");
+                await Assert.That(transport).IsEqualTo(expected);
             }
         }
         finally
@@ -83,7 +84,7 @@ public class ServerSecurityAndEdgeCaseTests
         }
     }
 
-    private sealed record TransportInfo(bool IsSecure, string Scheme, string? RemoteIp, string Host);
+    private sealed record TransportInfo(bool IsSecure, string Scheme, string? RemoteIp, string Host, string PathBase);
 
     private static HttpClient CreateUnixSocketClient(string socketPath) => new(new SocketsHttpHandler
     {
@@ -118,7 +119,7 @@ public class ServerSecurityAndEdgeCaseTests
         context.Connection.RemoteIpAddress = peer;
         context.Request.Scheme = "http";
         context.Request.Host = new HostString("api.example");
-        context.Request.Headers["X-Real-IP"] = "198.51.100.10";
+        context.Request.Headers["X-Forwarded-Prefix"] = "/spoof";
         context.Request.Headers["X-Forwarded-For"] = "198.51.100.11";
         context.Request.Headers["X-Forwarded-Proto"] = "https";
         context.Request.Headers["X-Forwarded-Host"] = "spoof.example";
@@ -128,6 +129,7 @@ public class ServerSecurityAndEdgeCaseTests
         await Assert.That(credentials.IsSecure(context)).IsFalse();
         await Assert.That(context.Request.Scheme).IsEqualTo("http");
         await Assert.That(context.Request.Host.Value).IsEqualTo("api.example");
+        await Assert.That(context.Request.PathBase.HasValue).IsFalse();
         await Assert.That(context.Connection.RemoteIpAddress).IsEqualTo(peer);
         context.Request.Scheme = "https";
         await Assert.That(credentials.IsSecure(context)).IsFalse();
@@ -135,8 +137,8 @@ public class ServerSecurityAndEdgeCaseTests
 
     [Test]
     [Arguments("2001:db8::10", "2001:db8::10")]
-    [Arguments(null, "192.0.2.20")]
-    public async Task TrustedProxySuppliesSchemeAndClientAddress(string? realIp, string expectedIp)
+    [Arguments("198.51.100.10, 192.0.2.20", "192.0.2.20")]
+    public async Task TrustedProxySuppliesSchemeAndClientAddress(string forwardedFor, string expectedIp)
     {
         var credentials = CreateCredentials("192.0.2.10");
         var peer = IPAddress.Parse("192.0.2.10").MapToIPv6();
@@ -144,9 +146,9 @@ public class ServerSecurityAndEdgeCaseTests
         context.Connection.RemoteIpAddress = peer;
         context.Request.Scheme = "http";
         context.Request.Host = new HostString("api.example");
-        if (realIp is not null)
-            context.Request.Headers["X-Real-IP"] = realIp;
-        context.Request.Headers["X-Forwarded-For"] = "198.51.100.10, 192.0.2.20";
+        context.Request.Headers["X-Real-IP"] = "203.0.113.99"; // Must not override X-Forwarded-For.
+        context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        context.Request.Headers["X-Forwarded-Prefix"] = "/nested/demo/";
         context.Request.Headers["X-Forwarded-Proto"] = "https";
         context.Request.Headers["X-Forwarded-Host"] = "spoof.example";
 
@@ -155,6 +157,7 @@ public class ServerSecurityAndEdgeCaseTests
         await Assert.That(credentials.IsSecure(context)).IsTrue();
         await Assert.That(context.Request.Scheme).IsEqualTo("https");
         await Assert.That(context.Request.Host.Value).IsEqualTo("api.example");
+        await Assert.That(context.Request.PathBase.Value).IsEqualTo("/nested/demo");
         await Assert.That(context.Connection.RemoteIpAddress).IsEqualTo(IPAddress.Parse(expectedIp));
         await Assert.That(context.Features.Get<OriginalTransport>()).IsEqualTo(new OriginalTransport(false, peer));
     }
@@ -169,11 +172,13 @@ public class ServerSecurityAndEdgeCaseTests
         // The nearest forwarded address is also known, so the one-hop limit is what stops processing.
         context.Request.Headers["X-Forwarded-For"] = "198.51.100.10, 192.0.2.10";
         context.Request.Headers["X-Forwarded-Proto"] = "https, http";
+        context.Request.Headers["X-Forwarded-Prefix"] = "/spoof, /nearest";
 
         await RunForwardingAsync(credentials, context);
 
         await Assert.That(credentials.IsSecure(context)).IsFalse();
         await Assert.That(context.Request.Scheme).IsEqualTo("http");
+        await Assert.That(context.Request.PathBase.Value).IsEqualTo("/nearest");
         await Assert.That(context.Connection.RemoteIpAddress).IsEqualTo(IPAddress.Parse("192.0.2.10"));
     }
 

@@ -18,7 +18,11 @@ For a Unix domain socket, set the Kestrel URL to `http://unix:<socket-path>` and
 
 The case-insensitive `unix` entry trusts every Unix domain socket listener in this server. Restrict access to each socket and its parent directory to the server and trusted proxy accounts. You can list TCP proxy IP addresses alongside `unix`.
 
-Configure NGINX to overwrite `X-Forwarded-Proto` and `X-Real-IP`. The server uses the rightmost protocol and a single valid `X-Real-IP`, falling back to the rightmost `X-Forwarded-For` address. It ignores `X-Forwarded-Host`. If you use Cloudflare, configure its IP ranges once in NGINX's [real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) so `$remote_addr` contains the client IP.
+Configure NGINX to overwrite the client’s forwarded headers. The server uses only the rightmost value of `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` from a trusted proxy. It ignores `X-Forwarded-Host`.
+
+Set `X-Forwarded-For` to `$remote_addr` to discard any client-supplied address chain. For direct connections this is the client address. Behind Cloudflare, configure [ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) with only Cloudflare’s trusted ranges as shown below so NGINX resolves the client address before forwarding.
+
+When the proxy strips a path prefix, set `X-Forwarded-Prefix` to that public path without a trailing slash. Swagger UI and ReDoc use it to address the API. At the site root, use `proxy_set_header X-Forwarded-Prefix "";` to suppress any client-supplied prefix.
 
 ## NGINX Example
 
@@ -34,14 +38,8 @@ http {
             # Other possible values: $proxy_host, $http_host
             proxy_set_header Host $host;
 
-            proxy_set_header X-Real-IP $remote_addr;
-
-            # Use this if this is the terminating reverse proxy.
-            # $proxy_add_x_forwarded_for is an alias for '$http_x_forwarded_for, $remote_addr'.
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
-            # Use this if the incoming traffic is proxied.
-            #proxy_set_header X-Forwarded-For '$http_x_forwarded_for, $realip_remote_addr';
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Prefix /ad304cf2-98f8-44d3-824d-b8931d5e724c;
 
             proxy_set_header X-Forwarded-Proto $scheme;
 

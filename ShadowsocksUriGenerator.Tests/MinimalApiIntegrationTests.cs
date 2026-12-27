@@ -11,7 +11,9 @@ namespace ShadowsocksUriGenerator.Tests;
 public class MinimalApiIntegrationTests
 {
     [Test]
-    public async Task DeliveryEndpointsPreserveResponsesAndDocumentation()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeliveryEndpointsPreserveResponsesAndDocumentation(bool trustedProxy)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -39,6 +41,7 @@ public class MinimalApiIntegrationTests
         startInfo.ArgumentList.Add(typeof(OnlineConfigEndpoints).Assembly.Location);
         startInfo.ArgumentList.Add("--urls");
         startInfo.ArgumentList.Add($"http://127.0.0.1:{port}");
+        startInfo.ArgumentList.Add(trustedProxy ? "--Management:TrustedProxies:0=127.0.0.1" : "--Management:TrustedProxies:0=192.0.2.10");
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start API server.");
         var queryLogged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stdout = CaptureOutputAsync(process.StandardOutput, queryLogged);
@@ -67,6 +70,9 @@ public class MinimalApiIntegrationTests
             {
                 startupResponse.EnsureSuccessStatusCode();
                 using var swagger = JsonDocument.Parse(await startupResponse.Content.ReadAsStringAsync(timeout.Token));
+                await Assert.That(swagger.RootElement.GetProperty("servers")[0].GetProperty("url").GetString())
+                    .IsEqualTo($"http://127.0.0.1:{port}");
+
                 foreach (var route in new[] { "/ooc/v1/{id}", "/sip008/{id}", "/shadowsocks-go/clients/{id}", "/sing-box/outbounds/{id}" })
                 {
                     var operation = swagger.RootElement.GetProperty("paths").GetProperty(route).GetProperty("get");
@@ -158,16 +164,23 @@ public class MinimalApiIntegrationTests
                 await Assert.That(oocProperties.TryGetProperty("bytesUsed", out _)).IsTrue();
             }
 
-            using var redoc = await client.GetAsync("/api-docs/", timeout.Token);
-            await Assert.That(redoc.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            var redocHtml = await redoc.Content.ReadAsStringAsync(timeout.Token);
-            await Assert.That(redocHtml).Contains("redoc");
-            var redocScript = await client.GetStringAsync("/api-docs/index.js", timeout.Token);
-            await Assert.That(redocScript).Contains("../openapi/v1.json");
-            using var swaggerUi = await client.GetAsync("/swagger/", timeout.Token);
-            await Assert.That(swaggerUi.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            var swaggerScript = await client.GetStringAsync("/swagger/index.js", timeout.Token);
-            await Assert.That(swaggerScript).Contains("../openapi/v1.json");
+            await CheckDocumentationAsync(client, timeout.Token);
+            foreach (var prefix in new[] { "/nested/demo", "/nested/demo/" })
+            {
+                // Send the paths and headers Kestrel receives after the proxy strips the prefix.
+                using var proxy = new HttpClient { BaseAddress = client.BaseAddress };
+                proxy.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+                proxy.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.21");
+                proxy.DefaultRequestHeaders.Add("X-Forwarded-Prefix", prefix);
+                proxy.DefaultRequestHeaders.Add("X-Forwarded-Host", "spoof.example");
+                using var document = JsonDocument.Parse(await proxy.GetStringAsync("/openapi/v1.json", timeout.Token));
+                var expected = trustedProxy ? $"https://127.0.0.1:{port}/nested/demo" : $"http://127.0.0.1:{port}";
+                await Assert.That(document.RootElement.GetProperty("servers")[0].GetProperty("url").GetString()).IsEqualTo(expected);
+                await CheckDocumentationAsync(proxy, timeout.Token);
+                using var delivery = JsonDocument.Parse(await proxy.GetStringAsync($"/ooc/v1/{alice!.DeliverySecret}", timeout.Token));
+                await Assert.That(delivery.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
+            }
+
             using var ooc = JsonDocument.Parse(await client.GetStringAsync($"/ooc/v1/{alice!.DeliverySecret}", timeout.Token));
             await Assert.That(ooc.RootElement.GetProperty("username").GetString()).IsEqualTo("alice");
             await Assert.That(ooc.RootElement.GetProperty("shadowsocks")[0].GetProperty("password").GetString()).IsEqualTo("test-password");
@@ -266,6 +279,20 @@ public class MinimalApiIntegrationTests
         await Assert.That(logs.Contains(alice!.DeliverySecret, StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsTrue();
         await Assert.That(logs.Contains("No action descriptors found", StringComparison.Ordinal)).IsFalse();
+    }
+
+    private static async Task CheckDocumentationAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        using var redoc = await client.GetAsync("/api-docs/", cancellationToken);
+        await Assert.That(redoc.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var redocHtml = await redoc.Content.ReadAsStringAsync(cancellationToken);
+        await Assert.That(redocHtml).Contains("redoc");
+        var redocScript = await client.GetStringAsync("/api-docs/index.js", cancellationToken);
+        await Assert.That(redocScript).Contains("../openapi/v1.json");
+        using var swaggerUi = await client.GetAsync("/swagger/", cancellationToken);
+        await Assert.That(swaggerUi.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var swaggerScript = await client.GetStringAsync("/swagger/index.js", cancellationToken);
+        await Assert.That(swaggerScript).Contains("../openapi/v1.json");
     }
 
     private static async Task<string> CaptureOutputAsync(StreamReader reader, TaskCompletionSource queryLogged)

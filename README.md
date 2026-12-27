@@ -308,12 +308,15 @@ Example `appsettings.json` for a reverse proxy:
 
 Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
 For TLS termination at a reverse proxy, list each proxy's actual socket IP (or `"unix"` for a Unix domain socket) in
-`Management:TrustedProxies`. The proxy **must discard client-supplied forwarded
-headers** (including `X-Real-IP` and `X-Forwarded-*`) and set its own `X-Forwarded-Proto` based on the client connection;
-restrict direct access to the server and trusted proxy ports. Forwarded headers
-are ignored by default (`ForwardedHeaders_Enabled` is disabled) and are only
-honored from peers listed in `Management:TrustedProxies`. Configure the actual
-proxy address; IPv4 loopback and IPv6 loopback are distinct.
+`Management:TrustedProxies`. IPv4 loopback and IPv6 loopback are distinct.
+The server ignores forwarded headers by default and accepts them only from
+listed peers. Restrict direct access to the server and trusted proxy ports.
+The proxy **must overwrite client-supplied forwarded headers**. In NGINX,
+set `X-Forwarded-Proto` to `$scheme` and `X-Forwarded-For` to `$remote_addr`.
+When stripping a path prefix, set
+`X-Forwarded-Prefix` to that path without a trailing slash for Swagger UI and
+ReDoc. Clear that header at the site root. See the [reverse proxy guide](docs/reverse-proxy-guide.md)
+for the NGINX example and Cloudflare setup.
 
 Use `Authorization: Bearer <token>` with these routes (also documented in Swagger
 and ReDoc):
