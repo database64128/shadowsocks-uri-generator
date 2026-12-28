@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 12;
+    public const int CurrentSchemaVersion = 13;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV12Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV13Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -140,6 +140,13 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 12 WHERE Id = 1", cancellationToken);
                 needsVacuum = true;
             }
+            if (schemaVersion == 12)
+            {
+                await UpgradeV12ToV13Async(db, cancellationToken);
+                schemaVersion = 13;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 13 WHERE Id = 1", cancellationToken);
+                needsVacuum = true;
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -147,8 +154,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGuidStorageAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV12Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v12 layout.");
+            if (!await SchemaStructureMatchesV13Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v13 layout.");
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
             await writeTransaction.CommitAsync(cancellationToken);
         }
@@ -174,7 +181,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12))
+        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13))
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
@@ -475,11 +482,66 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return tables.Contains("SsmTrafficSamples") && tables.Contains("SsmUserTrafficSamples");
     }
 
-    private static async Task<bool> SchemaMatchesV12Async(StorageContext db, CancellationToken cancellationToken) =>
-        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV12Async(db, cancellationToken);
+    private static async Task<int> UpgradeV12ToV13Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        if (await ColumnExistsAsync(db, "Settings", "ServiceRunIntervalSecs", cancellationToken))
+        {
+            var legacyServiceRows = await ReadRowsAsync(
+                db,
+                """SELECT "ServiceRunIntervalSecs", "ServicePullFromServers", "ServiceDeployToServers" FROM "Settings" LIMIT 1""",
+                reader => (
+                    IntervalSecs: reader.GetInt32(0),
+                    PullFromServers: reader.GetInt32(1) != 0,
+                    DeployToServers: reader.GetInt32(2) != 0),
+                cancellationToken);
+            if (legacyServiceRows is [{ } legacy]
+                && (legacy.IntervalSecs != 900 || !legacy.PullFromServers || legacy.DeployToServers))
+            {
+                Console.Error.WriteLine(
+                    $"Warning: SQLite v12 -> v13 upgrade dropped non-default scheduled task settings " +
+                    $"(ServiceRunIntervalSecs={legacy.IntervalSecs}, ServicePullFromServers={legacy.PullFromServers}, ServiceDeployToServers={legacy.DeployToServers}). " +
+                    "Configure them under 'ScheduledTasks' in Server appsettings.json if still needed.");
+            }
+        }
 
-    private static async Task<bool> SchemaStructureMatchesV12Async(StorageContext db, CancellationToken cancellationToken)
+        bool hasSecretPath = await ColumnExistsAsync(db, "Settings", "ApiServerSecretPath", cancellationToken);
+        string baseUrlExpr = hasSecretPath
+            ? """
+                CASE
+                    WHEN trim("ApiServerBaseUrl") = '' OR rtrim(trim("ApiServerBaseUrl"), '/') = '' THEN ''
+                    WHEN trim(trim("ApiServerSecretPath"), '/') = '' THEN rtrim(trim("ApiServerBaseUrl"), '/')
+                    ELSE rtrim(trim("ApiServerBaseUrl"), '/') || '/' || trim(trim("ApiServerSecretPath"), '/')
+                END
+                """
+            : """rtrim(trim("ApiServerBaseUrl"), '/')""";
+
+        string sql = """
+            CREATE TABLE "Settings_v13" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Settings" PRIMARY KEY,
+                "ApiRequestConcurrency" INTEGER NOT NULL,
+                "SsmTrafficRetentionDays" INTEGER NOT NULL,
+                "ApiServerBaseUrl" TEXT NOT NULL,
+                CONSTRAINT "CK_Settings_PositiveConcurrency" CHECK (ApiRequestConcurrency > 0)
+            );
+            INSERT INTO "Settings_v13" ("Id", "ApiRequestConcurrency", "SsmTrafficRetentionDays", "ApiServerBaseUrl")
+            SELECT
+                "Id",
+                CASE WHEN "ApiRequestConcurrency" > 0 THEN "ApiRequestConcurrency" ELSE 32 END,
+                "SsmTrafficRetentionDays",
+                {baseUrlExpr}
+            FROM "Settings";
+            DROP TABLE "Settings";
+            ALTER TABLE "Settings_v13" RENAME TO "Settings";
+            """.Replace("{baseUrlExpr}", baseUrlExpr, StringComparison.Ordinal).ReplaceLineEndings();
+
+        return await db.Database.ExecuteSqlRawAsync(sql, cancellationToken);
+    }
+
+    private static async Task<bool> SchemaMatchesV13Async(StorageContext db, CancellationToken cancellationToken) =>
+        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
+        && await SchemaStructureMatchesV13Async(db, cancellationToken);
+
+    private static async Task<bool> SchemaStructureMatchesV13Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -488,6 +550,20 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             return false;
         var revCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Revisions\")", reader => reader.GetString(1), cancellationToken);
         if (revCols.Contains("NextUserId", StringComparer.Ordinal) || revCols.Contains("NextGroupId", StringComparer.Ordinal))
+            return false;
+        var settingsCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Settings\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
+        if (settingsCols.Count != 4
+            || !settingsCols.Any(x => string.Equals(x.Name, "Id", StringComparison.Ordinal) && x.Pk == 1)
+            || !settingsCols.Any(x => string.Equals(x.Name, "ApiRequestConcurrency", StringComparison.Ordinal) && string.Equals(x.Type, "INTEGER", StringComparison.OrdinalIgnoreCase))
+            || !settingsCols.Any(x => string.Equals(x.Name, "SsmTrafficRetentionDays", StringComparison.Ordinal) && string.Equals(x.Type, "INTEGER", StringComparison.OrdinalIgnoreCase))
+            || !settingsCols.Any(x => string.Equals(x.Name, "ApiServerBaseUrl", StringComparison.Ordinal) && string.Equals(x.Type, "TEXT", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var settingsSql = await ReadRowsAsync(
+            db,
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'Settings'",
+            reader => reader.IsDBNull(0) ? "" : reader.GetString(0),
+            cancellationToken);
+        if (settingsSql.Count != 1 || !settingsSql[0].Contains("CK_Settings_PositiveConcurrency", StringComparison.Ordinal))
             return false;
         var memberCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Memberships\")", reader => reader.GetString(1), cancellationToken);
         if (!memberCols.Contains("UserId", StringComparer.Ordinal) || memberCols.Contains("UserName", StringComparer.Ordinal))
@@ -930,6 +1006,22 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ? """CASE WHEN "CollectedAtUnixTimeMilliseconds" >= 0 OR "CollectedAtUnixTimeMilliseconds" % 1000 = 0 THEN "CollectedAtUnixTimeMilliseconds" / 1000 ELSE ("CollectedAtUnixTimeMilliseconds" / 1000) - 1 END"""
             : "\"CollectedAt\"";
 
+        bool hasLegacySettingsColumns = await ColumnExistsAsync(db, "Settings", "ApiServerSecretPath", cancellationToken);
+        string settingsSelect = hasLegacySettingsColumns
+            ? """
+                SELECT "Id", "UserDataUsageDefaultSortBy", "GroupDataUsageDefaultSortBy",
+                    "OutlineServerApplyDefaultUserOnAssociation", "OutlineServerApplyDataLimitOnAssociation",
+                    "OutlineServerGlobalDefaultUser", "ApiRequestConcurrency", "SsmTrafficRetentionDays",
+                    "ApiServerBaseUrl", "ApiServerSecretPath", "ServiceRunIntervalSecs",
+                    "ServicePullFromServers", "ServiceDeployToServers"
+                FROM "Settings"
+                """
+            : """
+                SELECT "Id", 0, 0, 1, 1, '', "ApiRequestConcurrency", "SsmTrafficRetentionDays",
+                    "ApiServerBaseUrl", '', 900, 1, 0
+                FROM "Settings"
+                """;
+
         await db.Database.ExecuteSqlRawAsync("""
             PRAGMA defer_foreign_keys = ON;
 
@@ -961,12 +1053,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 "OutlineServerGlobalDefaultUser", "ApiRequestConcurrency", "SsmTrafficRetentionDays",
                 "ApiServerBaseUrl", "ApiServerSecretPath", "ServiceRunIntervalSecs",
                 "ServicePullFromServers", "ServiceDeployToServers")
-            SELECT "Id", "UserDataUsageDefaultSortBy", "GroupDataUsageDefaultSortBy",
-                "OutlineServerApplyDefaultUserOnAssociation", "OutlineServerApplyDataLimitOnAssociation",
-                "OutlineServerGlobalDefaultUser", "ApiRequestConcurrency", "SsmTrafficRetentionDays",
-                "ApiServerBaseUrl", "ApiServerSecretPath", "ServiceRunIntervalSecs",
-                "ServicePullFromServers", "ServiceDeployToServers"
-            FROM "Settings";
+            {settingsSelect};
 
             CREATE TABLE "Users_v12" (
                 "Id" INTEGER NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY,
@@ -1165,7 +1252,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             );
             INSERT INTO "ManagementTokens_v12" ("UserId", "Name", "Hash")
             SELECT "UserId", "Name", "Hash" FROM "ManagementTokens";
-            """.Replace("{membershipInsert}", membershipInsert, StringComparison.Ordinal)
+            """.Replace("{settingsSelect}", settingsSelect, StringComparison.Ordinal)
+               .Replace("{membershipInsert}", membershipInsert, StringComparison.Ordinal)
                .Replace("{collectedAtExpr}", collectedAtExpr, StringComparison.Ordinal), cancellationToken);
 
         foreach (var (groupId, createdAt) in outlineTimestamps)

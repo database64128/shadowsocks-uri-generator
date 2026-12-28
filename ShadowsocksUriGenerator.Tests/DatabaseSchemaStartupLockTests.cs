@@ -116,8 +116,7 @@ public class DatabaseSchemaStartupLockTests
         var store = await ApplicationDatabase.OpenAsync(root);
         await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
         await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters
-            .SetProperty(x => x.ApiServerBaseUrl, "https://example.test")
-            .SetProperty(x => x.ServiceRunIntervalSecs, 123)));
+            .SetProperty(x => x.ApiServerBaseUrl, "https://example.test")));
         await new RegistrationTokenStore(store.Options).IssueRegistrationAsync();
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
@@ -147,10 +146,10 @@ public class DatabaseSchemaStartupLockTests
                 ServiceRegenerateOnlineConfig INTEGER NOT NULL
             );
             INSERT INTO Settings_v3
-                SELECT Id, UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy, 1, 1, 1, 'old', 'https://old.example',
-                    OutlineServerApplyDefaultUserOnAssociation, OutlineServerApplyDataLimitOnAssociation, OutlineServerGlobalDefaultUser,
-                    ApiRequestConcurrency, ApiServerBaseUrl, ApiServerSecretPath, ServiceRunIntervalSecs, ServicePullFromServers,
-                    ServiceDeployToServers, 1, 1 FROM Settings;
+                SELECT Id, 0, 0, 1, 1, 1, 'old', 'https://old.example',
+                    1, 1, '',
+                    ApiRequestConcurrency, ApiServerBaseUrl, 'secret', 123, 1,
+                    0, 1, 1 FROM Settings;
             DROP TABLE Settings;
             ALTER TABLE Settings_v3 RENAME TO Settings;
             ALTER TABLE Groups DROP COLUMN IsPublic;
@@ -233,8 +232,7 @@ public class DatabaseSchemaStartupLockTests
             await Assert.That(await stores[0].FindUserAsync("alice")).IsNotNull();
             await Assert.That(await stores[0].GetRevisionAsync()).IsEqualTo(1);
             var settings = await stores[0].GetSettingsAsync();
-            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://example.test");
-            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://example.test/secret");
             await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
@@ -245,11 +243,14 @@ public class DatabaseSchemaStartupLockTests
             command.CommandText = """
                 SELECT count(*) FROM pragma_table_info('Settings') WHERE name IN
                 ('OnlineConfigSortByName', 'OnlineConfigDeliverByGroup', 'OnlineConfigCleanOnUserRemoval',
-                 'OnlineConfigOutputDirectory', 'OnlineConfigDeliveryRootUri', 'ServiceGenerateOnlineConfig', 'ServiceRegenerateOnlineConfig')
+                 'OnlineConfigOutputDirectory', 'OnlineConfigDeliveryRootUri', 'ServiceGenerateOnlineConfig', 'ServiceRegenerateOnlineConfig',
+                 'UserDataUsageDefaultSortBy', 'GroupDataUsageDefaultSortBy', 'ApiServerSecretPath',
+                 'ServiceRunIntervalSecs', 'ServicePullFromServers', 'ServiceDeployToServers',
+                 'OutlineServerApplyDefaultUserOnAssociation', 'OutlineServerApplyDataLimitOnAssociation', 'OutlineServerGlobalDefaultUser')
                 """;
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
             var reopened = await ApplicationDatabase.OpenAsync(root);
-            await Assert.That((await reopened.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://example.test");
+            await Assert.That((await reopened.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://example.test/secret");
         }
         finally { TestDirectory.Delete(root, recursive: true); }
     }

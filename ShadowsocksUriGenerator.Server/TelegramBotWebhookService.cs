@@ -25,6 +25,9 @@ internal sealed partial class TelegramBotWebhookService(
             return Task.CompletedTask;
         }
 
+        // Fail fast when the webhook is enabled without a configured bot token.
+        _ = ResolveBotToken();
+
         var lifecycleCts = BeginLifecycle();
         // Run Telegram API initialization asynchronously so transient Telegram outages never block Kestrel startup.
         _startupTask = RunStartupAsync(_options.Url, lifecycleCts.Token);

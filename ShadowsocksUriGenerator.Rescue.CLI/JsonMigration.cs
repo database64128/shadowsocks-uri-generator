@@ -38,6 +38,14 @@ internal static class JsonMigration
             users.InferGroupVisibility(nodes);
             stage = "validating Settings.json";
             settings.Update();
+            if (File.Exists(settingsPath)
+                && (settings.ServiceRunIntervalSecs != 900 || !settings.ServicePullFromServers || settings.ServiceDeployToServers))
+            {
+                Console.Error.WriteLine(
+                    $"Warning: Settings.json contains non-default scheduled task settings " +
+                    $"(ServiceRunIntervalSecs={settings.ServiceRunIntervalSecs}, ServicePullFromServers={settings.ServicePullFromServers}, ServiceDeployToServers={settings.ServiceDeployToServers}) " +
+                    "which are no longer stored in SQLite; configure them under 'ScheduledTasks' in Server appsettings.json.");
+            }
             if (bot is not null)
             {
                 stage = "validating TelegramBotConfig.json";

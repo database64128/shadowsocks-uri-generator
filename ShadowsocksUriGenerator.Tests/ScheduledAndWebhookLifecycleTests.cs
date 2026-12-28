@@ -27,16 +27,18 @@ public class ScheduledAndWebhookLifecycleTests
         await store.WriteAsync(db =>
         {
             db.Groups.Add(new GroupRecord { Name = "broken-group", SsmBaseUri = "ftp://example.invalid" });
-            db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
-                .SetProperty(x => x.ServiceRunIntervalSecs, 900)
-                .SetProperty(x => x.ServicePullFromServers, true)
-                .SetProperty(x => x.ServiceDeployToServers, false));
             return Task.CompletedTask;
         });
 
-        var settings = await store.GetSettingsAsync();
+        var options = new ScheduledTasksOptions
+        {
+            Enabled = true,
+            IntervalSecs = 900,
+            PullFromServers = true,
+            DeployToServers = false,
+        };
         var logger = new RecordingLogger();
-        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options), logger);
+        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(options, new GroupSyncDatabase(store.Options), logger);
 
         // Per-group endpoint failures are logged, but must not degrade the whole worker into a 30s retry loop.
         await Assert.That(succeeded).IsTrue();

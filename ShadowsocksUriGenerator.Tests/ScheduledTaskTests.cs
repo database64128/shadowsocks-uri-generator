@@ -15,32 +15,29 @@ public class ScheduledTaskTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        var settings = await store.GetSettingsAsync();
+        var options = new ScheduledTasksOptions();
         var database = new GroupSyncDatabase(store.Options);
         var report = await database.SyncAllAsync(pull: true);
         await Assert.That(report.Groups.Count).IsEqualTo(0);
         report = await database.SyncAllAsync(pull: false);
         await Assert.That(report.Groups.Count).IsEqualTo(0);
         await Assert.That(await store.ReadAsync(db => db.Groups.AsNoTracking().CountAsync())).IsEqualTo(0);
-        await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(900);
+        await Assert.That(options.IntervalSecs).IsEqualTo(900);
     }
 
     [Test]
-    public async Task InvalidConcurrencyIsRejectedWhenGroupsExist()
+    public async Task InvalidConcurrencyIsRejectedOnWrite()
     {
-        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.WriteAsync(db =>
-        {
-            db.Groups.Add(new GroupRecord { Name = "alpha" });
-            db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0));
-            return Task.CompletedTask;
-        });
-        var database = new GroupSyncDatabase(store.Options);
-        await Assert.That(() => database.SyncAllAsync(pull: true)).Throws<InvalidOperationException>();
-        await Assert.That(() => database.SyncAllAsync(pull: false)).Throws<InvalidOperationException>();
+
+        var settingsDb = new SettingsDatabase(store.Options);
+        await Assert.That(() => settingsDb.SetAsync(x => x.ApiRequestConcurrency = 0)).Throws<InvalidOperationException>();
+        await Assert.That(() => settingsDb.SetAsync(x => x.ApiRequestConcurrency = -5)).Throws<InvalidOperationException>();
+        await Assert.That(() => store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0)))).Throws<SqliteException>();
     }
 
     [Test]
@@ -72,13 +69,15 @@ public class ScheduledTaskTests
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
-            db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
-                .SetProperty(x => x.ServicePullFromServers, false)
-                .SetProperty(x => x.ServiceDeployToServers, false));
             return Task.CompletedTask;
         });
-        var settings = await store.GetSettingsAsync();
-        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options), NullLogger.Instance);
+        var options = new ScheduledTasksOptions
+        {
+            Enabled = true,
+            PullFromServers = false,
+            DeployToServers = false,
+        };
+        var succeeded = await ScheduledUpdateRunner.RunOnceAsync(options, new GroupSyncDatabase(store.Options), NullLogger.Instance);
         await Assert.That(succeeded).IsTrue();
         await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
     }
@@ -86,12 +85,13 @@ public class ScheduledTaskTests
     [Test]
     public async Task IterationRejectsInvalidIntervalBeforeServerWork()
     {
-        var settings = new SettingsRecord { ServiceRunIntervalSecs = 0 };
+        var options = new ScheduledTasksOptions { Enabled = true, IntervalSecs = 0 };
+        await Assert.That(() => options.Validate()).Throws<InvalidOperationException>();
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(settings, new GroupSyncDatabase(store.Options), NullLogger.Instance)).IsFalse();
+        await Assert.That(await ScheduledUpdateRunner.RunOnceAsync(options, new GroupSyncDatabase(store.Options), NullLogger.Instance)).IsFalse();
     }
 
     [Test]
@@ -101,10 +101,13 @@ public class ScheduledTaskTests
         await connection.OpenAsync();
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
         await store.InitializeAsync();
-        await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ServiceRunIntervalSecs, 0)));
+        var monitor = new StaticOptionsMonitor<ScheduledTasksOptions>(new ScheduledTasksOptions
+        {
+            Enabled = true,
+            IntervalSecs = 0,
+        });
         var logger = new WorkerLogger();
-        using var worker = new ScheduledTaskService(store.Options, logger);
+        using var worker = new ScheduledTaskService(store.Options, monitor, logger);
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -126,12 +129,15 @@ public class ScheduledTaskTests
         try
         {
             var store = await ApplicationDatabase.OpenAsync(directory);
-            await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters
-                .SetProperty(x => x.ServiceRunIntervalSecs, int.MaxValue)
-                .SetProperty(x => x.ServicePullFromServers, false)
-                .SetProperty(x => x.ServiceDeployToServers, false)));
+            var monitor = new StaticOptionsMonitor<ScheduledTasksOptions>(new ScheduledTasksOptions
+            {
+                Enabled = true,
+                IntervalSecs = int.MaxValue,
+                PullFromServers = false,
+                DeployToServers = false,
+            });
             var logger = new WorkerLogger();
-            using var worker = new ScheduledTaskService(store.Options, logger);
+            using var worker = new ScheduledTaskService(store.Options, monitor, logger);
             await worker.StartAsync(CancellationToken.None);
             try
             {

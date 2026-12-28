@@ -6,20 +6,22 @@ namespace ShadowsocksUriGenerator.CLI
 {
     public static class OutlineServerCommand
     {
-        public static async Task<int> Add(string group, string apiKey, StorageDatabase store, CancellationToken cancellationToken = default)
+        public static async Task<int> Add(
+            string group,
+            string apiKey,
+            string? defaultUser,
+            bool applyDataLimit,
+            StorageDatabase store,
+            CancellationToken cancellationToken = default)
         {
             try
             {
-                var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
-                string? defaultUser = settings.OutlineServerApplyDefaultUserOnAssociation
-                    ? settings.OutlineServerGlobalDefaultUser
-                    : null;
                 var result = await new GroupSyncDatabase(store.Options).AssociateOutlineServerAsync(
                     group,
                     apiKey,
-                    applyDefaultUser: defaultUser is not null,
+                    applyDefaultUser: !string.IsNullOrEmpty(defaultUser),
                     defaultUser,
-                    settings.OutlineServerApplyDataLimitOnAssociation,
+                    applyDataLimit,
                     cancellationToken);
                 switch (result.Status)
                 {

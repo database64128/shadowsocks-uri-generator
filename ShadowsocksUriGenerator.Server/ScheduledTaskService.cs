@@ -1,28 +1,31 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Server;
 
-internal sealed class ScheduledTaskService(DbContextOptions<StorageContext> databaseOptions, ILogger<ScheduledTaskService> logger) : BackgroundService
+internal sealed class ScheduledTaskService(
+    DbContextOptions<StorageContext> databaseOptions,
+    IOptionsMonitor<ScheduledTasksOptions> optionsMonitor,
+    ILogger<ScheduledTaskService> logger) : BackgroundService
 {
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var settingsDatabase = new SettingsDatabase(databaseOptions);
         var syncDatabase = new GroupSyncDatabase(databaseOptions);
         while (!stoppingToken.IsCancellationRequested)
         {
             var delay = FailureRetryDelay;
             try
             {
-                var settings = await settingsDatabase.GetAsync(stoppingToken);
-                var interval = settings.ServiceRunIntervalSecs;
+                var options = optionsMonitor.CurrentValue;
+                var interval = options.IntervalSecs;
                 if (interval <= 0)
                     throw new InvalidOperationException("Scheduled worker settings are invalid.");
                 delay = TimeSpan.FromSeconds(interval);
 
-                bool success = await ScheduledUpdateRunner.RunOnceAsync(settings, syncDatabase, logger, stoppingToken);
+                bool success = await ScheduledUpdateRunner.RunOnceAsync(options, syncDatabase, logger, stoppingToken);
                 if (!success)
                     delay = FailureRetryDelay;
             }

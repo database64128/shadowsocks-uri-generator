@@ -189,6 +189,11 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await Assert.That(upgradedSchema).IsEquivalentTo(freshSchema);
             }
 
+            var migratedSettings = await store.GetSettingsAsync();
+            await Assert.That(migratedSettings.ApiServerBaseUrl).IsEqualTo("https://api.example/secret");
+            await Assert.That(migratedSettings.SsmTrafficRetentionDays).IsEqualTo(90);
+            await Assert.That(migratedSettings.ApiRequestConcurrency).IsEqualTo(32);
+
             // Verify high-level storage queries read migrated data seamlessly.
             var alice = (await store.FindUserAsync("alice"))!;
             await Assert.That(alice.DataLimitInBytes).IsEqualTo(10_000L);
@@ -351,6 +356,85 @@ public sealed class SqliteV12SchemaAndMigrationTests
         await ExecuteNonQueryAsync(connection, "INSERT INTO SsmTrafficSamples (GroupId, CollectedAt, DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions) VALUES (1, 1000, 0, 0, 0, 0, 0, 0);");
         await Assert.That(() => ExecuteNonQueryAsync(connection, "INSERT INTO SsmUserTrafficSamples (SampleId, UserId, UserName, DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions) VALUES (1, 1, NULL, 0, -1, 0, 0, 0, 0);")).Throws<SqliteException>();
         await Assert.That(() => ExecuteNonQueryAsync(connection, "INSERT INTO SsmUserTrafficSamples (SampleId, UserId, UserName, DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions) VALUES (1, NULL, NULL, 0, 0, 0, 0, 0, 0);")).Throws<SqliteException>();
+        await Assert.That(() => ExecuteNonQueryAsync(connection, "UPDATE Settings SET ApiRequestConcurrency = 0 WHERE Id = 1;")).Throws<SqliteException>();
+    }
+
+    [Test]
+    [Arguments("https://api.example/", "/secret/", 16, "https://api.example/secret", 16)]
+    [Arguments("https://api.example/subpath/", "", 0, "https://api.example/subpath", 32)]
+    [Arguments("", "orphan-secret", -5, "", 32)]
+    public async Task UpgradeFromV12MergesApiServerBaseUrlNormalizesConcurrencyAndMatchesFreshV13Schema(
+        string v12BaseUrl,
+        string v12SecretPath,
+        int v12Concurrency,
+        string expectedBaseUrl,
+        int expectedConcurrency)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-v12-to-v13-{Guid.NewGuid():N}");
+        var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-v13-parity-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(freshDirectory);
+        try
+        {
+            await ApplicationDatabase.OpenAsync(freshDirectory);
+            var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
+            File.Copy(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName), dbPath);
+
+            // Downgrade Settings table back to v12 layout and set SchemaVersion = 12.
+            await using (var beforeConn = OpenRawConnection(dbPath))
+            {
+                await beforeConn.OpenAsync();
+                await ExecuteNonQueryAsync(beforeConn, """
+                    DROP TABLE "Settings";
+                    CREATE TABLE "Settings" (
+                        "Id" INTEGER NOT NULL CONSTRAINT "PK_Settings" PRIMARY KEY,
+                        "UserDataUsageDefaultSortBy" INTEGER NOT NULL,
+                        "GroupDataUsageDefaultSortBy" INTEGER NOT NULL,
+                        "OutlineServerApplyDefaultUserOnAssociation" INTEGER NOT NULL,
+                        "OutlineServerApplyDataLimitOnAssociation" INTEGER NOT NULL,
+                        "OutlineServerGlobalDefaultUser" TEXT NOT NULL,
+                        "ApiRequestConcurrency" INTEGER NOT NULL,
+                        "SsmTrafficRetentionDays" INTEGER NOT NULL,
+                        "ApiServerBaseUrl" TEXT NOT NULL,
+                        "ApiServerSecretPath" TEXT NOT NULL,
+                        "ServiceRunIntervalSecs" INTEGER NOT NULL,
+                        "ServicePullFromServers" INTEGER NOT NULL,
+                        "ServiceDeployToServers" INTEGER NOT NULL
+                    );
+                    UPDATE "Revisions" SET "SchemaVersion" = 12 WHERE "Id" = 1;
+                    """);
+                await using var insert = beforeConn.CreateCommand();
+                insert.CommandText = "INSERT INTO \"Settings\" VALUES (1, 0, 0, 1, 1, 'alice', $concurrency, 45, $baseUrl, $secretPath, 900, 1, 0);";
+                insert.Parameters.AddWithValue("$concurrency", v12Concurrency);
+                insert.Parameters.AddWithValue("$baseUrl", v12BaseUrl);
+                insert.Parameters.AddWithValue("$secretPath", v12SecretPath);
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            var settings = await store.GetSettingsAsync();
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo(expectedBaseUrl);
+            await Assert.That(settings.ApiRequestConcurrency).IsEqualTo(expectedConcurrency);
+            await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(45);
+
+            await using var afterConn = OpenRawConnection(dbPath);
+            await afterConn.OpenAsync();
+            await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(13L);
+            var upgradedSchema = await ReadNormalizedSchemaAsync(afterConn);
+            var upgradedVerbatimSchema = await ReadVerbatimSchemaAsync(afterConn);
+            await using var freshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName));
+            await freshConn.OpenAsync();
+            var freshSchema = await ReadNormalizedSchemaAsync(freshConn);
+            var freshVerbatimSchema = await ReadVerbatimSchemaAsync(freshConn);
+            await Assert.That(upgradedSchema).IsEquivalentTo(freshSchema);
+            await Assert.That(upgradedVerbatimSchema).IsEquivalentTo(freshVerbatimSchema);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TestDirectory.Delete(directory, recursive: true);
+            TestDirectory.Delete(freshDirectory, recursive: true);
+        }
     }
 
     private static SqliteConnection OpenRawConnection(string dbPath) =>
@@ -385,6 +469,17 @@ public sealed class SqliteV12SchemaAndMigrationTests
         while (await reader.ReadAsync())
             columns.Add((reader.GetString(1), reader.GetString(2), reader.GetInt32(3) != 0, reader.GetInt32(5)));
         return columns;
+    }
+
+    private static async Task<List<string>> ReadVerbatimSchemaAsync(SqliteConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name";
+        await using var reader = await command.ExecuteReaderAsync();
+        var entries = new List<string>();
+        while (await reader.ReadAsync())
+            entries.Add($"{reader.GetString(0)}:{reader.GetString(1)}:{reader.GetString(2)}");
+        return entries;
     }
 
     private static async Task<List<string>> ReadNormalizedSchemaAsync(SqliteConnection connection)

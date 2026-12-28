@@ -39,13 +39,12 @@ namespace ShadowsocksUriGenerator.CLI
                 x.Traffic.UplinkBytes,
                 x.BytesRemaining)).ToList();
 
-            var settings = await new SettingsDatabase(store.Options).GetAsync(cancellationToken);
             long totalBytesUsed = groups.Aggregate(0L, (sum, x) => sum + x.BytesUsed);
             long totalBytesRemaining = groupUsage.Count > 0 && groupUsage.All(x => x.DataLimitInBytes > 0L)
                 ? groups.Aggregate(0L, (sum, x) => sum + x.BytesRemaining)
                 : 0L;
 
-            var sortedGroups = (groupSortBy ?? settings.GroupDataUsageDefaultSortBy) switch
+            var sortedGroups = (groupSortBy ?? SortBy.DataUsedDescending) switch
             {
                 SortBy.DefaultDescending => Enumerable.Reverse(groups),
                 SortBy.NameAscending => groups.OrderBy(x => x.Name),
@@ -56,7 +55,7 @@ namespace ShadowsocksUriGenerator.CLI
                 SortBy.DataRemainingDescending => groups.OrderByDescending(x => x.BytesRemaining),
                 _ => groups,
             };
-            var sortedUsers = (userSortBy ?? settings.UserDataUsageDefaultSortBy) switch
+            var sortedUsers = (userSortBy ?? SortBy.DefaultAscending) switch
             {
                 SortBy.DefaultDescending => Enumerable.Reverse(userUsage),
                 SortBy.NameAscending => userUsage.OrderBy(x => x.Name),

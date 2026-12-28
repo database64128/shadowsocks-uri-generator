@@ -34,7 +34,7 @@ public sealed record BotGroupLimits(
 public sealed record BotCredential(string Group, string Method, string Password);
 
 /// <summary>API settings needed when printing online config links.</summary>
-public sealed record BotApiSettings(string ApiServerBaseUrl, string ApiServerSecretPath);
+public sealed record BotApiSettings(string ApiServerBaseUrl);
 
 /// <summary>
 /// Queries exactly the rows a bot command needs. This deliberately replaces the old
@@ -45,11 +45,11 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
     public async Task<BotApiSettings?> GetApiSettingsAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
-        var record = await db.Settings.AsNoTracking()
+        var baseUrl = await db.Settings.AsNoTracking()
             .Where(x => x.Id == 1)
-            .Select(x => new { x.ApiServerBaseUrl, x.ApiServerSecretPath })
+            .Select(x => x.ApiServerBaseUrl)
             .FirstOrDefaultAsync(cancellationToken);
-        return record is null ? null : new(record.ApiServerBaseUrl, record.ApiServerSecretPath);
+        return baseUrl is null ? null : new(baseUrl);
     }
 
     public async Task<BotUser?> ResolveTelegramAsync(long telegramUserId, CancellationToken cancellationToken = default)

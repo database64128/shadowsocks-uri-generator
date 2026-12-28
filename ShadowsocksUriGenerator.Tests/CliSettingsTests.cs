@@ -12,22 +12,22 @@ public class CliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var (ExitCode, Output) = await Run(directory, ["settings", "set", "--service-run-interval-secs", "42", "--api-server-base-url", "https://example.com"]);
+            var (ExitCode, Output) = await Run(directory, ["settings", "set", "--ssm-traffic-retention-days", "42", "--api-server-base-url", "https://example.com/"]);
             await Assert.That(ExitCode).IsEqualTo(0);
             var get = await Run(directory, ["settings", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("https://example.com");
             var store = await ApplicationDatabase.OpenAsync(directory);
             var settings = await store.GetSettingsAsync();
-            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(42);
+            await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(42);
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://example.com");
             var parallel = await Task.WhenAll(
-                Run(directory, ["settings", "set", "--service-run-interval-secs", "99"]),
+                Run(directory, ["settings", "set", "--ssm-traffic-retention-days", "99"]),
                 Run(directory, ["settings", "set", "--api-server-base-url", "https://new.example.com"]));
             foreach (var result in parallel)
                 await Assert.That(result.ExitCode).IsEqualTo(0);
             settings = await store.GetSettingsAsync();
-            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(99);
+            await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(99);
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://new.example.com");
             await Assert.That((await Run(directory, ["group", "pull"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "deploy"])).ExitCode).IsEqualTo(0);
@@ -72,11 +72,9 @@ public class CliSettingsTests
             await Assert.That(duplicate.Output).Contains("already exists");
             var group = await Run(directory, ["group", "add", "alpha", "--owner", "alice"]);
             await Assert.That(group.ExitCode).IsEqualTo(0);
-            await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0)));
-            var failedPull = await Run(directory, ["group", "pull"]);
-            await Assert.That(failedPull.ExitCode).IsNotEqualTo(0);
-            await Assert.That(failedPull.Output).Contains("InvalidOperationException");
+            await Assert.That(() => new SettingsDatabase(store.Options).SetAsync(x => x.ApiRequestConcurrency = 0)).Throws<InvalidOperationException>();
+            await Assert.That(() => store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 0)))).Throws<Microsoft.Data.Sqlite.SqliteException>();
             await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ApiRequestConcurrency, 4)));
             var invalidEdit = await Run(directory, ["group", "edit", "alpha", "--owner", "missing"]);
@@ -163,11 +161,17 @@ public class CliSettingsTests
             await Assert.That(ssLinks.ExitCode).IsEqualTo(0);
             await Assert.That(ssLinks.Output).Contains("ss://");
             await Assert.That(ssLinks.Output).Contains("new.example.com:8388");
-            var settings = await Run(directory, ["settings", "set", "--api-server-base-url", "https://example.com", "--api-server-secret-path", "private"]);
+            var unconfiguredLinks = await Run(directory, ["online-config", "get-links", "alice"]);
+            await Assert.That(unconfiguredLinks.ExitCode).IsNotEqualTo(0);
+            await Assert.That(unconfiguredLinks.Output).DoesNotContain("///swagger/");
+            var settings = await Run(directory, ["settings", "set", "--api-server-base-url", "https://example.com/private/"]);
             await Assert.That(settings.ExitCode).IsEqualTo(0);
             var links = await Run(directory, ["online-config", "get-links", "alice"]);
             await Assert.That(links.ExitCode).IsEqualTo(0);
             await Assert.That(links.Output).Contains("https://example.com/private/sip008/");
+            await Assert.That(links.Output).Contains("\"baseUrl\":\"https://example.com\"");
+            await Assert.That(links.Output).Contains("\"secret\":\"private\"");
+            await Assert.That(links.Output).Contains("https://example.com/private/swagger/");
             await Assert.That((await Run(directory, ["online-config", "generate", "alice"])).ExitCode).IsNotEqualTo(0);
             alice = await store.FindUserAsync("alice");
             await Assert.That((await store.FindMembershipAsync("alice", "alpha"))!.Password).IsEqualTo("password");

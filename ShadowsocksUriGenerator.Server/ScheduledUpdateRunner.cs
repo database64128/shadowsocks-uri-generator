@@ -6,21 +6,22 @@ namespace ShadowsocksUriGenerator.Server;
 internal static class ScheduledUpdateRunner
 {
     public static async Task<bool> RunOnceAsync(
-        SettingsRecord settings,
+        ScheduledTasksOptions options,
         GroupSyncDatabase database,
         ILogger logger,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
-        if (settings.ServiceRunIntervalSecs <= 0)
+        if (options.IntervalSecs <= 0)
         {
             logger.LogError("Service run interval must be greater than zero.");
             return false;
         }
 
         bool success = true;
-        if (settings.ServicePullFromServers)
+        if (options.PullFromServers)
         {
             try
             {
@@ -38,7 +39,7 @@ internal static class ScheduledUpdateRunner
                 logger.LogError(ex, "Failed to pull from servers.");
             }
         }
-        if (settings.ServiceDeployToServers)
+        if (options.DeployToServers)
         {
             try
             {

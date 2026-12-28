@@ -51,20 +51,21 @@ public static class CredCommands
             return await context.ReplyAsync(@"You must link your Telegram account to your user first\.", cancellationToken, "user not linked");
 
         var settings = await context.Database.GetApiSettingsAsync(cancellationToken);
-        if (settings is null || string.IsNullOrEmpty(settings.ApiServerBaseUrl) || string.IsNullOrEmpty(settings.ApiServerSecretPath))
+        string baseUrl = OOCv1ApiToken.NormalizeBaseUrl(settings?.ApiServerBaseUrl);
+        if (baseUrl.Length == 0)
             return await context.ReplyAsync(@"The API server is not configured\.", cancellationToken, "not configured");
 
         var builder = new StringBuilder();
-        OOCv1ApiToken token = new(1, settings.ApiServerBaseUrl, settings.ApiServerSecretPath, user.DeliverySecret, null);
+        OOCv1ApiToken token = OOCv1ApiToken.Create(baseUrl, user.DeliverySecret);
         string tokenString = JsonSerializer.Serialize(token, OnlineConfigCamelCaseJsonSerializerContext.Default.OOCv1ApiToken);
         builder.AppendLine($"OOCv1 API Token: `{ChatHelper.EscapeMarkdownV2CodeBlock(tokenString)}`");
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"OOCv1 API URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/ooc/v1/{user.DeliverySecret}"));
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Shadowsocks Go Client Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/shadowsocks-go/clients/{user.DeliverySecret}"));
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Sing Box Outbound Config URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sing-box/outbounds/{user.DeliverySecret}"));
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"SIP008 Delivery URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/sip008/{user.DeliverySecret}"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"OOCv1 API URL: {baseUrl}/ooc/v1/{user.DeliverySecret}"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Shadowsocks Go Client Config URL: {baseUrl}/shadowsocks-go/clients/{user.DeliverySecret}"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Sing Box Outbound Config URL: {baseUrl}/sing-box/outbounds/{user.DeliverySecret}"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"SIP008 Delivery URL: {baseUrl}/sip008/{user.DeliverySecret}"));
         builder.AppendLine();
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Swagger UI URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/swagger/"));
-        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"ReDoc UI URL: {settings.ApiServerBaseUrl}/{settings.ApiServerSecretPath}/api-docs/"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"Swagger UI URL: {baseUrl}/swagger/"));
+        builder.AppendLine(ChatHelper.EscapeMarkdownV2Plaintext($"ReDoc UI URL: {baseUrl}/api-docs/"));
 
         _ = await context.BotClient.SendPossiblyLongTextMessageAsync(
             context.Message.Chat.Id,

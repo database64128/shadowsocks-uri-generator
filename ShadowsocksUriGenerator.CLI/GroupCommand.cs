@@ -437,9 +437,8 @@ namespace ShadowsocksUriGenerator.CLI
                 Console.Error.WriteLine($"Error: group {group} doesn't exist.");
                 return 1;
             }
-            var settings = await new AdminDatabase(store.Options).GetSettingsAsync(cancellationToken);
             var records = usage.Members.ToList();
-            SortBy sortByInEffect = sortBy ?? settings.GroupDataUsageDefaultSortBy;
+            SortBy sortByInEffect = sortBy ?? SortBy.DataUsedDescending;
             records = sortByInEffect switch
             {
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],

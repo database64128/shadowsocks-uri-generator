@@ -14,7 +14,9 @@ builder.Services.AddSystemd();
 builder.Configuration["ForwardedHeaders_Enabled"] = "false";
 // Hosting request-start logs include paths, which contain delivery bearer secrets.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-bool scheduledTasksEnabled = builder.Configuration.GetValue<bool>("ScheduledTasks:Enabled");
+ScheduledTasksOptions scheduledTasksOptions = new();
+var scheduledTasksSection = builder.Configuration.GetSection(ScheduledTasksOptions.SectionName);
+scheduledTasksSection.Bind(scheduledTasksOptions);
 TelegramBotWebhookOptions botWebhookOptions = new();
 var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptions.SectionName);
 botWebhookSection.Bind(botWebhookOptions);
@@ -32,8 +34,11 @@ WebhookAuthentication? webhookAuthentication;
 StorageDatabase? sqliteStore = null;
 try
 {
+    scheduledTasksOptions.Validate();
     managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
+    if (enableBotWebhook)
+        _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
     sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
 }
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
@@ -56,8 +61,11 @@ builder.Services.Configure<JsonOptions>(options =>
 });
 builder.Services.AddSingleton(sqliteStore);
 builder.Services.AddSingleton(sqliteStore.Options);
-if (scheduledTasksEnabled)
+if (scheduledTasksOptions.Enabled)
+{
+    builder.Services.Configure<ScheduledTasksOptions>(scheduledTasksSection);
     builder.Services.AddHostedService<ScheduledTaskService>();
+}
 
 if (enableBotWebhook)
 {

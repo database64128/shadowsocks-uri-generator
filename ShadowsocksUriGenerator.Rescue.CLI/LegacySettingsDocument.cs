@@ -1,3 +1,4 @@
+using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;
@@ -26,16 +27,7 @@ internal sealed class LegacySettingsDocument
     public SettingsRecord ToRecord() => new()
     {
         Id = 1,
-        UserDataUsageDefaultSortBy = UserDataUsageDefaultSortBy,
-        GroupDataUsageDefaultSortBy = GroupDataUsageDefaultSortBy,
-        OutlineServerApplyDefaultUserOnAssociation = OutlineServerApplyDefaultUserOnAssociation,
-        OutlineServerApplyDataLimitOnAssociation = OutlineServerApplyDataLimitOnAssociation,
-        OutlineServerGlobalDefaultUser = OutlineServerGlobalDefaultUser,
-        ApiRequestConcurrency = ApiRequestConcurrency,
-        ApiServerBaseUrl = ApiServerBaseUrl,
-        ApiServerSecretPath = ApiServerSecretPath,
-        ServiceRunIntervalSecs = ServiceRunIntervalSecs,
-        ServicePullFromServers = ServicePullFromServers,
-        ServiceDeployToServers = ServiceDeployToServers,
+        ApiRequestConcurrency = ApiRequestConcurrency > 0 ? ApiRequestConcurrency : 32,
+        ApiServerBaseUrl = OOCv1ApiToken.CombineLegacyBaseUrl(ApiServerBaseUrl, ApiServerSecretPath),
     };
 }

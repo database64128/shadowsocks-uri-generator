@@ -5,11 +5,13 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
+using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 using System.Net;
@@ -59,34 +61,158 @@ public class PostMergeRegressionTests
     }
 
     [Test]
-    [NotInParallel("TELEGRAM_BOT_TOKEN")]
-    public async Task LongPollingStartAsyncFailsFastWhenBotTokenIsMissing()
+    public async Task LongPollingAndWebhookStartAsyncFailFastWhenBotTokenIsMissing()
     {
-        var previousToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
-        Environment.SetEnvironmentVariable("TELEGRAM_BOT_TOKEN", null);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+
+        using var httpClient = new HttpClient(new FailingTelegramTransport());
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(store);
+        services.AddSingleton(store.Options);
+        services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
+        services.Configure<BotConfig>(config => config.BotToken = "");
+        services.AddSingleton(Options.Create(new TelegramBotWebhookOptions
+        {
+            Url = "https://example.com/webhook",
+            SecretToken = new string('s', 32),
+        }));
+        services.AddSingleton<LongPollingBotService>();
+        services.AddSingleton<TelegramBotWebhookService>();
+        using var provider = services.BuildServiceProvider();
+
+        var pollingBot = provider.GetRequiredService<LongPollingBotService>();
+        await Assert.That(() => pollingBot.StartAsync(CancellationToken.None)).Throws<InvalidOperationException>();
+
+        var webhookBot = provider.GetRequiredService<TelegramBotWebhookService>();
+        await Assert.That(() => webhookBot.StartAsync(CancellationToken.None)).Throws<InvalidOperationException>();
+
+        // Verify standard configuration binding (e.g., from TelegramBot__BotToken) works cleanly.
+        var configRoot = new ConfigurationBuilder()
+            .AddInMemoryCollection([new KeyValuePair<string, string?>("TelegramBot:BotToken", "123456:bound-token")])
+            .Build();
+        var boundServices = new ServiceCollection();
+        boundServices.Configure<BotConfig>(configRoot.GetSection(BotConfig.SectionName));
+        using var boundProvider = boundServices.BuildServiceProvider();
+        var boundOptions = boundProvider.GetRequiredService<IOptions<BotConfig>>().Value;
+        await Assert.That(BotService.ValidateBotToken(boundOptions.BotToken)).IsEqualTo("123456:bound-token");
+    }
+
+    [Test]
+    [Arguments("https://api.example.com/secret-prefix/", "https://api.example.com", "secret-prefix", "https://api.example.com/secret-prefix/ooc/v1/alice-secret")]
+    [Arguments("https://api.example.com/", "https://api.example.com", "", "https://api.example.com/ooc/v1/alice-secret")]
+    public async Task TelegramGetOnlineConfigLinksSupportsSubpathAndRootBaseUrls(
+        string configuredBaseUrl,
+        string expectedTokenBaseUrl,
+        string expectedTokenSecret,
+        string expectedOocUrl)
+    {
+        var token = ShadowsocksUriGenerator.OnlineConfig.OOCv1ApiToken.Create(configuredBaseUrl, "alice-secret");
+        await Assert.That(token.BaseUrl).IsEqualTo(expectedTokenBaseUrl);
+        await Assert.That(token.Secret).IsEqualTo(expectedTokenSecret);
+        await Assert.That(token.UserId).IsEqualTo("alice-secret");
+
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(async db =>
+        {
+            var alice = new UserRecord { Name = "alice", DeliverySecret = "alice-secret" };
+            db.Users.Add(alice);
+            await db.SaveChangesAsync();
+            db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 2001, UserId = alice.Id });
+            await db.SaveChangesAsync();
+        });
+        await new SettingsDatabase(store.Options).SetAsync(s => s.ApiServerBaseUrl = configuredBaseUrl);
+
+        var captureTransport = new CapturingSendMessageTransport();
+        using var httpClient = new HttpClient(captureTransport);
+        var botClient = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), httpClient);
+        var handler = new UpdateHandler(
+            "examplebot",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            botClient,
+            store.Options,
+            new StaticOptionsMonitor<BotConfig>(new BotConfig { BotToken = "123456:placeholder" }));
+
+        var channel = Channel.CreateUnbounded<Update>();
+        await channel.Writer.WriteAsync(new Update
+        {
+            Id = 1,
+            Message = new Message
+            {
+                Id = 1,
+                Chat = new Chat { Id = 2001, Type = ChatType.Private },
+                From = new User { Id = 2001, FirstName = "Alice" },
+                Text = "/get_online_config_links",
+            },
+        });
+        channel.Writer.Complete();
+        await handler.RunAsync(channel.Reader, CancellationToken.None);
+
+        await Assert.That(captureTransport.SentBodies.Count).IsEqualTo(1);
+        string unescaped = captureTransport.SentBodies[0].Replace("\\", "", StringComparison.Ordinal);
+        await Assert.That(unescaped).Contains(expectedOocUrl);
+        await Assert.That(unescaped).DoesNotContain("//ooc/v1/");
+    }
+
+    [Test]
+    public async Task CliOutlineServerAddAppliesExplicitDefaultUserAndDataLimitOptions()
+    {
+        string? keyZeroRenamedTo = null;
+        long? configuredServerDataLimit = null;
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var stub = builder.Build();
+        stub.MapGet("/server", () => Results.Text("""{"name":"outline","serverId":"0194b1d2-0000-7000-8000-000000000001","metricsEnabled":true,"createdTimestampMs":1700000000000,"version":"1.9.0","portForNewAccessKeys":8388,"hostnameForAccessKeys":"outline.example.com"}""", "application/json"));
+        stub.MapGet("/access-keys", () => Results.Text($$"""{"accessKeys":[{"id":"0","name":"{{keyZeroRenamedTo ?? ""}}","password":"pw0","port":8388,"method":"chacha20-ietf-poly1305","accessUrl":"ss://0"}]}""", "application/json"));
+        stub.MapGet("/metrics/transfer", () => Results.Text("""{"bytesTransferredByUserId":{"0":100}}""", "application/json"));
+        stub.MapPut("/access-keys/0/name", async (HttpContext ctx) =>
+        {
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body);
+            keyZeroRenamedTo = doc.RootElement.GetProperty("name").GetString();
+            return Results.NoContent();
+        });
+        stub.MapPut("/server/access-key-data-limit", async (HttpContext ctx) =>
+        {
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body);
+            configuredServerDataLimit = doc.RootElement.GetProperty("limit").GetProperty("bytes").GetInt64();
+            return Results.NoContent();
+        });
+        await stub.StartAsync();
+        var baseUrl = stub.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var apiKeyJson = $$"""{"apiUrl":"{{baseUrl}}"}""";
+
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-outline-cli-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
         try
         {
-            await using var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync();
-            var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).Options);
-            await store.InitializeAsync();
+            var store = await ApplicationDatabase.OpenAsync(directory);
+            await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
+            var groupDb = new GroupDatabase(store.Options);
+            await groupDb.AddAsync(["alpha"], null, false, null, null);
+            await groupDb.SetDataLimitAsync(["alpha"], null, 2048, []);
 
-            using var httpClient = new HttpClient(new FailingTelegramTransport());
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(store);
-            services.AddSingleton(store.Options);
-            services.AddSingleton<IHttpClientFactory>(new FakeClientFactory(httpClient));
-            services.Configure<BotConfig>(config => config.BotToken = "");
-            services.AddSingleton<LongPollingBotService>();
-            using var provider = services.BuildServiceProvider();
-            var bot = provider.GetRequiredService<LongPollingBotService>();
-
-            await Assert.That(() => bot.StartAsync(CancellationToken.None)).Throws<InvalidOperationException>();
+            int exitCode = await ShadowsocksUriGenerator.CLI.OutlineServerCommand.Add(
+                "alpha",
+                apiKeyJson,
+                defaultUser: "alice",
+                applyDataLimit: true,
+                store);
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(keyZeroRenamedTo).IsEqualTo("alice");
+            await Assert.That(configuredServerDataLimit).IsEqualTo(2048L);
         }
         finally
         {
-            Environment.SetEnvironmentVariable("TELEGRAM_BOT_TOKEN", previousToken);
+            SqliteConnection.ClearAllPools();
+            TestDirectory.Delete(directory, recursive: true);
         }
     }
 
@@ -222,8 +348,6 @@ public class PostMergeRegressionTests
                 new OutlineKeyRecord { GroupId = vipGroupId, Position = 0, Id = "1", Name = "reserved-outline-key", Password = "p1", Port = 8388, Method = "chacha20-ietf-poly1305" },
                 new OutlineKeyRecord { GroupId = vipGroupId, Position = 1, Id = "2", Name = "mallory", Password = "p2", Port = 8388, Method = "chacha20-ietf-poly1305" },
                 new OutlineKeyRecord { GroupId = malloryGroupId, Position = 0, Id = "1", Name = "mallory", Password = "p3", Port = 8388, Method = "chacha20-ietf-poly1305" });
-            await db.Settings.Where(x => x.Id == 1)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.OutlineServerGlobalDefaultUser, "alice"));
             await db.SaveChangesAsync();
         });
 
@@ -242,11 +366,8 @@ public class PostMergeRegressionTests
         await Assert.That(vipName).IsEqualTo("mallory");
         await Assert.That(ownName).IsEqualTo("mallory-renamed");
 
-        // Admin rename updates Settings.OutlineServerGlobalDefaultUser.
         var adminRename = await new AdminDatabase(store.Options).RenameUserAsync("alice", "alicia");
         await Assert.That(adminRename.Changed).IsTrue();
-        var settings = await store.GetSettingsAsync();
-        await Assert.That(settings.OutlineServerGlobalDefaultUser).IsEqualTo("alicia");
     }
 
     [Test]

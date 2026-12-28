@@ -324,8 +324,7 @@ namespace ShadowsocksUriGenerator.CLI
                 return 1;
             }
             var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, user.Name, range, cancellationToken)).ToList();
-            var settings = await admin.GetSettingsAsync(cancellationToken);
-            SortBy sortByInEffect = sortBy ?? settings.UserDataUsageDefaultSortBy;
+            SortBy sortByInEffect = sortBy ?? SortBy.DefaultAscending;
             records = sortByInEffect switch
             {
                 SortBy.DefaultDescending => [.. records.AsEnumerable().Reverse()],

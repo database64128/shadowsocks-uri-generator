@@ -13,7 +13,7 @@ public class JsonMigrationIntegrationTests
         var usersJson = """{"Version":2,"Users":{"alice":{"Uuid":"user-id","Credentials":{"alpha":{"Method":"aes-256-gcm","Password":"test-password","BytesUsed":18446744073709551615}}}}}""";
         var nodesJson = """{"Version":1,"Groups":{"alpha":{"OwnerUuid":"user-id","Nodes":{"node":{"Uuid":"node-id","Host":"example.com","Port":8388,"Plugin":"","PluginOpts":""}}}}}""";
         var botJson = """{"Version":1,"BotToken":"test-token","ChatAssociations":{"123":"user-id"}}""";
-        var settingsJson = """{"Version":1,"OnlineConfigSortByName":false,"OnlineConfigDeliverByGroup":true,"OnlineConfigCleanOnUserRemoval":false,"OnlineConfigOutputDirectory":"legacy-output","OnlineConfigDeliveryRootUri":"https://legacy.example","ServiceRunIntervalSecs":123,"ServiceGenerateOnlineConfig":true,"ServiceRegenerateOnlineConfig":true,"ApiServerBaseUrl":"https://api.example"}""";
+        var settingsJson = """{"Version":1,"OnlineConfigSortByName":false,"OnlineConfigDeliverByGroup":true,"OnlineConfigCleanOnUserRemoval":false,"OnlineConfigOutputDirectory":"legacy-output","OnlineConfigDeliveryRootUri":"https://legacy.example","ServiceRunIntervalSecs":123,"ServiceGenerateOnlineConfig":true,"ServiceRegenerateOnlineConfig":true,"ApiServerBaseUrl":"https://api.example/","ApiServerSecretPath":"/secret-prefix/"}""";
         var database = Path.Combine(directory, "data.db");
         try
         {
@@ -39,18 +39,16 @@ public class JsonMigrationIntegrationTests
             await Assert.That(membership!.Password).IsEqualTo("test-password");
             await Assert.That(node!.Plugin).IsNull();
             await Assert.That(group!.OwnerUserId).IsEqualTo(1);
-            await Assert.That(settings.ServiceRunIntervalSecs).IsEqualTo(123);
-            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example");
+            await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example/secret-prefix");
             await Assert.That(settings.ApiRequestConcurrency).IsEqualTo(32);
-            await Assert.That(settings.ServicePullFromServers).IsTrue();
-            await Assert.That(settings.ServiceDeployToServers).IsFalse();
-            await Assert.That(settings.OutlineServerApplyDefaultUserOnAssociation).IsTrue();
-            await Assert.That(settings.OutlineServerApplyDataLimitOnAssociation).IsTrue();
+            await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(0);
             await using (var context = new StorageContext(options))
             {
                 await Assert.That((await context.BotAssociations.SingleAsync()).UserId).IsEqualTo((await context.Users.SingleAsync()).Id);
             }
             await Assert.That(output).Contains("appsettings.json");
+            await Assert.That(output).Contains("ServiceRunIntervalSecs=123");
+            await Assert.That(output).Contains("ScheduledTasks");
             await Assert.That(output.Contains("test-token", StringComparison.Ordinal)).IsFalse();
             var second = await RunMigration(directory, database);
             await Assert.That(second.exitCode).IsNotEqualTo(0);

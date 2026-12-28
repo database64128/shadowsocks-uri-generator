@@ -83,12 +83,26 @@ public class DeliveryIntegrationTests
                 await Assert.That(await stderr).Contains("Run the rescue migrate-json command");
                 await Assert.That(File.Exists(Path.Combine(directory, ApplicationDatabase.DefaultFileName))).IsFalse();
             }
-            using (var process = StartServer(directory, GetPort(), "--TelegramBotWebhook:Url=https://example.com/webhook"))
+            using (var process = StartServer(directory, GetPort(), "--TelegramBotWebhook:Url=https://example.com/webhook", "--TelegramBot:BotToken=123456:placeholder"))
             {
                 var stderr = process.StandardError.ReadToEndAsync();
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
                 await Assert.That(process.ExitCode).IsNotEqualTo(0);
                 await Assert.That(await stderr).Contains("Telegram webhook requires a secret token");
+            }
+            using (var process = StartServer(directory, GetPort(), "--TelegramBotWebhook:Url=https://example.com/webhook", $"--TelegramBotWebhook:SecretToken={new string('s', 32)}"))
+            {
+                var stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                await Assert.That(process.ExitCode).IsNotEqualTo(0);
+                await Assert.That(await stderr).Contains("TelegramBot:BotToken");
+            }
+            using (var process = StartServer(directory, GetPort(), "--ScheduledTasks:Enabled=true", "--ScheduledTasks:IntervalSecs=0"))
+            {
+                var stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                await Assert.That(process.ExitCode).IsNotEqualTo(0);
+                await Assert.That(await stderr).Contains("ScheduledTasks:IntervalSecs");
             }
         }
         finally
@@ -108,14 +122,16 @@ public class DeliveryIntegrationTests
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
-                db.Settings.Where(x => x.Id == 1).ExecuteUpdate(setters => setters
-                    .SetProperty(x => x.ServicePullFromServers, false)
-                    .SetProperty(x => x.ServiceDeployToServers, false)
-                    .SetProperty(x => x.ServiceRunIntervalSecs, 3600));
                 return Task.CompletedTask;
             });
             var port = GetPort();
-            using var process = StartServer(directory, port, "--ScheduledTasks:Enabled=true");
+            using var process = StartServer(
+                directory,
+                port,
+                "--ScheduledTasks:Enabled=true",
+                "--ScheduledTasks:IntervalSecs=3600",
+                "--ScheduledTasks:PullFromServers=false",
+                "--ScheduledTasks:DeployToServers=false");
             var stderr = process.StandardError.ReadToEndAsync();
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

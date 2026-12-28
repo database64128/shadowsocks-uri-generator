@@ -107,12 +107,12 @@ public class IdentityMigrationTests
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(1);
         command.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id=1";
         await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
-        command.CommandText = "SELECT ServiceRunIntervalSecs, ApiServerBaseUrl FROM Settings WHERE Id=1";
+        command.CommandText = "SELECT ApiRequestConcurrency, ApiServerBaseUrl FROM Settings WHERE Id=1";
         await using (var settings = await command.ExecuteReaderAsync())
         {
             await settings.ReadAsync();
-            await Assert.That(settings.GetInt32(0)).IsEqualTo(900);
-            await Assert.That(settings.GetString(1)).IsEqualTo("https://api.example");
+            await Assert.That(settings.GetInt32(0)).IsEqualTo(32);
+            await Assert.That(settings.GetString(1)).IsEqualTo("https://api.example/secret");
         }
         foreach (var column in new[]
         {

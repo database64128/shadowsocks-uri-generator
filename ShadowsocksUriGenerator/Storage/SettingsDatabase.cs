@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ShadowsocksUriGenerator.OnlineConfig;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -19,6 +20,9 @@ public sealed class SettingsDatabase(DbContextOptions<StorageContext> options)
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var settings = await db.Settings.SingleAsync(x => x.Id == 1, cancellationToken);
         update(settings);
+        if (settings.ApiRequestConcurrency <= 0)
+            throw new InvalidOperationException("API request concurrency must be greater than zero.");
+        settings.ApiServerBaseUrl = OOCv1ApiToken.NormalizeBaseUrl(settings.ApiServerBaseUrl);
         await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);

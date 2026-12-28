@@ -105,13 +105,6 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return await db.Groups.AsNoTracking().OrderBy(x => x.Name).Select(x => x.Name).ToArrayAsync(cancellationToken);
     }
 
-    /// <summary>Gets the singleton application settings record.</summary>
-    public async Task<SettingsRecord> GetSettingsAsync(CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        return await db.Settings.AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
-    }
-
     /// <summary>Lists all users with their lifetime usage and membership counts.</summary>
     public async Task<IReadOnlyList<AdminUser>> ListUsersAsync(CancellationToken cancellationToken = default)
     {
@@ -274,8 +267,6 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await db.OutlineKeys.Where(x => x.Name == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        await db.Settings.Where(x => x.Id == 1 && x.OutlineServerGlobalDefaultUser == oldName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.OutlineServerGlobalDefaultUser, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(newName, true);

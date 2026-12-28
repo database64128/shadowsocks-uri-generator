@@ -321,21 +321,6 @@ public sealed class SettingsRecord
     /// <summary>Gets or sets the singleton row ID, which is always 1.</summary>
     public int Id { get; set; }
 
-    /// <summary>Gets or sets the default sort order for user data usage listings.</summary>
-    public SortBy UserDataUsageDefaultSortBy { get; set; } = SortBy.DefaultAscending;
-
-    /// <summary>Gets or sets the default sort order for group data usage listings.</summary>
-    public SortBy GroupDataUsageDefaultSortBy { get; set; } = SortBy.DataUsedDescending;
-
-    /// <summary>Gets or sets whether to apply the default user when associating an Outline server.</summary>
-    public bool OutlineServerApplyDefaultUserOnAssociation { get; set; } = true;
-
-    /// <summary>Gets or sets whether to apply the per-user data limit when associating an Outline server.</summary>
-    public bool OutlineServerApplyDataLimitOnAssociation { get; set; } = true;
-
-    /// <summary>Gets or sets the default user name for Outline access key 0.</summary>
-    public string OutlineServerGlobalDefaultUser { get; set; } = "";
-
     /// <summary>Gets or sets the maximum number of concurrent API requests per group sync.</summary>
     public int ApiRequestConcurrency { get; set; } = 32;
 
@@ -345,20 +330,8 @@ public sealed class SettingsRecord
     /// </summary>
     public int SsmTrafficRetentionDays { get; set; }
 
-    /// <summary>Gets or sets the public base URL of the API server.</summary>
+    /// <summary>Gets or sets the public base URL of the API server, including any reverse-proxy path prefix.</summary>
     public string ApiServerBaseUrl { get; set; } = "";
-
-    /// <summary>Gets or sets the secret path prefix hiding API delivery endpoints.</summary>
-    public string ApiServerSecretPath { get; set; } = "";
-
-    /// <summary>Gets or sets the scheduled pull-and-deploy interval in seconds.</summary>
-    public int ServiceRunIntervalSecs { get; set; } = 900;
-
-    /// <summary>Gets or sets whether the scheduler pulls from group servers.</summary>
-    public bool ServicePullFromServers { get; set; } = true;
-
-    /// <summary>Gets or sets whether the scheduler deploys to group servers.</summary>
-    public bool ServiceDeployToServers { get; set; }
 }
 
 /// <summary>Associates a Telegram user with a local user.</summary>

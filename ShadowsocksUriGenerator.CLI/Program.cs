@@ -473,6 +473,11 @@ var outlineServerDefaultUserOption = new Option<string?>("--default-user")
 {
     Description = "The default user for Outline server's default access key (id: 0).",
 };
+var outlineServerApplyDataLimitOption = new Option<bool>("--apply-data-limit")
+{
+    Description = "Whether to apply the group's per-user data limit when associating with the Outline server.",
+    DefaultValueFactory = _ => true,
+};
 
 var removeCredsOption = new Option<bool>("--remove-creds")
 {
@@ -484,26 +489,6 @@ var csvOutdirOption = new Option<string?>("--csv-outdir")
     Description = "Export as CSV to the specified directory.",
 };
 
-var settingsUserDataUsageDefaultSortByOption = new Option<SortBy?>("--user-data-usage-default-sort-by")
-{
-    Description = "The default sort rule for user data usage report.",
-};
-var settingsGroupDataUsageDefaultSortByOption = new Option<SortBy?>("--group-data-usage-default-sort-by")
-{
-    Description = "The default sort rule for group data usage report.",
-};
-var settingsOutlineServerApplyDefaultUserOnAssociationOption = new Option<bool?>("--outline-server-apply-default-user-on-association")
-{
-    Description = "Whether to apply the global default user when associating with Outline servers.",
-};
-var settingsOutlineServerApplyDataLimitOnAssociationOption = new Option<bool?>("--outline-server-apply-data-limit-on-association")
-{
-    Description = "Whether to apply the group's per-user data limit when associating with Outline servers.",
-};
-var settingsOutlineServerGlobalDefaultUserOption = new Option<string?>("--outline-server-global-default-user")
-{
-    Description = "The global setting for Outline server's default access key's user.",
-};
 var settingsApiRequestConcurrencyOption = new Option<int?>("--api-request-concurrency")
 {
     Description = "The maximum number of concurrent API requests.",
@@ -514,23 +499,7 @@ var settingsSsmTrafficRetentionDaysOption = new Option<int?>("--ssm-traffic-rete
 };
 var settingsApiServerBaseUrlOption = new Option<string?>("--api-server-base-url")
 {
-    Description = "The base URL of the API server. MUST NOT contain a trailing slash.",
-};
-var settingsApiServerSecretPathOption = new Option<string?>("--api-server-secret-path")
-{
-    Description = "The secret path included in generated API URLs. The server does not enforce it; configure a reverse proxy to strip it before forwarding requests.",
-};
-var settingsServiceRunIntervalSecsOption = new Option<int?>("--service-run-interval-secs")
-{
-    Description = "The interval in seconds between each scheduled run of the service.",
-};
-var settingsServicePullFromServersOption = new Option<bool?>("--service-pull-from-servers")
-{
-    Description = "Whether the service should pull from servers for updates of server information, user credentials, and data usage.",
-};
-var settingsServiceDeployToServersOption = new Option<bool?>("--service-deploy-to-servers")
-{
-    Description = "Whether the service should deploy local configurations to servers.",
+    Description = "The public base URL of the API server, including any reverse-proxy path prefix.",
 };
 
 Action<CommandResult> enforceZeroUsernamesArgumentWhenAll = Validators.EnforceZeroUsernamesArgumentWhenAll(usernamesArgumentZeroOrMore, allUsersOption);
@@ -1331,11 +1300,15 @@ onlineConfigGetLinksCommand.SetAction(async (parseResult, cancellationToken) =>
 outlineServerAddCommand.Aliases.Add("a");
 outlineServerAddCommand.Arguments.Add(groupArgument);
 outlineServerAddCommand.Arguments.Add(outlineApiKeyArgument);
+outlineServerAddCommand.Options.Add(outlineServerDefaultUserOption);
+outlineServerAddCommand.Options.Add(outlineServerApplyDataLimitOption);
 outlineServerAddCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
     var apiKey = parseResult.GetValue(outlineApiKeyArgument)!;
-    return await OutlineServerCommand.Add(group, apiKey, await SelectedStore(parseResult, cancellationToken), cancellationToken);
+    var defaultUser = parseResult.GetValue(outlineServerDefaultUserOption);
+    var applyDataLimit = parseResult.GetValue(outlineServerApplyDataLimitOption);
+    return await OutlineServerCommand.Add(group, apiKey, defaultUser, applyDataLimit, await SelectedStore(parseResult, cancellationToken), cancellationToken);
 });
 
 outlineServerGetCommand.Arguments.Add(groupArgument);
@@ -1402,46 +1375,19 @@ settingsGetCommand.SetAction(async (_, cancellationToken) =>
     return SettingsCommand.Print(await new SettingsDatabase(store.Options).GetAsync(cancellationToken));
 });
 
-settingsSetCommand.Options.Add(settingsUserDataUsageDefaultSortByOption);
-settingsSetCommand.Options.Add(settingsGroupDataUsageDefaultSortByOption);
-settingsSetCommand.Options.Add(settingsOutlineServerApplyDefaultUserOnAssociationOption);
-settingsSetCommand.Options.Add(settingsOutlineServerApplyDataLimitOnAssociationOption);
-settingsSetCommand.Options.Add(settingsOutlineServerGlobalDefaultUserOption);
 settingsSetCommand.Options.Add(settingsApiRequestConcurrencyOption);
 settingsSetCommand.Options.Add(settingsSsmTrafficRetentionDaysOption);
 settingsSetCommand.Options.Add(settingsApiServerBaseUrlOption);
-settingsSetCommand.Options.Add(settingsApiServerSecretPathOption);
-settingsSetCommand.Options.Add(settingsServiceRunIntervalSecsOption);
-settingsSetCommand.Options.Add(settingsServicePullFromServersOption);
-settingsSetCommand.Options.Add(settingsServiceDeployToServersOption);
 settingsSetCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
-    var userDataUsageDefaultSortBy = parseResult.GetValue(settingsUserDataUsageDefaultSortByOption);
-    var groupDataUsageDefaultSortBy = parseResult.GetValue(settingsGroupDataUsageDefaultSortByOption);
-    var outlineServerApplyDefaultUserOnAssociation = parseResult.GetValue(settingsOutlineServerApplyDefaultUserOnAssociationOption);
-    var outlineServerApplyDataLimitOnAssociation = parseResult.GetValue(settingsOutlineServerApplyDataLimitOnAssociationOption);
-    var outlineServerGlobalDefaultUser = parseResult.GetValue(settingsOutlineServerGlobalDefaultUserOption);
     var apiRequestConcurrency = parseResult.GetValue(settingsApiRequestConcurrencyOption);
     var ssmTrafficRetentionDays = parseResult.GetValue(settingsSsmTrafficRetentionDaysOption);
     var apiServerBaseUrl = parseResult.GetValue(settingsApiServerBaseUrlOption);
-    var apiServerSecretPath = parseResult.GetValue(settingsApiServerSecretPathOption);
-    var serviceRunIntervalSecs = parseResult.GetValue(settingsServiceRunIntervalSecsOption);
-    var servicePullFromServers = parseResult.GetValue(settingsServicePullFromServersOption);
-    var serviceDeployToServers = parseResult.GetValue(settingsServiceDeployToServersOption);
     return await SettingsCommand.Set(
-        userDataUsageDefaultSortBy,
-        groupDataUsageDefaultSortBy,
-        outlineServerApplyDefaultUserOnAssociation,
-        outlineServerApplyDataLimitOnAssociation,
-        outlineServerGlobalDefaultUser,
         apiRequestConcurrency,
         ssmTrafficRetentionDays,
         apiServerBaseUrl,
-        apiServerSecretPath,
-        serviceRunIntervalSecs,
-        servicePullFromServers,
-        serviceDeployToServers,
         store,
         cancellationToken);
 });

@@ -12,13 +12,15 @@ var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
     : Path.GetFullPath(configuredDatabasePath, contentRoot);
 var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
-StorageDatabase database;
+StorageDatabase? database = null;
 try
 {
+    _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
     database = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
 }
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
 {
+    database?.Dispose();
     Console.Error.WriteLine(ex.Message);
     Environment.ExitCode = 1;
     return;

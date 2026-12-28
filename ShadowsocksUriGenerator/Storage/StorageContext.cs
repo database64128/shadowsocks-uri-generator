@@ -103,6 +103,7 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
 
         modelBuilder.Entity<SettingsRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<SettingsRecord>().Property(x => x.Id).ValueGeneratedNever();
+        modelBuilder.Entity<SettingsRecord>().ToTable(t => t.HasCheckConstraint("CK_Settings_PositiveConcurrency", "ApiRequestConcurrency > 0"));
 
         modelBuilder.Entity<BotAssociationRecord>().HasKey(x => x.TelegramUserId);
         modelBuilder.Entity<BotAssociationRecord>().Property(x => x.TelegramUserId).ValueGeneratedNever();
