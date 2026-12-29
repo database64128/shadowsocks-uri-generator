@@ -235,7 +235,7 @@ public class TrafficDatabaseTests
             await Assert.That(user[0].Counters.DownlinkBytes).IsEqualTo(100L);
             await Assert.That(user[0].Counters.UplinkBytes).IsEqualTo(20L);
 
-            var userUsage = await trafficDb.GetUserUsageAsync(1, "alice", range);
+            var userUsage = await trafficDb.GetUserUsageAsync(1, range);
             await Assert.That(userUsage.Single().Traffic.DownlinkBytes).IsEqualTo(100L);
             await Assert.That(userUsage.Single().Traffic.UplinkBytes).IsEqualTo(20L);
 

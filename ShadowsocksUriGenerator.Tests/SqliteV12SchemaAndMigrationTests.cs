@@ -301,7 +301,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         await admin.AddUsersAsync(["charlie"]);
         var charlie = (await store.FindUserAsync("charlie"))!;
         await Assert.That(charlie.Id).IsEqualTo(2);
-        await Assert.That(await traffic.GetLifetimeUserBytesAsync(charlie.Id, charlie.Name)).IsEqualTo(0L);
+        await Assert.That(await traffic.GetLifetimeUserBytesAsync(charlie.Id)).IsEqualTo(0L);
         var afterDeleteReport = await traffic.GetSsmGroupAsync("alpha", TrafficRange.All);
         await Assert.That(afterDeleteReport!.Users.Single().UserName).IsEqualTo("bobby");
         await Assert.That(afterDeleteReport.Users.Single().UserId).IsNull();

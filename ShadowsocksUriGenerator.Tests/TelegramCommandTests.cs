@@ -503,7 +503,7 @@ public class TelegramCommandTests
         var renamed = await store.FindUserAsync(newUserName);
         await Assert.That(renamed).IsNotNull();
         await Assert.That(renamed!.Id).IsEqualTo(1);
-        await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking().Select(x => x.Name).SingleAsync())).IsEqualTo(newUserName);
+        await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking().Select(x => x.Name).SingleAsync())).IsEqualTo("alice");
     }
 
     private sealed class ReplyHandler : HttpMessageHandler

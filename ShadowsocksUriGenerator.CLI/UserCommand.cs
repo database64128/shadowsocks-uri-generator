@@ -323,7 +323,7 @@ public static class UserCommand
             Console.Error.WriteLine($"Error: user {username} doesn't exist.");
             return 1;
         }
-        var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, user.Name, range, cancellationToken)).ToList();
+        var records = (await new TrafficDatabase(store.Options).GetUserUsageAsync(user.Id, range, cancellationToken)).ToList();
         SortBy sortByInEffect = sortBy ?? SortBy.DefaultAscending;
         records = sortByInEffect switch
         {

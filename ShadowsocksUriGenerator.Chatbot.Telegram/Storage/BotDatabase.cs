@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 
 namespace ShadowsocksUriGenerator.Chatbot.Telegram.Storage;
 
@@ -258,12 +259,12 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         if (group is null)
             return null;
 
-        var customLimits = await db.OutlineKeys.AsNoTracking()
-            .Where(x => x.GroupId == group.Id && x.DataLimit != null)
-            .OrderBy(x => x.Position)
-            .Select(x => new BotCustomLimit(x.Name, x.DataLimit!.Value))
-            .ToArrayAsync(cancellationToken);
-        return new(group.Name, group.DataLimitInBytes, group.PerUserDataLimitInBytes, customLimits);
+        var customLimits = await GroupDatabase.GetCustomDataLimitsAsync(db, group.Id, cancellationToken);
+        return new(
+            group.Name,
+            group.DataLimitInBytes,
+            group.PerUserDataLimitInBytes,
+            [.. customLimits.Select(x => new BotCustomLimit(ReportHelper.FormatUserName(x.UserName, x.UserId), x.DataLimitInBytes))]);
     }
 
     private static async Task<Dictionary<int, string>> GetUserNamesAsync(

@@ -17,21 +17,9 @@ public static class ReportCommand
         var range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
         var groupUsage = await new TrafficDatabase(store.Options).ListGroupUsageAsync(range, cancellationToken);
         var userRecords = await new AdminDatabase(store.Options).ListUsersAsync(cancellationToken);
-        var members = groupUsage.SelectMany(x => x.Members).ToArray();
-        var userUsage = userRecords.Select(user =>
-        {
-            var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
-            var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
-            long outlineBytes = rows.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
-            long lifetime = rows.Aggregate(0L, (sum, row) => sum + row.LifetimeBytesUsed);
-            long remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0L;
-            return new UsageRow(
-                user.Name,
-                traffic.TotalBytes + outlineBytes,
-                traffic.DownlinkBytes,
-                traffic.UplinkBytes,
-                remaining);
-        }).ToList();
+        var userUsage = ReportHelper.SummarizeUsers(groupUsage, userRecords.Select(x => (x.Id, x.Name, x.DataLimitInBytes)))
+            .Select(x => new UsageRow(x.Name, x.Total, x.Downlink, x.Uplink, x.Remaining))
+            .ToList();
         var groups = groupUsage.Select(x => new UsageRow(
             x.Group,
             x.TotalBytes + x.OutlineBytes,

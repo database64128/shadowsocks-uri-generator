@@ -259,7 +259,7 @@ public class ApplicationDatabaseTests
     }
 
     [Test]
-    public async Task UserRenameUpdatesOwnedSsmSamplesAndOutlineKeys()
+    public async Task UserRenameUpdatesUsageNamesButKeepsRemoteNames()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-rename-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -303,7 +303,8 @@ public class ApplicationDatabaseTests
                 .Where(x => x.SampleId == sampleId && x.UserId == alice!.Id)
                 .Select(x => x.UserName).SingleAsync())).IsNull();
             await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking()
-                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alicia");
+                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alice");
+            await Assert.That((await store.FindMembershipAsync("alicia", "group"))!.RemoteUserName).IsEqualTo("alice");
         }
         finally
         {
@@ -312,7 +313,7 @@ public class ApplicationDatabaseTests
     }
 
     [Test]
-    public async Task OwnedUserRenameUpdatesUserAndOutlineKeysAndEnforcesValidation()
+    public async Task OwnedUserRenameKeepsRemoteNamesAndEnforcesValidation()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-owned-rename-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -362,9 +363,11 @@ public class ApplicationDatabaseTests
             await Assert.That(renamed.DeliverySecret).IsEqualTo(alice.DeliverySecret);
             await Assert.That((await owned.ResolveTelegramAsync(1001))!.Name).IsEqualTo("alicia");
             await Assert.That((await owned.ListGroupsAsync(alice.Id)).Single().Id).IsEqualTo(groupId);
-            await Assert.That(await store.FindMembershipAsync("alicia", "group")).IsNotNull();
+            var membership = await store.FindMembershipAsync("alicia", "group");
+            await Assert.That(membership).IsNotNull();
+            await Assert.That(membership!.RemoteUserName).IsEqualTo("alice");
             await Assert.That(await store.ReadAsync(db => db.OutlineKeys.AsNoTracking()
-                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alicia");
+                .Where(x => x.GroupId == groupId).Select(x => x.Name).SingleAsync())).IsEqualTo("alice");
 
             var traffic = await new TrafficDatabase(store.Options).GetSsmGroupAsync("group", TrafficRange.All);
             await Assert.That(traffic!.Users.Single(x => x.UserId == alice.Id).UserName).IsEqualTo("alicia");

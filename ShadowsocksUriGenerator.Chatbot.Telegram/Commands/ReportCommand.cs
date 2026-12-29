@@ -30,16 +30,9 @@ public static class ReportCommand
         var range = TrafficRange.Last30Days(DateTimeOffset.UtcNow);
         var groupRecords = await new TrafficDatabase(context.DatabaseOptions).ListGroupUsageAsync(range, cancellationToken);
         var userRecords = await context.Database.ListUsersAsync(cancellationToken);
-        var members = groupRecords.SelectMany(x => x.Members).ToArray();
-        var byUser = userRecords.Select(user =>
-        {
-            var rows = members.Where(x => string.Equals(x.UserName, user.Name, StringComparison.Ordinal)).ToArray();
-            var traffic = rows.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Traffic));
-            long outlineBytes = rows.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
-            long lifetime = rows.Aggregate(0L, (sum, row) => sum + row.LifetimeBytesUsed);
-            long remaining = user.DataLimitInBytes > lifetime ? user.DataLimitInBytes - lifetime : 0L;
-            return (user.Name, Total: traffic.TotalBytes + outlineBytes, traffic.DownlinkBytes, traffic.UplinkBytes, Remaining: remaining);
-        }).OrderByDescending(x => x.Total).ToArray();
+        var byUser = ReportHelper.SummarizeUsers(groupRecords, userRecords.Select(x => (x.Id, x.Name, x.DataLimitInBytes)))
+            .OrderByDescending(x => x.Total)
+            .ToArray();
 
         long totalBytesUsed = groupRecords.Aggregate(0L, (total, x) => total + x.TotalBytes + x.OutlineBytes);
         long totalBytesRemaining = groupRecords.Where(x => x.DataLimitInBytes != 0L).Aggregate(0L, (total, x) => total + x.BytesRemaining);

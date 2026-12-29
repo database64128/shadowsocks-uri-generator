@@ -121,14 +121,14 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                                MembershipCount = db.Memberships.Count(m => m.UserId == user.Id),
                            })
             .ToArrayAsync(cancellationToken);
-        var usage = await UserUsageByNameAsync(cancellationToken);
+        var usage = await UserUsageByIdAsync(cancellationToken);
         return [.. users.Select(user => new AdminUser(
             user.Id,
             user.Name,
             user.DeliverySecret,
             user.DataLimitInBytes,
             user.PerGroupDataLimitInBytes,
-            usage.GetValueOrDefault(user.Name),
+            usage.GetValueOrDefault(user.Id),
             user.MembershipCount))];
     }
 
@@ -150,14 +150,14 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             .SingleOrDefaultAsync(cancellationToken);
         if (user is null)
             return null;
-        var usage = await UserUsageByNameAsync(cancellationToken);
+        var usage = await UserUsageByIdAsync(cancellationToken);
         return new(
             user.Id,
             user.Name,
             user.DeliverySecret,
             user.DataLimitInBytes,
             user.PerGroupDataLimitInBytes,
-            usage.GetValueOrDefault(user.Name),
+            usage.GetValueOrDefault(user.Id),
             user.MembershipCount);
     }
 
@@ -190,6 +190,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                                  orderby u.Name, g.Name
                                  select new
                                  {
+                                     membership.UserId,
                                      UserName = u.Name,
                                      GroupName = g.Name,
                                      membership.Method,
@@ -200,7 +201,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         var usage = await MembershipUsageAsync(cancellationToken);
         return [.. memberships.Select(x =>
         {
-            var (bytesUsed, bytesRemaining) = usage.GetValueOrDefault((x.GroupName, x.UserName));
+            var (bytesUsed, bytesRemaining) = usage.GetValueOrDefault((x.GroupName, x.UserId));
             return new AdminMembership(x.UserName, x.GroupName, x.Method, x.Password, x.DataLimitInBytes, bytesUsed, bytesRemaining);
         })];
     }
@@ -251,7 +252,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return results;
     }
 
-    /// <summary>Renames a user and updates cached Outline keys.</summary>
+    /// <summary>Renames a user.</summary>
     public async Task<AdminUserMutation> RenameUserAsync(string oldName, string newName, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(newName))
@@ -265,8 +266,6 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             return new(oldName, false, "name already exists");
 
         await db.Users.Where(x => x.Id == user.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        await db.OutlineKeys.Where(x => x.Name == oldName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -543,6 +542,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                                  orderby u.Name, g.Name
                                  select new
                                  {
+                                     membership.UserId,
                                      UserName = u.Name,
                                      GroupName = g.Name,
                                      membership.Method,
@@ -553,7 +553,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         var usage = await MembershipUsageAsync(cancellationToken);
         return [.. memberships.Select(x =>
         {
-            var (bytesUsed, bytesRemaining) = usage.GetValueOrDefault((x.GroupName, x.UserName));
+            var (bytesUsed, bytesRemaining) = usage.GetValueOrDefault((x.GroupName, x.UserId));
             return new AdminMembership(x.UserName, x.GroupName, x.Method, x.Password, x.DataLimitInBytes, bytesUsed, bytesRemaining);
         })];
     }
@@ -568,7 +568,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             .SingleOrDefaultAsync(cancellationToken);
         if (userId is null)
             return [];
-        var usage = await new TrafficDatabase(options).GetUserUsageAsync(userId.Value, userName, TrafficRange.All, cancellationToken);
+        var usage = await new TrafficDatabase(options).GetUserUsageAsync(userId.Value, TrafficRange.All, cancellationToken);
         return [.. usage.Select(x => (x.Group, x.LifetimeBytesUsed, x.BytesRemaining))];
     }
 
@@ -633,7 +633,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        long bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(user.Id, user.Name, cancellationToken);
+        long bytesUsed = await new TrafficDatabase(options).GetLifetimeUserBytesAsync(user.Id, cancellationToken);
         int membershipCount = await db.Memberships.AsNoTracking().CountAsync(x => x.UserId == user.Id, cancellationToken);
         return new(
             new AdminUser(user.Id, user.Name, user.DeliverySecret, user.DataLimitInBytes, user.PerGroupDataLimitInBytes, bytesUsed, membershipCount),
@@ -845,22 +845,26 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         return result;
     }
 
-    private async Task<Dictionary<string, long>> UserUsageByNameAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<int, long>> UserUsageByIdAsync(CancellationToken cancellationToken)
     {
         var groups = await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken);
-        var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        var result = new Dictionary<int, long>();
         foreach (var member in groups.SelectMany(x => x.Members))
-            result[member.UserName] = result.GetValueOrDefault(member.UserName) + member.LifetimeBytesUsed;
+        {
+            if (member.UserId is int userId)
+                result[userId] = result.GetValueOrDefault(userId) + member.LifetimeBytesUsed;
+        }
         return result;
     }
 
-    private async Task<Dictionary<(string Group, string User), (long Used, long Remaining)>> MembershipUsageAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<(string Group, int UserId), (long Used, long Remaining)>> MembershipUsageAsync(CancellationToken cancellationToken)
     {
         var groups = await new TrafficDatabase(options).ListGroupUsageAsync(TrafficRange.All, cancellationToken);
-        var result = new Dictionary<(string, string), (long, long)>();
+        var result = new Dictionary<(string, int), (long, long)>();
         foreach (var group in groups)
             foreach (var member in group.Members)
-                result[(group.Group, member.UserName)] = (member.LifetimeBytesUsed, member.BytesRemaining);
+                if (member.UserId is int userId)
+                    result[(group.Group, userId)] = (member.LifetimeBytesUsed, member.BytesRemaining);
         return result;
     }
 

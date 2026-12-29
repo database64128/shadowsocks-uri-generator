@@ -180,7 +180,8 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
         var (status, hash, _) = await FindAsync(db, token, Registration, cancellationToken);
         if (status != RegistrationTokenStatus.Success)
             return new(status);
-        if (await db.Users.AnyAsync(x => x.Name == username, cancellationToken))
+        if (await db.Users.AnyAsync(x => x.Name == username, cancellationToken)
+            || await MembershipRemoteNames.IsReservedAsync(db, username, null, cancellationToken))
             return new(RegistrationTokenStatus.UsernameTaken);
         if (telegramUserId is long chat && await db.BotAssociations.AnyAsync(x => x.TelegramUserId == chat, cancellationToken))
             return new(RegistrationTokenStatus.ChatAlreadyLinked);

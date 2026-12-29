@@ -201,7 +201,7 @@ public class Pr305ReviewRegressionTests
         await Assert.That(members.Single().BytesUsed).IsEqualTo(300L);
         await Assert.That(members.Single().BytesRemaining).IsEqualTo(700L);
 
-        var userUsage = await new TrafficDatabase(fixture.Store.Options).GetUserUsageAsync(1, "alice", TrafficRange.All);
+        var userUsage = await new TrafficDatabase(fixture.Store.Options).GetUserUsageAsync(1, TrafficRange.All);
         await Assert.That(userUsage.Single().DataLimitInBytes).IsEqualTo(1000L);
         await Assert.That(userUsage.Single().BytesRemaining).IsEqualTo(700L);
     }
@@ -220,7 +220,8 @@ public class Pr305ReviewRegressionTests
         await using var server = await StubServer.StartAsync(async ctx =>
         {
             string entry = $"{ctx.Request.Method} {ctx.Request.Path}";
-            string body = await new StreamReader(ctx.Request.Body).ReadToEndAsync();
+            using var reader = new StreamReader(ctx.Request.Body);
+            string body = await reader.ReadToEndAsync();
             requests.Add(string.IsNullOrEmpty(body) ? entry : $"{entry} {body}");
             ctx.Response.ContentType = "application/json";
             if (entry == "GET /server")
@@ -446,16 +447,20 @@ public class Pr305ReviewRegressionTests
 
         var trafficDb = new TrafficDatabase(fixture.Store.Options);
         await Assert.That((await trafficDb.GetSsmUserAsync(newAlice.Id, TrafficRange.All)).Count).IsEqualTo(0);
-        await Assert.That(await trafficDb.GetLifetimeUserBytesAsync(newAlice.Id, newAlice.Name)).IsEqualTo(0L);
-        var userUsage = await trafficDb.GetUserUsageAsync(newAlice.Id, newAlice.Name, TrafficRange.All);
+        await Assert.That(await trafficDb.GetLifetimeUserBytesAsync(newAlice.Id)).IsEqualTo(0L);
+        var userUsage = await trafficDb.GetUserUsageAsync(newAlice.Id, TrafficRange.All);
         await Assert.That(userUsage.Single().TotalBytes).IsEqualTo(0L);
         await Assert.That(userUsage.Single().LifetimeBytesUsed).IsEqualTo(0L);
 
         var groupUsage = (await trafficDb.ListGroupUsageAsync(TrafficRange.All)).Single();
         await Assert.That(groupUsage.TotalBytes).IsEqualTo(600L);
-        var memberRow = groupUsage.Members.Single(x => x.UserName == "alice");
+        var memberRow = groupUsage.Members.Single(x => x.UserId == newAlice.Id);
         await Assert.That(memberRow.TotalBytes).IsEqualTo(0L);
         await Assert.That(memberRow.LifetimeBytesUsed).IsEqualTo(0L);
+        // The deleted user's usage stays visible under the same name, but in a row of its own.
+        var unlinkedRow = groupUsage.Members.Single(x => x.UserId is null);
+        await Assert.That(unlinkedRow.UserName).IsEqualTo("alice");
+        await Assert.That(unlinkedRow.TotalBytes).IsEqualTo(600L);
 
         var members = await new GroupDatabase(fixture.Store.Options).ListMembersAsync("alpha");
         await Assert.That(members.Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(0L);

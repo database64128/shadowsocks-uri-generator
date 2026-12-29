@@ -429,6 +429,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                                  {
                                      membership.UserId,
                                      UserName = user.Name,
+                                     membership.RemoteUserName,
                                      user.PerGroupDataLimitInBytes,
                                      membership.Method,
                                      membership.Password,
@@ -456,7 +457,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             long ssmBytes = ssm?.Users
                 .Where(x => x.UserId == membership.UserId)
                 .Aggregate(0L, (sum, x) => sum + x.Counters.TotalBytes) ?? 0L;
-            long outlineBytes = outlineByName.GetValueOrDefault(membership.UserName);
+            long outlineBytes = outlineByName.GetValueOrDefault(membership.RemoteUserName);
             long used = ssmBytes + outlineBytes;
             long limit = membership.DataLimitInBytes > 0
                 ? membership.DataLimitInBytes
@@ -729,30 +730,49 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         return new(GroupCredentialBatchStatus.Success, userResults);
     }
 
-    /// <summary>Gets custom per-user data limits configured on memberships or Outline keys in a group.</summary>
-    public async Task<IReadOnlyList<(string UserName, long DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Gets custom data limits configured on members or Outline keys in a group. Members come first. Limits on keys
+    /// that belong to no member follow with a <see langword="null"/> user ID, even when a member has the same name.
+    /// </summary>
+    public async Task<IReadOnlyList<(string UserName, int? UserId, long DataLimitInBytes)>> GetCustomDataLimitsAsync(string group, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         int? groupId = await GroupIds.ResolveAsync(db, group, cancellationToken);
-        if (groupId is null)
-            return [];
-        var membershipLimits = await (from membership in db.Memberships.AsNoTracking()
-                                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
-                                      where membership.GroupId == groupId && membership.DataLimitInBytes != 0L
-                                      orderby user.Name
-                                      select new { UserName = user.Name, membership.DataLimitInBytes })
+        return groupId is null ? [] : await GetCustomDataLimitsAsync(db, groupId.Value, cancellationToken);
+    }
+
+    /// <inheritdoc cref="GetCustomDataLimitsAsync(string, CancellationToken)"/>
+    public static async Task<IReadOnlyList<(string UserName, int? UserId, long DataLimitInBytes)>> GetCustomDataLimitsAsync(
+        StorageContext db,
+        int groupId,
+        CancellationToken cancellationToken = default)
+    {
+        var members = await (from membership in db.Memberships.AsNoTracking()
+                             join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
+                             where membership.GroupId == groupId
+                             orderby user.Name
+                             select new { user.Id, user.Name, membership.RemoteUserName, membership.DataLimitInBytes })
             .ToArrayAsync(cancellationToken);
-        var byUser = new SortedDictionary<string, long>(StringComparer.Ordinal);
-        foreach (var item in membershipLimits)
-            byUser[item.UserName] = item.DataLimitInBytes;
-        var outlineLimits = await db.OutlineKeys.AsNoTracking()
+        var keyLimits = await db.OutlineKeys.AsNoTracking()
             .Where(x => x.GroupId == groupId && x.DataLimit != null && x.DataLimit != 0L)
             .OrderBy(x => x.Position)
             .Select(x => new { x.Name, Limit = x.DataLimit!.Value })
             .ToArrayAsync(cancellationToken);
-        foreach (var item in outlineLimits)
-            byUser.TryAdd(item.Name, item.Limit);
-        return [.. byUser.Select(x => (x.Key, x.Value))];
+        var limitByKeyName = new SortedDictionary<string, long>(StringComparer.Ordinal);
+        foreach (var key in keyLimits)
+            limitByKeyName.TryAdd(key.Name, key.Limit);
+
+        var result = new List<(string UserName, int? UserId, long DataLimitInBytes)>();
+        foreach (var member in members)
+        {
+            limitByKeyName.Remove(member.RemoteUserName, out long keyLimit);
+            long limit = member.DataLimitInBytes != 0L ? member.DataLimitInBytes : keyLimit;
+            if (limit != 0L)
+                result.Add((member.Name, member.Id, limit));
+        }
+        foreach (var (name, limit) in limitByKeyName)
+            result.Add((name, null, limit));
+        return result;
     }
 
     /// <summary>Gets aggregated data usage for a group and its members, or <see langword="null"/> if the group does not exist.</summary>

@@ -57,8 +57,19 @@ public static class MembershipRemoteNames
         StorageContext db,
         int groupId,
         CancellationToken cancellationToken = default) =>
+        LoadGroupAsync(db, groupId, null, cancellationToken);
+
+    /// <summary>
+    /// Loads the remote names to avoid when the Outline key <paramref name="claimedKeyId"/> is being assigned to the
+    /// new member. That key's own cached name stays available.
+    /// </summary>
+    internal static Task<HashSet<string>> LoadGroupAsync(
+        StorageContext db,
+        int groupId,
+        string? claimedKeyId,
+        CancellationToken cancellationToken) =>
         db.Memberships.Where(x => x.GroupId == groupId).Select(x => x.RemoteUserName)
-            .Union(db.OutlineKeys.Where(x => x.GroupId == groupId).Select(x => x.Name))
+            .Union(db.OutlineKeys.Where(x => x.GroupId == groupId && x.Id != claimedKeyId).Select(x => x.Name))
             .ToHashSetAsync(StringComparer.Ordinal, cancellationToken);
 
     /// <summary>Loads the remote names a local enrollment must avoid in each of the given groups.</summary>
@@ -78,4 +89,19 @@ public static class MembershipRemoteNames
         }
         return result;
     }
+
+    /// <summary>
+    /// Returns whether a self-service name is reserved: it is another user's remote name, or the name of a cached
+    /// Outline key that is not the user's own. Pass <see langword="null"/> for a user who is still registering.
+    /// </summary>
+    internal static async Task<bool> IsReservedAsync(
+        StorageContext db,
+        string name,
+        int? userId,
+        CancellationToken cancellationToken = default) =>
+        await db.Memberships.AnyAsync(x => x.RemoteUserName == name && x.UserId != userId, cancellationToken)
+        || await db.OutlineKeys.AnyAsync(
+            key => key.Name == name
+                && !db.Memberships.Any(x => x.GroupId == key.GroupId && x.RemoteUserName == name && x.UserId == userId),
+            cancellationToken);
 }

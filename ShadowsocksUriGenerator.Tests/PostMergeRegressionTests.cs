@@ -375,7 +375,7 @@ public class PostMergeRegressionTests
     }
 
     [Test]
-    public async Task OwnedRenameUserScopesOutlineKeysToMemberGroupsAndAdminUpdatesGlobalDefaultUser()
+    public async Task OwnedRenameUserRejectsReservedKeyNamesAndKeepsRemoteNames()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -414,16 +414,18 @@ public class PostMergeRegressionTests
         // Self-service rename must reject colliding with an existing cached Outline key name.
         await Assert.That(await ownedDb.RenameUserAsync(malloryId, "reserved-outline-key")).IsEqualTo(OwnedResourceResult.Conflict);
 
-        // Self-service rename updates OutlineKeys only in groups where the user is a member.
+        // Self-service rename preserves cached Outline key names and immutable RemoteUserName.
         await Assert.That(await ownedDb.RenameUserAsync(malloryId, "mallory-renamed")).IsEqualTo(OwnedResourceResult.Success);
-        var (vipName, ownName) = await store.ReadAsync(async db =>
+        var (vipName, ownName, remoteUserName) = await store.ReadAsync(async db =>
         {
             var vipKey = await db.OutlineKeys.SingleAsync(x => x.GroupId == vipGroupId && x.Id == "2");
             var ownKey = await db.OutlineKeys.SingleAsync(x => x.GroupId == malloryGroupId && x.Id == "1");
-            return (vipKey.Name, ownKey.Name);
+            var membership = await db.Memberships.SingleAsync(x => x.UserId == malloryId && x.GroupId == malloryGroupId);
+            return (vipKey.Name, ownKey.Name, membership.RemoteUserName);
         });
         await Assert.That(vipName).IsEqualTo("mallory");
-        await Assert.That(ownName).IsEqualTo("mallory-renamed");
+        await Assert.That(ownName).IsEqualTo("mallory");
+        await Assert.That(remoteUserName).IsEqualTo("mallory");
 
         var adminRename = await new AdminDatabase(store.Options).RenameUserAsync("alice", "alicia");
         await Assert.That(adminRename.Changed).IsTrue();
@@ -467,7 +469,7 @@ public class PostMergeRegressionTests
         });
 
         // User has zero current memberships, yet has historical SSMv1 usage tied to UserId.
-        var usage = await new TrafficDatabase(store.Options).GetUserUsageAsync(aliceId, "alice", TrafficRange.All);
+        var usage = await new TrafficDatabase(store.Options).GetUserUsageAsync(aliceId, TrafficRange.All);
         await Assert.That(usage.Count).IsEqualTo(1);
         await Assert.That(usage[0].Group).IsEqualTo("former-group");
         await Assert.That(usage[0].TotalBytes).IsEqualTo(10000L);

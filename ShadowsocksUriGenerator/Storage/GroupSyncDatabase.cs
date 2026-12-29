@@ -3,6 +3,7 @@ using ShadowsocksUriGenerator.Outline;
 using ShadowsocksUriGenerator.Protocols;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.SSMv1;
+using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 
@@ -107,6 +108,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
     };
     private static readonly HttpClient s_ssmAdminHttpClient = SSMv1EndpointPolicy.CreateAdminHttpClient();
     private static readonly HttpClient s_ssmOwnedHttpClient = SSMv1EndpointPolicy.CreateOwnedHttpClient();
+    private static readonly TimeSpan s_rollbackTimeout = TimeSpan.FromSeconds(10);
 
     private async Task<GroupSyncReport> SyncTargetsAsync(IReadOnlyList<GroupRecord> groups, bool pull, CancellationToken cancellationToken)
     {
@@ -169,8 +171,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         GroupRecord? existingGroup;
+        (string RemoteName, int? PendingUserId)? resolvedDefaultUser = null;
         await using (var readDb = new StorageContext(options))
+        {
             existingGroup = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
+            if (existingGroup is not null && applyDefaultUser && !string.IsNullOrEmpty(defaultUser))
+                resolvedDefaultUser = await ResolveOutlineDefaultUserAsync(readDb, existingGroup.Id, defaultUser, cancellationToken);
+        }
         if (existingGroup is null)
             return new(OutlineAssociationStatus.GroupNotFound);
 
@@ -205,12 +212,12 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             using var api = CreateOutlineClient(httpClient, probeGroup);
             data = await FetchOutlineAsync(probeGroup, api, cancellationToken);
             bool mutated = false;
-            if (applyDefaultUser && !string.IsNullOrEmpty(defaultUser))
+            if (resolvedDefaultUser is { } targetDefaultUser)
             {
                 var adminKey = data.AccessKeys.FirstOrDefault(x => x.Id == "0");
-                if (adminKey is not null && !string.Equals(adminKey.Name, defaultUser, StringComparison.Ordinal))
+                if (adminKey is not null && !string.Equals(adminKey.Name, targetDefaultUser.RemoteName, StringComparison.Ordinal))
                 {
-                    using var response = await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken);
+                    using var response = await api.SetAccessKeyNameAsync("0", targetDefaultUser.RemoteName, cancellationToken);
                     await EnsureSuccessAsync(probeGroup.Name, response, cancellationToken);
                     mutated = true;
                 }
@@ -245,7 +252,12 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             return new(OutlineAssociationStatus.GroupNotFound);
         group.OutlineApiUrl = key.ApiUrl.OriginalString;
         group.OutlineCertSha256 = key.CertSha256;
-        await ApplyOutlinePullAsync(db, group, data, cancellationToken);
+        await ApplyOutlinePullAsync(
+            db,
+            group,
+            data,
+            resolvedDefaultUser is { PendingUserId: int pendingId, RemoteName: var remoteName } ? (pendingId, remoteName) : null,
+            cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -259,9 +271,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var group = await db.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.OutlineApiUrl != null && x.Name == groupName, cancellationToken);
         if (group is null)
             return null;
-        var defaultUser = await db.OutlineKeys.AsNoTracking()
+        var keyZeroName = await db.OutlineKeys.AsNoTracking()
             .Where(x => x.GroupId == group.Id && x.Id == "0")
             .Select(x => x.Name)
+            .SingleOrDefaultAsync(cancellationToken);
+        var defaultUserName = await db.Memberships.AsNoTracking()
+            .Where(x => x.GroupId == group.Id && x.RemoteUserName == keyZeroName)
+            .Join(db.Users, membership => membership.UserId, user => user.Id, (_, user) => user.Name)
             .SingleOrDefaultAsync(cancellationToken);
         var apiKey = new OutlineApiKey(new Uri(group.OutlineApiUrl!), group.OutlineCertSha256);
         var info = new OutlineServerInfo
@@ -275,7 +291,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             PortForNewAccessKeys = group.OutlinePortForNewAccessKeys,
             HostnameForAccessKeys = group.OutlineHostnameForAccessKeys ?? "",
         };
-        return new(JsonSerializer.Serialize(apiKey, OutlineJsonSerializerContext.Default.OutlineApiKey), info, defaultUser);
+        return new(JsonSerializer.Serialize(apiKey, OutlineJsonSerializerContext.Default.OutlineApiKey), info, defaultUserName ?? keyZeroName);
     }
 
     /// <summary>Updates settings on a group's associated Outline server and refreshes the cached state.</summary>
@@ -289,8 +305,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         CancellationToken cancellationToken = default)
     {
         GroupRecord? group;
+        (string RemoteName, int? PendingUserId)? resolvedDefaultUser = null;
         await using (var readDb = new StorageContext(options))
+        {
             group = await readDb.Groups.AsNoTracking().SingleOrDefaultAsync(x => x.Name == groupName, cancellationToken);
+            if (group?.OutlineApiUrl is not null && !string.IsNullOrEmpty(defaultUser))
+                resolvedDefaultUser = await ResolveOutlineDefaultUserAsync(readDb, group.Id, defaultUser, cancellationToken);
+        }
         if (group?.OutlineApiUrl is null)
             return null;
         var httpClient = s_httpClient;
@@ -317,9 +338,9 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 using var response = await api.SetServerMetricsAsync(enabled, cancellationToken);
                 await EnsureSuccessAsync(group.Name, response, cancellationToken);
             }
-            if (!string.IsNullOrEmpty(defaultUser))
+            if (resolvedDefaultUser is { } targetDefaultUser)
             {
-                using var response = await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken);
+                using var response = await api.SetAccessKeyNameAsync("0", targetDefaultUser.RemoteName, cancellationToken);
                 await EnsureSuccessAsync(group.Name, response, cancellationToken);
             }
             data = await FetchOutlineAsync(group, api, cancellationToken);
@@ -330,7 +351,12 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken);
         if (writeGroup is null || !string.Equals(writeGroup.OutlineApiUrl, group.OutlineApiUrl, StringComparison.Ordinal))
             return data.Info;
-        await ApplyOutlinePullAsync(db, writeGroup, data, cancellationToken);
+        await ApplyOutlinePullAsync(
+            db,
+            writeGroup,
+            data,
+            resolvedDefaultUser is { PendingUserId: int pendingId, RemoteName: var remoteName } ? (pendingId, remoteName) : null,
+            cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -438,81 +464,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     userPerGroupLimits = await LoadUserPerGroupLimitsAsync(readDb, memberships, cancellationToken);
                 }
 
-                using var api = CreateOutlineClient(httpClient, group);
-                var existingKeys = (await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys ?? [];
-                var targetSet = usernames.Count == 0
-                    ? null
-                    : usernames.ToHashSet(StringComparer.Ordinal);
-                var keysToDelete = existingKeys
-                    .Where(x => x.Id != "0" && (targetSet is null || targetSet.Contains(x.Name)))
-                    .ToArray();
-                foreach (var key in keysToDelete)
-                {
-                    using var deleteResponse = await api.DeleteAccessKeyAsync(key.Id, cancellationToken);
-                    await EnsureSuccessAsync(group.Name, deleteResponse, cancellationToken);
-                }
-
-                var adminKeyName = existingKeys.FirstOrDefault(x => x.Id == "0")?.Name;
-                var rotatedCredentials = new List<MembershipCredential>();
-                foreach (var membership in memberships)
-                {
-                    if (targetSet is not null && !targetSet.Contains(membership.UserName))
-                        continue;
-                    if (string.Equals(adminKeyName, membership.UserName, StringComparison.Ordinal))
-                        continue;
-                    using var response = await api.CreateAccessKeyAsync(cancellationToken);
-                    await EnsureSuccessAsync(group.Name, response, cancellationToken);
-                    var created = await response.Content.ReadFromJsonAsync(OutlineJsonSerializerContext.Default.OutlineAccessKey, cancellationToken)
-                        ?? throw new GroupApiRequestException(group.Name, "Deserialized access key is null", null);
-                    using (var nameResponse = await api.SetAccessKeyNameAsync(created.Id, membership.UserName, cancellationToken))
-                        await EnsureSuccessAsync(group.Name, nameResponse, cancellationToken);
-                    long limit = membership.DataLimitInBytes > 0L
-                        ? membership.DataLimitInBytes
-                        : userPerGroupLimits.GetValueOrDefault(membership.UserId);
-                    if (limit > 0L)
-                    {
-                        using var limitResponse = await api.SetAccessKeyDataLimitAsync(created.Id, limit, cancellationToken);
-                        await EnsureSuccessAsync(group.Name, limitResponse, cancellationToken);
-                    }
-                    rotatedCredentials.Add(new(membership.UserId, created.Method, created.Password));
-                }
-
-                var refreshedKeys = (await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys ?? [];
-                var keyRecords = refreshedKeys.Select((key, index) => new OutlineKeyRecord
-                {
-                    GroupId = group.Id,
-                    Position = index,
-                    Id = key.Id,
-                    Name = key.Name,
-                    Password = key.Password,
-                    Port = key.Port,
-                    Method = key.Method,
-                    DataLimit = key.DataLimit?.Bytes,
-                    AccessUrl = key.AccessUrl,
-                }).ToArray();
-
-                await using var groupDb = new StorageContext(options);
-                await using var transaction = await groupDb.Database.BeginTransactionAsync(cancellationToken);
-                var writeGroup = await groupDb.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken);
-                if (writeGroup is null || !string.Equals(writeGroup.OutlineApiUrl, group.OutlineApiUrl, StringComparison.Ordinal))
-                    continue;
-                await groupDb.OutlineKeys.Where(x => x.GroupId == writeGroup.Id).ExecuteDeleteAsync(cancellationToken);
-                groupDb.OutlineKeys.AddRange(keyRecords);
-                var currentMemberships = await groupDb.Memberships
-                    .Where(x => x.GroupId == writeGroup.Id)
-                    .ToDictionaryAsync(x => x.UserId, cancellationToken);
-                foreach (var credential in rotatedCredentials)
-                {
-                    if (currentMemberships.TryGetValue(credential.UserId, out var membership))
-                    {
-                        membership.Method = credential.Method;
-                        membership.Password = credential.Password;
-                    }
-                }
-                writeGroup.HasOutlineAccessKeys = true;
-                await BumpRevisionAsync(groupDb, cancellationToken);
-                await groupDb.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                var progress = new OutlineKeyProgress();
+                Exception? rotationError = null;
+                await CaptureVoidAsync(
+                    RotateOutlineKeysAsync(group, memberships, userPerGroupLimits, usernames, progress, httpClient, cancellationToken),
+                    error => rotationError = error);
+                await SaveRemoteChangesAsync(group, progress, []);
+                if (rotationError is not null)
+                    ExceptionDispatchInfo.Capture(rotationError).Throw();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -568,7 +527,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 bool applied = false;
                 if (outline is not null && string.Equals(writeGroup.OutlineApiUrl, group.OutlineApiUrl, StringComparison.Ordinal))
                 {
-                    await ApplyOutlinePullAsync(db, writeGroup, outline, cancellationToken);
+                    await ApplyOutlinePullAsync(db, writeGroup, outline, null, cancellationToken);
                     applied = true;
                 }
                 if (ssm is not null && string.Equals(writeGroup.SsmBaseUri, group.SsmBaseUri, StringComparison.Ordinal))
@@ -603,61 +562,36 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             userPerGroupLimits = await LoadUserPerGroupLimitsAsync(readDb, memberships, cancellationToken);
         }
 
-        Task<OutlineDeployData>? outlineTask = group.OutlineApiUrl is null
+        var outlineProgress = new OutlineKeyProgress();
+        List<MembershipCredential> ssmCredentials = [];
+        Task? outlineTask = group.OutlineApiUrl is null
             ? null
-            : FetchOutlineDeployAsync(group, memberships, userPerGroupLimits, httpClient, cancellationToken);
-        Task<SsmDeployData>? ssmTask = group.SsmBaseUri is null
+            : FetchOutlineDeployAsync(group, memberships, userPerGroupLimits, outlineProgress, httpClient, cancellationToken);
+        Task? ssmTask = group.SsmBaseUri is null
             ? null
-            : FetchSsmDeployAsync(group, memberships, cancellationToken);
+            : FetchSsmDeployAsync(group, memberships, ssmCredentials, cancellationToken);
         if (outlineTask is null && ssmTask is null)
             return;
 
-        OutlineDeployData? outline = null;
-        SsmDeployData? ssm = null;
         Exception? outlineError = null;
         Exception? ssmError = null;
 
         if (outlineTask is not null && ssmTask is not null)
         {
             await Task.WhenAll(
-                CaptureAsync(outlineTask, value => outline = value, error => outlineError = error),
-                CaptureAsync(ssmTask, value => ssm = value, error => ssmError = error));
+                CaptureVoidAsync(outlineTask, error => outlineError = error),
+                CaptureVoidAsync(ssmTask, error => ssmError = error));
         }
         else if (outlineTask is not null)
         {
-            outline = await outlineTask;
+            await CaptureVoidAsync(outlineTask, error => outlineError = error);
         }
         else if (ssmTask is not null)
         {
-            ssm = await ssmTask;
+            await CaptureVoidAsync(ssmTask, error => ssmError = error);
         }
 
-        if (outline is not null || ssm is not null)
-        {
-            await using var db = new StorageContext(options);
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, cancellationToken);
-            if (writeGroup is not null)
-            {
-                bool applied = false;
-                if (outline is not null && string.Equals(writeGroup.OutlineApiUrl, group.OutlineApiUrl, StringComparison.Ordinal))
-                {
-                    await ApplyOutlineDeployAsync(db, writeGroup, outline, cancellationToken);
-                    applied = true;
-                }
-                if (ssm is not null && string.Equals(writeGroup.SsmBaseUri, group.SsmBaseUri, StringComparison.Ordinal))
-                {
-                    await ApplySsmDeployAsync(db, writeGroup, ssm, cancellationToken);
-                    applied = true;
-                }
-                if (applied)
-                {
-                    await BumpRevisionAsync(db, cancellationToken);
-                    await db.SaveChangesAsync(cancellationToken);
-                    await transaction.CommitAsync(cancellationToken);
-                }
-            }
-        }
+        await SaveRemoteChangesAsync(group, outlineProgress, ssmCredentials);
 
         if (outlineError is not null && ssmError is not null)
             throw new AggregateException(outlineError, ssmError);
@@ -667,11 +601,69 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             ExceptionDispatchInfo.Capture(ssmError).Throw();
     }
 
+    /// <summary>
+    /// Stores the remote changes that already took effect, including after a failed or canceled operation. The
+    /// caller's cancellation is ignored on purpose: a password that exists only on the server would be lost.
+    /// </summary>
+    private async Task SaveRemoteChangesAsync(GroupRecord group, OutlineKeyProgress outline, IReadOnlyList<MembershipCredential> ssmCredentials)
+    {
+        if (outline.Keys is null && ssmCredentials.Count == 0)
+            return;
+
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
+        var writeGroup = await db.Groups.SingleOrDefaultAsync(x => x.Id == group.Id, CancellationToken.None);
+        if (writeGroup is null)
+            return;
+        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, CancellationToken.None);
+        bool applied = false;
+        if (outline.Keys is { } keys && string.Equals(writeGroup.OutlineApiUrl, group.OutlineApiUrl, StringComparison.Ordinal))
+        {
+            await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(CancellationToken.None);
+            db.OutlineKeys.AddRange(ToOutlineKeyRecords(group.Id, keys));
+            writeGroup.HasOutlineAccessKeys = true;
+            ApplyCredentials(memberships, outline.Credentials);
+            applied = true;
+        }
+        if (ssmCredentials.Count > 0 && string.Equals(writeGroup.SsmBaseUri, group.SsmBaseUri, StringComparison.Ordinal))
+        {
+            ApplyCredentials(memberships, ssmCredentials);
+            applied = true;
+        }
+        if (!applied)
+            return;
+        await BumpRevisionAsync(db, CancellationToken.None);
+        await db.SaveChangesAsync(CancellationToken.None);
+        await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    private static void ApplyCredentials(Dictionary<int, MembershipRecord> memberships, IReadOnlyList<MembershipCredential> credentials)
+    {
+        foreach (var credential in credentials)
+            if (memberships.TryGetValue(credential.UserId, out var membership))
+            {
+                membership.Method = credential.Method;
+                membership.Password = credential.Password;
+            }
+    }
+
     private static async Task CaptureAsync<T>(Task<T> task, Action<T> onSuccess, Action<Exception> onError)
     {
         try
         {
             onSuccess(await task);
+        }
+        catch (Exception ex)
+        {
+            onError(ex);
+        }
+    }
+
+    private static async Task CaptureVoidAsync(Task task, Action<Exception> onError)
+    {
+        try
+        {
+            await task;
         }
         catch (Exception ex)
         {
@@ -687,7 +679,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
                where membership.GroupId == groupId
                orderby user.Name
-               select new MemberSnapshot(membership.UserId, user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
+               select new MemberSnapshot(
+                   membership.UserId,
+                   user.Name,
+                   membership.RemoteUserName,
+                   membership.Method,
+                   membership.Password,
+                   membership.DataLimitInBytes))
             .ToArrayAsync(cancellationToken);
 
     private static async Task<Dictionary<int, long>> LoadUserPerGroupLimitsAsync(
@@ -720,7 +718,36 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(info, accessKeys, usage);
     }
 
-    private static async Task ApplyOutlinePullAsync(StorageContext db, GroupRecord group, OutlinePullData data, CancellationToken cancellationToken)
+    private static async Task<(string RemoteName, int? PendingUserId)> ResolveOutlineDefaultUserAsync(
+        StorageContext db,
+        int groupId,
+        string defaultUser,
+        CancellationToken cancellationToken)
+    {
+        var user = await db.Users.AsNoTracking()
+            .Where(x => x.Name == defaultUser)
+            .Select(x => new { x.Id, x.Name })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
+            return (defaultUser, null);
+
+        var existingRemoteName = await db.Memberships.AsNoTracking()
+            .Where(x => x.GroupId == groupId && x.UserId == user.Id)
+            .Select(x => x.RemoteUserName)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (existingRemoteName is not null)
+            return (existingRemoteName, null);
+
+        var usedRemoteNames = await MembershipRemoteNames.LoadGroupAsync(db, groupId, claimedKeyId: "0", cancellationToken);
+        return (MembershipRemoteNames.Allocate(user.Name, user.Id, usedRemoteNames), user.Id);
+    }
+
+    private static async Task ApplyOutlinePullAsync(
+        StorageContext db,
+        GroupRecord group,
+        OutlinePullData data,
+        (int UserId, string RemoteName)? defaultUserEnrollment,
+        CancellationToken cancellationToken)
     {
         var info = data.Info;
         group.HasOutlineServerInfo = true;
@@ -737,145 +764,121 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
 
         await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
         await db.OutlineUsage.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
+        db.OutlineKeys.AddRange(ToOutlineKeyRecords(group.Id, data.AccessKeys));
         if (data.Usage is not null)
         {
             foreach (var (keyId, bytes) in data.Usage.BytesTransferredByUserId)
                 db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = group.Id, KeyId = keyId, Bytes = bytes });
         }
 
-        var keyNames = data.AccessKeys
+        var membershipsByUserId = await db.Memberships
+            .Where(x => x.GroupId == group.Id)
+            .ToDictionaryAsync(x => x.UserId, cancellationToken);
+        var membershipsByRemoteName = membershipsByUserId.Values
+            .ToDictionary(x => x.RemoteUserName, StringComparer.Ordinal);
+        var usedRemoteNames = membershipsByRemoteName.Keys.ToHashSet(StringComparer.Ordinal);
+
+        // Enroll the default user only when the server confirms that key "0" now carries the allocated name.
+        if (defaultUserEnrollment is { } pending
+            && data.AccessKeys.Any(x => x.Id == "0" && string.Equals(x.Name, pending.RemoteName, StringComparison.Ordinal))
+            && !membershipsByUserId.ContainsKey(pending.UserId)
+            && !membershipsByRemoteName.ContainsKey(pending.RemoteName)
+            && await db.Users.AsNoTracking().AnyAsync(x => x.Id == pending.UserId, cancellationToken))
+        {
+            var enrolled = MembershipRemoteNames.Create(pending.UserId, group.Id, pending.RemoteName, usedRemoteNames);
+            db.Memberships.Add(enrolled);
+            membershipsByUserId.Add(pending.UserId, enrolled);
+            membershipsByRemoteName.Add(enrolled.RemoteUserName, enrolled);
+        }
+
+        var unmatchedKeyNames = data.AccessKeys
             .Select(x => x.Name)
-            .Where(x => !string.IsNullOrEmpty(x))
+            .Where(x => !string.IsNullOrEmpty(x) && !membershipsByRemoteName.ContainsKey(x))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var knownUsers = keyNames.Length == 0
+        var candidateUsersByName = unmatchedKeyNames.Length == 0
             ? new Dictionary<string, (int Id, long PerGroupDataLimitInBytes)>(StringComparer.Ordinal)
             : await db.Users.AsNoTracking()
-                .Where(x => keyNames.Contains(x.Name))
+                .Where(x => unmatchedKeyNames.Contains(x.Name))
                 .ToDictionaryAsync(x => x.Name, x => (x.Id, x.PerGroupDataLimitInBytes), StringComparer.Ordinal, cancellationToken);
-        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
-        var usedRemoteNames = memberships.Values.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
-        for (int i = 0; i < data.AccessKeys.Count; i++)
-        {
-            var key = data.AccessKeys[i];
-            db.OutlineKeys.Add(new OutlineKeyRecord
-            {
-                GroupId = group.Id,
-                Position = i,
-                Id = key.Id,
-                Name = key.Name,
-                Password = key.Password,
-                Port = key.Port,
-                Method = key.Method,
-                DataLimit = key.DataLimit?.Bytes,
-                AccessUrl = key.AccessUrl,
-            });
 
-            if (knownUsers.TryGetValue(key.Name, out var userInfo))
+        int[] existingMemberUserIds = [.. membershipsByUserId.Keys];
+        var memberPerGroupLimits = existingMemberUserIds.Length == 0
+            ? new Dictionary<int, long>()
+            : await db.Users.AsNoTracking()
+                .Where(x => existingMemberUserIds.Contains(x.Id) && x.PerGroupDataLimitInBytes != 0L)
+                .ToDictionaryAsync(x => x.Id, x => x.PerGroupDataLimitInBytes, cancellationToken);
+
+        foreach (var key in data.AccessKeys)
+        {
+            if (string.IsNullOrEmpty(key.Name))
+                continue;
+
+            MembershipRecord? targetMembership = null;
+            long userPerGroupLimit = 0L;
+            if (membershipsByRemoteName.TryGetValue(key.Name, out var existingMembership))
             {
-                if (!memberships.TryGetValue(userInfo.Id, out var membership))
-                {
-                    membership = MembershipRemoteNames.Create(userInfo.Id, group.Id, key.Name, usedRemoteNames);
-                    db.Memberships.Add(membership);
-                    memberships.Add(userInfo.Id, membership);
-                }
-                membership.Method = key.Method;
-                membership.Password = key.Password;
+                targetMembership = existingMembership;
+                userPerGroupLimit = memberPerGroupLimits.GetValueOrDefault(existingMembership.UserId);
+            }
+            else if (candidateUsersByName.TryGetValue(key.Name, out var userInfo)
+                && !membershipsByUserId.ContainsKey(userInfo.Id))
+            {
+                targetMembership = MembershipRemoteNames.Create(userInfo.Id, group.Id, key.Name, usedRemoteNames);
+                db.Memberships.Add(targetMembership);
+                membershipsByUserId.Add(userInfo.Id, targetMembership);
+                membershipsByRemoteName.Add(targetMembership.RemoteUserName, targetMembership);
+                if (userInfo.PerGroupDataLimitInBytes != 0L)
+                    memberPerGroupLimits[userInfo.Id] = userInfo.PerGroupDataLimitInBytes;
+                userPerGroupLimit = userInfo.PerGroupDataLimitInBytes;
+            }
+
+            if (targetMembership is not null)
+            {
+                targetMembership.Method = key.Method;
+                targetMembership.Password = key.Password;
                 if (key.DataLimit is OutlineDataLimit limit)
                 {
                     // Avoid freezing a user's default per-group limit into an explicit membership override.
-                    if (membership.DataLimitInBytes != 0L || limit.Bytes != userInfo.PerGroupDataLimitInBytes)
-                        membership.DataLimitInBytes = limit.Bytes;
+                    if (targetMembership.DataLimitInBytes != 0L || limit.Bytes != userPerGroupLimit)
+                        targetMembership.DataLimitInBytes = limit.Bytes;
                 }
             }
         }
     }
 
-    private static async Task<OutlineDeployData> FetchOutlineDeployAsync(
+    private static async Task FetchOutlineDeployAsync(
         GroupRecord group,
         MemberSnapshot[] memberships,
         IReadOnlyDictionary<int, long> userPerGroupLimits,
+        OutlineKeyProgress progress,
         HttpClient httpClient,
         CancellationToken cancellationToken)
     {
         using var api = CreateOutlineClient(httpClient, group);
         var accessKeys = (await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys ?? [];
-        var memberNames = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
+        progress.Keys = [.. accessKeys];
 
-        foreach (var key in accessKeys.Where(x => x.Id != "0" && !memberNames.Contains(x.Name)))
-        {
-            using var deleteResponse = await api.DeleteAccessKeyAsync(key.Id, cancellationToken);
-            await EnsureSuccessAsync(group.Name, deleteResponse, cancellationToken);
-        }
+        var accessKeysByName = accessKeys.ToLookup(x => x.Name, StringComparer.Ordinal);
+        var memberKeys = new Dictionary<int, OutlineAccessKey>(memberships.Length);
+        foreach (var membership in memberships)
+            if (SelectMemberKey(accessKeysByName[membership.RemoteUserName], membership.Password) is { } memberKey)
+                memberKeys.Add(membership.UserId, memberKey);
 
-        var resultKeys = new List<OutlineKeyRecord>(memberships.Length + 1);
-        var credentials = new List<MembershipCredential>(memberships.Length);
-        int position = 0;
-        var adminKey = accessKeys.FirstOrDefault(x => x.Id == "0");
-        bool adminKeyIncluded = false;
+        var retainedKeyIds = memberKeys.Values.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in accessKeys.Where(x => x.Id != "0" && !retainedKeyIds.Contains(x.Id)))
+            await DeleteAccessKeyAsync(api, group, key.Id, progress.Keys, cancellationToken);
+
         foreach (var membership in memberships)
         {
-            var key = accessKeys.FirstOrDefault(x => string.Equals(x.Name, membership.UserName, StringComparison.Ordinal));
-            if (key is null)
-            {
-                using var response = await api.CreateAccessKeyAsync(cancellationToken);
-                await EnsureSuccessAsync(group.Name, response, cancellationToken);
-                key = await response.Content.ReadFromJsonAsync(OutlineJsonSerializerContext.Default.OutlineAccessKey, cancellationToken)
-                    ?? throw new GroupApiRequestException(group.Name, "Deserialized access key is null", null);
-                using (var nameResponse = await api.SetAccessKeyNameAsync(key.Id, membership.UserName, cancellationToken))
-                    await EnsureSuccessAsync(group.Name, nameResponse, cancellationToken);
-                key.Name = membership.UserName;
-            }
-            else if (key.Id == "0")
-            {
-                adminKeyIncluded = true;
-            }
-            long limit = membership.DataLimitInBytes > 0L
-                ? membership.DataLimitInBytes
-                : userPerGroupLimits.GetValueOrDefault(membership.UserId);
-            if (limit > 0L)
-            {
-                using var limitResponse = await api.SetAccessKeyDataLimitAsync(key.Id, limit, cancellationToken);
-                await EnsureSuccessAsync(group.Name, limitResponse, cancellationToken);
-                key.DataLimit = new(limit);
-            }
-            else if (key.DataLimit is not null)
-            {
-                using var deleteLimitResponse = await api.DeleteAccessKeyDataLimitAsync(key.Id, cancellationToken);
-                await EnsureSuccessAsync(group.Name, deleteLimitResponse, cancellationToken);
-                key.DataLimit = null;
-            }
-            resultKeys.Add(new OutlineKeyRecord
-            {
-                GroupId = group.Id,
-                Position = position++,
-                Id = key.Id,
-                Name = key.Name,
-                Password = key.Password,
-                Port = key.Port,
-                Method = key.Method,
-                DataLimit = key.DataLimit?.Bytes,
-                AccessUrl = key.AccessUrl,
-            });
-            credentials.Add(new(membership.UserId, key.Method, key.Password));
+            long limit = GetKeyDataLimit(membership, userPerGroupLimits);
+            if (memberKeys.TryGetValue(membership.UserId, out var key))
+                await ApplyKeyDataLimitAsync(api, group, key, limit, cancellationToken);
+            else
+                key = await CreateMemberKeyAsync(api, group, membership.RemoteUserName, limit, progress.Keys, cancellationToken);
+            progress.Credentials.Add(new(membership.UserId, key.Method, key.Password));
         }
-        if (adminKey is not null && !adminKeyIncluded)
-        {
-            resultKeys.Insert(0, new OutlineKeyRecord
-            {
-                GroupId = group.Id,
-                Position = 0,
-                Id = adminKey.Id,
-                Name = adminKey.Name,
-                Password = adminKey.Password,
-                Port = adminKey.Port,
-                Method = adminKey.Method,
-                DataLimit = adminKey.DataLimit?.Bytes,
-                AccessUrl = adminKey.AccessUrl,
-            });
-            for (int i = 0; i < resultKeys.Count; i++)
-                resultKeys[i].Position = i;
-        }
+
         if (group.PerUserDataLimitInBytes > 0L)
         {
             using var setLimitResponse = await api.SetDataLimitAsync(group.PerUserDataLimitInBytes, cancellationToken);
@@ -886,22 +889,156 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             using var deleteLimitResponse = await api.DeleteDataLimitAsync(cancellationToken);
             await EnsureSuccessAsync(group.Name, deleteLimitResponse, cancellationToken);
         }
-        return new(resultKeys, credentials);
     }
 
-    private static async Task ApplyOutlineDeployAsync(StorageContext db, GroupRecord group, OutlineDeployData data, CancellationToken cancellationToken)
+    private static async Task RotateOutlineKeysAsync(
+        GroupRecord group,
+        MemberSnapshot[] memberships,
+        IReadOnlyDictionary<int, long> userPerGroupLimits,
+        IReadOnlyList<string> usernames,
+        OutlineKeyProgress progress,
+        HttpClient httpClient,
+        CancellationToken cancellationToken)
     {
-        await db.OutlineKeys.Where(x => x.GroupId == group.Id).ExecuteDeleteAsync(cancellationToken);
-        db.OutlineKeys.AddRange(data.Keys);
-        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
-        foreach (var credential in data.Credentials)
-            if (memberships.TryGetValue(credential.UserId, out var membership))
-            {
-                membership.Method = credential.Method;
-                membership.Password = credential.Password;
-            }
-        group.HasOutlineAccessKeys = true;
+        using var api = CreateOutlineClient(httpClient, group);
+        var existingKeys = (await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys ?? [];
+        progress.Keys = [.. existingKeys];
+        if (usernames.Count == 0)
+        {
+            var remoteNames = memberships.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
+            foreach (var orphanKey in existingKeys.Where(x => x.Id != "0" && !remoteNames.Contains(x.Name)))
+                await DeleteAccessKeyAsync(api, group, orphanKey.Id, progress.Keys, cancellationToken);
+        }
+
+        var targetSet = usernames.ToHashSet(StringComparer.Ordinal);
+        var adminKeyName = existingKeys.FirstOrDefault(x => x.Id == "0")?.Name;
+        foreach (var membership in memberships)
+        {
+            if (usernames.Count > 0 && !targetSet.Contains(membership.UserName))
+                continue;
+            if (string.Equals(adminKeyName, membership.RemoteUserName, StringComparison.Ordinal))
+                continue;
+
+            long limit = GetKeyDataLimit(membership, userPerGroupLimits);
+            var created = await CreateMemberKeyAsync(api, group, membership.RemoteUserName, limit, progress.Keys, cancellationToken);
+            progress.Credentials.Add(new(membership.UserId, created.Method, created.Password));
+            foreach (var previousKey in existingKeys.Where(x => string.Equals(x.Name, membership.RemoteUserName, StringComparison.Ordinal)))
+                await DeleteAccessKeyAsync(api, group, previousKey.Id, progress.Keys, cancellationToken);
+        }
+
+        if ((await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys is { } refreshedKeys)
+            progress.Keys = [.. refreshedKeys];
     }
+
+    /// <summary>
+    /// Picks the key a member keeps when several carry the same name. The key whose password the member already uses
+    /// wins, so a leftover duplicate never replaces a freshly rotated key. Otherwise key "0" is preferred, because a
+    /// deploy cannot delete it.
+    /// </summary>
+    private static OutlineAccessKey? SelectMemberKey(IEnumerable<OutlineAccessKey> candidates, string password) =>
+        candidates.OrderByDescending(x => string.Equals(x.Password, password, StringComparison.Ordinal))
+            .ThenByDescending(x => x.Id == "0")
+            .FirstOrDefault();
+
+    private static long GetKeyDataLimit(MemberSnapshot membership, IReadOnlyDictionary<int, long> userPerGroupLimits) =>
+        membership.DataLimitInBytes > 0L
+            ? membership.DataLimitInBytes
+            : userPerGroupLimits.GetValueOrDefault(membership.UserId);
+
+    /// <summary>
+    /// Creates, names, and limits an access key, and adds it to <paramref name="serverKeys"/> only when every step
+    /// succeeded. Otherwise the key is deleted again, and stays listed only if the server did not confirm that.
+    /// </summary>
+    private static async Task<OutlineAccessKey> CreateMemberKeyAsync(
+        OutlineApiClient api,
+        GroupRecord group,
+        string name,
+        long dataLimitInBytes,
+        List<OutlineAccessKey> serverKeys,
+        CancellationToken cancellationToken)
+    {
+        using var response = await api.CreateAccessKeyAsync(cancellationToken);
+        await EnsureSuccessAsync(group.Name, response, cancellationToken);
+        var key = await response.Content.ReadFromJsonAsync(OutlineJsonSerializerContext.Default.OutlineAccessKey, cancellationToken)
+            ?? throw new GroupApiRequestException(group.Name, "Deserialized access key is null", null);
+        try
+        {
+            using (var nameResponse = await api.SetAccessKeyNameAsync(key.Id, name, cancellationToken))
+                await EnsureSuccessAsync(group.Name, nameResponse, cancellationToken);
+            key.Name = name;
+            await ApplyKeyDataLimitAsync(api, group, key, dataLimitInBytes, cancellationToken);
+        }
+        catch
+        {
+            if (!await TryRollBackAccessKeyAsync(api, key.Id))
+                serverKeys.Add(key);
+            throw;
+        }
+        serverKeys.Add(key);
+        return key;
+    }
+
+    private static async Task ApplyKeyDataLimitAsync(
+        OutlineApiClient api,
+        GroupRecord group,
+        OutlineAccessKey key,
+        long dataLimitInBytes,
+        CancellationToken cancellationToken)
+    {
+        if (dataLimitInBytes > 0L)
+        {
+            using var response = await api.SetAccessKeyDataLimitAsync(key.Id, dataLimitInBytes, cancellationToken);
+            await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            key.DataLimit = new(dataLimitInBytes);
+        }
+        else if (key.DataLimit is not null)
+        {
+            using var response = await api.DeleteAccessKeyDataLimitAsync(key.Id, cancellationToken);
+            await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            key.DataLimit = null;
+        }
+    }
+
+    private static async Task DeleteAccessKeyAsync(
+        OutlineApiClient api,
+        GroupRecord group,
+        string keyId,
+        List<OutlineAccessKey> serverKeys,
+        CancellationToken cancellationToken)
+    {
+        using var response = await api.DeleteAccessKeyAsync(keyId, cancellationToken);
+        await EnsureSuccessAsync(group.Name, response, cancellationToken);
+        serverKeys.RemoveAll(x => x.Id == keyId);
+    }
+
+    /// <summary>Deletes a half-configured key even when the caller canceled, and returns whether the server confirmed it.</summary>
+    private static async Task<bool> TryRollBackAccessKeyAsync(OutlineApiClient api, string keyId)
+    {
+        using var timeout = new CancellationTokenSource(s_rollbackTimeout);
+        try
+        {
+            using var response = await api.DeleteAccessKeyAsync(keyId, timeout.Token);
+            return response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static OutlineKeyRecord[] ToOutlineKeyRecords(int groupId, IReadOnlyList<OutlineAccessKey> keys) =>
+        [.. keys.Select((key, index) => new OutlineKeyRecord
+        {
+            GroupId = groupId,
+            Position = index,
+            Id = key.Id,
+            Name = key.Name,
+            Password = key.Password,
+            Port = key.Port,
+            Method = key.Method,
+            DataLimit = key.DataLimit?.Bytes,
+            AccessUrl = key.AccessUrl,
+        })];
 
     /// <summary>
     /// Exempt base URIs (set through the CLI or configured before the policy) keep plain HTTP,
@@ -941,31 +1078,43 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             group.SsmApiVersion = info.ApiVersion;
         }
 
-        var serverNames = data.Users.Select(x => x.Username)
-            .Concat(data.Stats?.Users.Select(x => x.Username) ?? [])
+        var membershipsByUserId = await db.Memberships
+            .Where(x => x.GroupId == group.Id)
+            .ToDictionaryAsync(x => x.UserId, cancellationToken);
+        var membershipsByRemoteName = membershipsByUserId.Values
+            .ToDictionary(x => x.RemoteUserName, StringComparer.Ordinal);
+        var usedRemoteNames = membershipsByRemoteName.Keys.ToHashSet(StringComparer.Ordinal);
+
+        var unmatchedServerNames = data.Users.Select(x => x.Username)
+            .Where(x => !string.IsNullOrEmpty(x) && !membershipsByRemoteName.ContainsKey(x))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var knownUsers = await db.Users.AsNoTracking()
-            .Where(x => serverNames.Contains(x.Name))
-            .ToDictionaryAsync(x => x.Name, x => x.Id, cancellationToken);
-        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
-        var usedRemoteNames = memberships.Values.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
-        foreach (var user in data.Users)
+        var candidateUsersByName = unmatchedServerNames.Length == 0
+            ? new Dictionary<string, int>(StringComparer.Ordinal)
+            : await db.Users.AsNoTracking()
+                .Where(x => unmatchedServerNames.Contains(x.Name))
+                .ToDictionaryAsync(x => x.Name, x => x.Id, StringComparer.Ordinal, cancellationToken);
+
+        foreach (var remoteUser in data.Users)
         {
-            if (!knownUsers.TryGetValue(user.Username, out int userId))
+            if (string.IsNullOrEmpty(remoteUser.Username))
                 continue;
-            if (!memberships.TryGetValue(userId, out var membership))
+            if (!membershipsByRemoteName.TryGetValue(remoteUser.Username, out var membership))
             {
-                membership = MembershipRemoteNames.Create(userId, group.Id, user.Username, usedRemoteNames);
+                if (!candidateUsersByName.TryGetValue(remoteUser.Username, out int userId)
+                    || membershipsByUserId.ContainsKey(userId))
+                    continue;
+                membership = MembershipRemoteNames.Create(userId, group.Id, remoteUser.Username, usedRemoteNames);
                 db.Memberships.Add(membership);
-                memberships.Add(userId, membership);
+                membershipsByUserId.Add(userId, membership);
+                membershipsByRemoteName.Add(membership.RemoteUserName, membership);
             }
             membership.Method = !string.IsNullOrEmpty(group.SsmServerMethod)
                 ? group.SsmServerMethod
                 : !string.IsNullOrEmpty(membership.Method)
                     ? membership.Method
                     : ShadowsocksMethods.DefaultSsmv1ServerMethod;
-            membership.Password = user.UserPSK;
+            membership.Password = remoteUser.UserPSK;
         }
 
         if (data.Stats is not { } stats)
@@ -986,11 +1135,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             UdpSessions = stats.UdpSessions,
             Users = [.. stats.Users.Select(userStats =>
             {
-                int? knownUserId = knownUsers.TryGetValue(userStats.Username, out int userId) ? userId : null;
+                // A name that only appears in the stats may belong to a removed member, so it stays unlinked
+                // even when an unrelated local user has the same name.
+                int? memberUserId = membershipsByRemoteName.GetValueOrDefault(userStats.Username)?.UserId;
                 return new SsmUserTrafficSampleRecord
                 {
-                    UserId = knownUserId,
-                    UserName = knownUserId is null ? userStats.Username : null,
+                    UserId = memberUserId,
+                    UserName = memberUserId is null ? userStats.Username : null,
                     DownlinkPackets = userStats.DownlinkPackets,
                     DownlinkBytes = userStats.DownlinkBytes,
                     UplinkPackets = userStats.UplinkPackets,
@@ -1003,19 +1154,19 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         db.SsmTrafficSamples.Add(sample);
     }
 
-    private static async Task<SsmDeployData> FetchSsmDeployAsync(
+    private static async Task FetchSsmDeployAsync(
         GroupRecord group,
         MemberSnapshot[] memberships,
+        List<MembershipCredential> credentials,
         CancellationToken cancellationToken)
     {
         var api = CreateSsmClient(group);
         var serverUsers = (await api.ListUsersAsync(cancellationToken))?.Users ?? [];
-        var memberNames = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
-        foreach (var serverUser in serverUsers.Where(x => !memberNames.Contains(x.Username)))
+        var remoteNames = memberships.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
+        foreach (var serverUser in serverUsers.Where(x => !remoteNames.Contains(x.Username)))
             await api.DeleteUserAsync(serverUser.Username, cancellationToken);
 
         var serverPasswordByName = serverUsers.ToDictionary(x => x.Username, x => x.UserPSK, StringComparer.Ordinal);
-        var credentials = new List<MembershipCredential>(memberships.Length);
         foreach (var membership in memberships)
         {
             string method = !string.IsNullOrEmpty(membership.Method)
@@ -1024,29 +1175,17 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     ? group.SsmServerMethod
                     : ShadowsocksMethods.DefaultSsmv1ServerMethod;
             string password = string.IsNullOrEmpty(membership.Password) ? GeneratePassword(method) : membership.Password;
-            if (serverPasswordByName.TryGetValue(membership.UserName, out string? serverPassword))
+            if (serverPasswordByName.TryGetValue(membership.RemoteUserName, out string? serverPassword))
             {
                 if (serverPassword != password)
-                    await api.UpdateUserAsync(membership.UserName, password, cancellationToken);
+                    await api.UpdateUserAsync(membership.RemoteUserName, password, cancellationToken);
             }
             else
             {
-                await api.AddUserAsync(new SSMv1UserInfo { Username = membership.UserName, UserPSK = password }, cancellationToken);
+                await api.AddUserAsync(new SSMv1UserInfo { Username = membership.RemoteUserName, UserPSK = password }, cancellationToken);
             }
             credentials.Add(new(membership.UserId, method, password));
         }
-        return new(credentials);
-    }
-
-    private static async Task ApplySsmDeployAsync(StorageContext db, GroupRecord group, SsmDeployData data, CancellationToken cancellationToken)
-    {
-        var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
-        foreach (var credential in data.Credentials)
-            if (memberships.TryGetValue(credential.UserId, out var membership))
-            {
-                membership.Method = credential.Method;
-                membership.Password = credential.Password;
-            }
     }
 
     private async Task<(OwnedResourceResult Resolution, IReadOnlyList<GroupRecord> Groups)> ResolveGroupsAsync(int userId, IReadOnlyList<string>? requestedGroups, CancellationToken cancellationToken)
@@ -1110,9 +1249,15 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         IReadOnlyList<OutlineAccessKey> AccessKeys,
         OutlineDataUsage? Usage);
 
-    private sealed record OutlineDeployData(
-        IReadOnlyList<OutlineKeyRecord> Keys,
-        IReadOnlyList<MembershipCredential> Credentials);
+    /// <summary>Tracks what an Outline deploy or rotation has confirmed on the server so far.</summary>
+    private sealed class OutlineKeyProgress
+    {
+        /// <summary>Gets or sets the keys on the server, or <see langword="null"/> until they have been listed.</summary>
+        public List<OutlineAccessKey>? Keys { get; set; }
+
+        /// <summary>Gets the credentials of members whose key is completely set up.</summary>
+        public List<MembershipCredential> Credentials { get; } = [];
+    }
 
     private sealed record SsmPullData(
         SSMv1ServerInfo? Info,
@@ -1120,9 +1265,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         SSMv1Stats? Stats,
         DateTimeOffset CollectedAt);
 
-    private sealed record SsmDeployData(IReadOnlyList<MembershipCredential> Credentials);
-
-    private sealed record MemberSnapshot(int UserId, string UserName, string Method, string Password, long DataLimitInBytes);
+    private sealed record MemberSnapshot(int UserId, string UserName, string RemoteUserName, string Method, string Password, long DataLimitInBytes);
 
     private sealed record MembershipCredential(int UserId, string Method, string Password);
 

@@ -37,7 +37,7 @@ internal static class TrafficCommand
             return 0;
 
         var rows = ssm.Users.Select(user => (
-            user.UserName,
+            UserName: ReportHelper.FormatUserName(user.UserName, user.UserId),
             Total: Bytes(user.Counters.TotalBytes),
             Download: Bytes(user.Counters.DownlinkBytes),
             Upload: Bytes(user.Counters.UplinkBytes),
@@ -116,7 +116,7 @@ internal static class TrafficCommand
         }
         var trafficDb = new TrafficDatabase(store.Options);
         var ssm = await trafficDb.GetSsmUserAsync(user.Id, range, cancellationToken);
-        var usage = await trafficDb.GetUserUsageAsync(user.Id, user.Name, range, cancellationToken);
+        var usage = await trafficDb.GetUserUsageAsync(user.Id, range, cancellationToken);
         var total = ssm.Aggregate(TrafficCounters.Zero, (sum, row) => sum.Add(row.Counters));
         long outlineBytes = usage.Aggregate(0L, (sum, row) => sum + row.OutlineBytes);
 

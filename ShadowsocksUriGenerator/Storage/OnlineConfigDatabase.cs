@@ -63,7 +63,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         if (users.Length != 1)
             return new(OnlineConfigLookupStatus.UserNotFound);
         var userRow = users[0];
-        long bytesUsed = await TrafficDatabase.GetLifetimeUserBytesAsync(db, userRow.Id, userRow.Name, cancellationToken);
+        long bytesUsed = await TrafficDatabase.GetLifetimeUserBytesAsync(db, userRow.Id, cancellationToken);
         var onlineConfigUser = new OnlineConfigUser(
             userRow.Id,
             bytesUsed,

@@ -69,25 +69,20 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         return removed != 0 ? TelegramAssociationResult.Success : TelegramAssociationResult.NotLinked;
     }
 
-    /// <summary>Renames the specified user and updates cached Outline keys.</summary>
+    /// <summary>Renames the specified user. A user may return to a name their own memberships still use remotely.</summary>
     public async Task<OwnedResourceResult> RenameUserAsync(int userId, string newName, CancellationToken cancellationToken = default)
     {
         if (!ResourceNames.IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
-        if (user is null)
+        if (!await db.Users.AnyAsync(x => x.Id == userId, cancellationToken))
             return OwnedResourceResult.UserNotFound;
         if (await db.Users.AnyAsync(x => x.Name == newName, cancellationToken)
-            || await db.OutlineKeys.AnyAsync(x => x.Name == newName, cancellationToken))
+            || await MembershipRemoteNames.IsReservedAsync(db, newName, userId, cancellationToken))
             return OwnedResourceResult.Conflict;
 
         await db.Users.Where(x => x.Id == userId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
-        var allowedGroupIds = db.Memberships.Where(x => x.UserId == userId).Select(x => x.GroupId)
-            .Concat(db.Groups.Where(x => x.OwnerUserId == userId).Select(x => x.Id));
-        await db.OutlineKeys.Where(x => x.Name == user.Name && allowedGroupIds.Contains(x.GroupId))
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, newName), cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -260,7 +255,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                          equals new { membership.UserId, membership.GroupId } into memberships
                      from membership in memberships.DefaultIfEmpty()
                      orderby user.Name
-                     select new MemberRow(user.Name, membership == null ? null : membership.Method,
+                     select new MemberRow(user.Id, user.Name, membership == null ? null : membership.Method,
                          membership == null ? null : membership.Password,
                          membership == null ? 0L : membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken)
@@ -268,15 +263,17 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
                      join user in db.Users.AsNoTracking() on membership.UserId equals user.Id
                      where membership.GroupId == groupId
                      orderby user.Name
-                     select new MemberRow(user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
+                     select new MemberRow(user.Id, user.Name, membership.Method, membership.Password, membership.DataLimitInBytes))
                 .ToArrayAsync(cancellationToken);
 
         var groupUsage = await TrafficDatabase.GetGroupUsageAsync(db, groupId, TrafficRange.All, cancellationToken);
-        var usageByName = groupUsage?.Members.ToDictionary(x => x.UserName, StringComparer.Ordinal)
-            ?? [with(StringComparer.Ordinal)];
+        var usageByUserId = groupUsage?.Members
+            .Where(x => x.UserId is not null)
+            .ToDictionary(x => x.UserId!.Value)
+            ?? [];
         var result = new OwnedGroupDetails(group.Name, group.IsPublic, [.. rows.Select(x =>
         {
-            var usage = usageByName.GetValueOrDefault(x.UserName);
+            var usage = usageByUserId.GetValueOrDefault(x.UserId);
             return new OwnedMemberInfo(
                 x.UserName,
                 !string.IsNullOrEmpty(x.Method) && !string.IsNullOrEmpty(x.Password),
@@ -1123,6 +1120,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 
     private sealed record MemberRow(
+        int UserId,
         string UserName,
         string? Method,
         string? Password,

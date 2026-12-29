@@ -30,7 +30,7 @@ public static class DataCommands
 
         var trafficDb = new TrafficDatabase(context.DatabaseOptions);
         var ssm = await trafficDb.GetSsmUserAsync(target.Id, range, cancellationToken);
-        var groups = await trafficDb.GetUserUsageAsync(target.Id, target.Name, range, cancellationToken);
+        var groups = await trafficDb.GetUserUsageAsync(target.Id, range, cancellationToken);
         var visibleGroups = target.Id != user.Id && !context.Config.UsersCanSeeAllGroups
             ? (await context.Database.ListVisibleGroupsAsync(user, allGroups: false, cancellationToken))
                 .Select(x => x.Name)
@@ -221,7 +221,7 @@ public static class DataCommands
             return await context.ReplyAsync(builder.ToString(), cancellationToken);
 
         var rows = visibleUsers.Select(record => (
-            Name: ChatHelper.EscapeMarkdownV2CodeBlock(record.UserName),
+            Name: ChatHelper.EscapeMarkdownV2CodeBlock(ReportHelper.FormatUserName(record.UserName, record.UserId)),
             Total: FormatBytes(record.Counters.TotalBytes),
             Download: FormatBytes(record.Counters.DownlinkBytes),
             Upload: FormatBytes(record.Counters.UplinkBytes))).ToArray();

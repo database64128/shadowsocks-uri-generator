@@ -35,7 +35,7 @@ public class ReviewRegressionTests
     // SSMv1 pull
 
     [Test]
-    public async Task SsmPullPersistsUnlinkedStatsForUnknownOrStatsOnlyUsers()
+    public async Task SsmPullLinksStatsOnlyToConfirmedMembers()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-reg-ssm-fk-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -71,9 +71,8 @@ public class ReviewRegressionTests
             var userSamples = await store.ReadAsync(db => db.SsmUserTrafficSamples.AsNoTracking().ToArrayAsync());
             await Assert.That(userSamples.Length).IsEqualTo(3);
             await Assert.That(userSamples.Single(x => x.UserId == 1).UserName).IsNull();
-            await Assert.That(userSamples.Single(x => x.UserId == 2).UserName).IsNull();
-            var unlinked = userSamples.Single(x => x.UserId is null);
-            await Assert.That(unlinked.UserName).IsEqualTo("deleted-user");
+            // Bob is a local user, but the server does not list him as a user of this group.
+            await Assert.That(userSamples.Where(x => x.UserId is null).Select(x => x.UserName!)).IsEquivalentTo(["bob", "deleted-user"]);
         }
         finally
         {
@@ -339,8 +338,8 @@ public class ReviewRegressionTests
         var traffic = new TrafficDatabase(fixture.Store.Options);
 
         await Assert.That((await groups.ListMembersAsync("team")).Single(x => x.UserName == "alice").BytesUsed).IsEqualTo(500L);
-        await Assert.That(await traffic.GetLifetimeUserBytesAsync(1, "alice")).IsEqualTo(500L);
-        await Assert.That((await traffic.GetUserUsageAsync(1, "alice", TrafficRange.All)).Single().OutlineBytes).IsEqualTo(500L);
+        await Assert.That(await traffic.GetLifetimeUserBytesAsync(1)).IsEqualTo(500L);
+        await Assert.That((await traffic.GetUserUsageAsync(1, TrafficRange.All)).Single().OutlineBytes).IsEqualTo(500L);
         await Assert.That((await traffic.ListGroupUsageAsync(TrafficRange.All)).Single().Members.Single(x => x.UserName == "alice").OutlineBytes).IsEqualTo(500L);
     }
 

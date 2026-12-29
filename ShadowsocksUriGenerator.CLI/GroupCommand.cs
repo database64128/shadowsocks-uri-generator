@@ -465,7 +465,7 @@ public static class GroupCommand
         if (records.Count == 0)
             return 0;
         var rows = records.Select(record => (
-            record.UserName,
+            UserName: ReportHelper.FormatUserName(record.UserName, record.UserId),
             Total: InteractionHelper.HumanReadableDataString1024(record.CombinedBytes),
             Download: InteractionHelper.HumanReadableDataString1024(record.Traffic.DownlinkBytes),
             Upload: InteractionHelper.HumanReadableDataString1024(record.Traffic.UplinkBytes),
@@ -520,7 +520,7 @@ public static class GroupCommand
         if (customLimits.Count == 0)
             return 0;
         var rows = customLimits.Select(x => (
-            x.UserName,
+            UserName: ReportHelper.FormatUserName(x.UserName, x.UserId),
             Limit: InteractionHelper.HumanReadableDataString1024(x.DataLimitInBytes))).ToArray();
         int[] widths = [
             ConsoleHelper.MeasureTableColumn("User", rows.Select(x => x.UserName)),
