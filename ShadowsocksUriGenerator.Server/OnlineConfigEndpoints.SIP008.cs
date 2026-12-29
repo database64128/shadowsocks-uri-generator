@@ -53,7 +53,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// <response code="404">The delivery secret was not found.</response>
     public async Task<IResult> GetSIP008(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool sortByName = false, CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "SIP008", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;

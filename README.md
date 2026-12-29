@@ -292,9 +292,11 @@ The `add` command accepts uppercase or lowercase hexadecimal. Backups and export
 hashes must remain protected.
 
 Protect tokens, database backups, proxy logs and telemetry; never put bearer
-tokens in URLs or logs. Server audit logs record mutation results, resource IDs
-(numeric group IDs and node UUIDs), the client/peer IP address, and a hash of
-the user ID; protect those logs as potentially sensitive operational data.
+tokens in URLs or logs. Server audit and request logs record non-secret request
+paths (redacting secret path segments on delivery routes), the acting user name
+and numeric user ID, the client/peer IP address, status codes, and mutation
+results without logging passwords, tokens, or delivery secrets; protect those
+logs as operational data.
 
 Example `appsettings.json` for a reverse proxy:
 

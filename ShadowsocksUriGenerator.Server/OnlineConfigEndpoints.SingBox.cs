@@ -95,7 +95,7 @@ internal sealed partial class OnlineConfigEndpoints
         [FromQuery] bool sortByName = false,
         CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "sing-box", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;

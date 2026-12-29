@@ -101,11 +101,6 @@ app.Use(async (context, next) =>
 app.Use(async (context, next) =>
 {
     var started = Stopwatch.GetTimestamp();
-    var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
-    if (route is null)
-        route = "<unmatched>";
-    else if (enableBotWebhook && string.Equals(route, botWebhookOptions.RoutePattern, StringComparison.OrdinalIgnoreCase))
-        route = "<telegram-webhook>";
     var status = StatusCodes.Status500InternalServerError;
     try
     {
@@ -115,7 +110,24 @@ app.Use(async (context, next) =>
     finally
     {
         if (app.Logger.IsEnabled(LogLevel.Information))
-            app.Logger.LogInformation("HTTP {Method} {Route} returned {StatusCode} in {ElapsedMs} ms.", context.Request.Method, route, status, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        {
+            var safePath = RequestLogContext.FormatSafePath(context, enableBotWebhook, botWebhookOptions.RoutePattern);
+            var actor = RequestLogContext.GetActor(context);
+            var remote = context.Connection.RemoteIpAddress;
+            var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (actor is not null)
+            {
+                app.Logger.LogInformation(
+                    "HTTP {Method} {Path} by {Username} (user ID {UserId}) from {RemoteAddress} returned {StatusCode} in {ElapsedMs} ms.",
+                    context.Request.Method, safePath, actor.UserName, actor.UserId, remote, status, elapsedMs);
+            }
+            else
+            {
+                app.Logger.LogInformation(
+                    "HTTP {Method} {Path} from {RemoteAddress} returned {StatusCode} in {ElapsedMs} ms.",
+                    context.Request.Method, safePath, remote, status, elapsedMs);
+            }
+        }
     }
 });
 app.UseMiddleware<DatabaseBusyMiddleware>();
@@ -126,7 +138,7 @@ app.MapGet("/sip008/{id}", onlineConfig.GetSIP008).WithTags("SIP008").Produces<S
 app.MapGet("/shadowsocks-go/clients/{id}", onlineConfig.GetShadowsocksGo).WithTags("ShadowsocksGoClientConfig").Produces<ShadowsocksGoConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 app.MapGet("/sing-box/outbounds/{id}", onlineConfig.GetSingBox).WithTags("SingBoxOutboundConfig").Produces<SingBoxConfig>().Produces<string>(400, "text/plain").Produces<string>(404, "text/plain").Produces(503);
 
-var registration = new RegistrationEndpoints(sqliteStore.Options, managementCredentials);
+var registration = new RegistrationEndpoints(sqliteStore.Options, managementCredentials, app.Services.GetRequiredService<ILogger<RegistrationEndpoints>>());
 app.MapPost("/registration/v1/users", registration.Register).WithTags("Registration")
     .WithSummary("Register a user with a single-use registration token")
     .WithDescription("Requires HTTPS. The response contains a newly generated management token shown only once.")

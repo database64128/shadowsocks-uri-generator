@@ -345,9 +345,13 @@ public class OwnedApiIntegrationTests
             await Assert.That(logs.Contains("identity-psk", StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains("api-password", StringComparison.Ordinal)).IsFalse();
             await Assert.That(logs.Contains("alice-id", StringComparison.OrdinalIgnoreCase)).IsFalse();
-            await Assert.That(logs).Contains("Owner mutation POST group ");
+            await Assert.That(logs.Contains("user hash", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(logs).Contains("Owner mutation POST /manage/v1/groups by alice (user ID 1)");
+            await Assert.That(logs).Contains("by bob (user ID 2)");
             await Assert.That(logs).Contains("Forbidden");
-            await Assert.That(logs).Contains("HTTP POST /manage/v1/groups");
+            await Assert.That(logs).Contains("HTTP POST /manage/v1/groups by alice (user ID 1)");
+            await Assert.That(logs).Contains("HTTP GET /manage/v1/groups by alice (user ID 1)");
+            await Assert.That(logs).Contains("HTTP PATCH /manage/v1/groups/1 by alice (user ID 1)");
         }
         finally
         {

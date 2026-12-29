@@ -266,6 +266,14 @@ public class RegistrationWorkflowIntegrationTests
             foreach (var secret in new[] { Token, botIssue.Token, apiManagementToken, botLinkToken, apiInitialSecret, apiRotatedSecret, botManagementToken, botInitialSecret, botRotatedSecret })
                 if (!string.IsNullOrEmpty(secret))
                     await Assert.That(serverLogs.Contains(secret, StringComparison.Ordinal)).IsFalse();
+            await Assert.That(serverLogs.Contains("user hash", StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(serverLogs).Contains($"Registered user alice (user ID {aliceId})");
+            await Assert.That(serverLogs).Contains($"Issued Telegram linking token for alice (user ID {aliceId})");
+            await Assert.That(serverLogs).Contains($"alice (user ID {aliceId}) retrieved delivery secret");
+            await Assert.That(serverLogs).Contains($"alice (user ID {aliceId}) rotated delivery secret");
+            await Assert.That(serverLogs).Contains("Owner mutation PATCH /manage/v1/user by alice");
+            await Assert.That(serverLogs).Contains("HTTP GET /sip008/<redacted>");
+            await Assert.That(serverLogs).Contains("HTTP GET /ooc/v1/<redacted>");
         }
         finally
         {

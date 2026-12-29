@@ -76,7 +76,7 @@ internal sealed partial class OnlineConfigEndpoints
         [FromQuery] int mtu = 1492,
         CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "shadowsocks-go", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;

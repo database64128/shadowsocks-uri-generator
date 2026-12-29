@@ -1,9 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Server;
@@ -107,7 +104,7 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         try
         {
             var (result, groupId) = await _database.CreateGroupWithIdAsync(userId, request.Name, false, cancellationToken);
-            LogMutation(context, userId, result.ToString());
+            LogMutation(context, user, result == OwnedResourceResult.Success ? $"Success (group ID {groupId})" : result.ToString());
             return result switch
             {
                 OwnedResourceResult.Success => Results.Created(
@@ -121,18 +118,18 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         }
         catch (DbUpdateConcurrencyException)
         {
-            LogMutation(context, userId, "concurrency conflict");
+            LogMutation(context, user, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (Exception ex) when (IsDatabaseBusy(ex))
         {
-            LogMutation(context, userId, "database busy");
+            LogMutation(context, user, "database busy");
             context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)
         {
-            LogMutation(context, userId, "error");
+            LogMutation(context, user, "error");
             logger.LogError(ex, "Owner management group creation failed.");
             throw;
         }
@@ -155,13 +152,13 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         int userId = user!.Id;
         if (request.Details is null)
         {
-            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
+            LogMutation(context, user, OwnedResourceResult.InvalidInput.ToString());
             return Results.BadRequest("Invalid node name or node details.");
         }
         try
         {
             var (result, nodeId) = await _database.CreateNodeAsync(userId, groupId, request.Name, request.Details.ToDetails(), cancellationToken);
-            LogMutation(context, userId, result.ToString());
+            LogMutation(context, user, result == OwnedResourceResult.Success ? $"Success (node ID {nodeId})" : result.ToString());
             return result switch
             {
                 OwnedResourceResult.Success => Results.Created(
@@ -177,18 +174,18 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         }
         catch (DbUpdateConcurrencyException)
         {
-            LogMutation(context, userId, "concurrency conflict");
+            LogMutation(context, user, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (Exception ex) when (IsDatabaseBusy(ex))
         {
-            LogMutation(context, userId, "database busy");
+            LogMutation(context, user, "database busy");
             context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)
         {
-            LogMutation(context, userId, "error");
+            LogMutation(context, user, "error");
             logger.LogError(ex, "Owner management node creation failed.");
             throw;
         }
@@ -308,12 +305,12 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         int userId = user!.Id;
         if (!TrafficRange.TryParseRange(from, to, out var range))
         {
-            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
+            LogMutation(context, user, OwnedResourceResult.InvalidInput.ToString());
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         }
         if (range.From is null || range.ToExclusive is null)
         {
-            LogMutation(context, userId, OwnedResourceResult.InvalidInput.ToString());
+            LogMutation(context, user, OwnedResourceResult.InvalidInput.ToString());
             return Results.BadRequest("Both from and to are required.");
         }
         try
@@ -321,10 +318,10 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
             var (result, removed) = await _database.DeleteGroupTrafficAsync(userId, groupId, range, context.RequestAborted);
             if (result == OwnedResourceResult.Success)
             {
-                LogMutation(context, userId, $"deleted {removed} traffic sample(s)");
+                LogMutation(context, user, $"deleted {removed} traffic sample(s)");
                 return Results.Ok(new TrafficDeletionView(removed));
             }
-            LogMutation(context, userId, result.ToString());
+            LogMutation(context, user, result.ToString());
             return result switch
             {
                 OwnedResourceResult.UserNotFound => Results.Unauthorized(),
@@ -335,18 +332,18 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         }
         catch (DbUpdateConcurrencyException)
         {
-            LogMutation(context, userId, "concurrency conflict");
+            LogMutation(context, user, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (Exception ex) when (IsDatabaseBusy(ex))
         {
-            LogMutation(context, userId, "database busy");
+            LogMutation(context, user, "database busy");
             context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)
         {
-            LogMutation(context, userId, "error");
+            LogMutation(context, user, "error");
             logger.LogError(ex, "Owner management traffic deletion failed.");
             throw;
         }
@@ -391,7 +388,7 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         try
         {
             var outcome = await new GroupSyncDatabase(databaseOptions).SyncForUserByIdsAsync(userId, groups, pull, cancellationToken);
-            LogMutation(context, userId, outcome.Resolution.ToString());
+            LogMutation(context, user, outcome.Resolution.ToString());
             if (outcome.Resolution != OwnedResourceResult.Success)
                 return outcome.Resolution switch
                 {
@@ -408,18 +405,18 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         }
         catch (DbUpdateConcurrencyException)
         {
-            LogMutation(context, userId, "concurrency conflict");
+            LogMutation(context, user, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (Exception ex) when (IsDatabaseBusy(ex))
         {
-            LogMutation(context, userId, "database busy");
+            LogMutation(context, user, "database busy");
             context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)
         {
-            LogMutation(context, userId, "error");
+            LogMutation(context, user, "error");
             logger.LogError(ex, "Owner management sync failed.");
             throw;
         }
@@ -459,11 +456,11 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
             return failure;
         }
 
-        int? userId = user!.Id;
+        int userId = user!.Id;
         try
         {
-            var result = await operation(_database, userId.Value, cancellationToken);
-            LogMutation(context, userId, result.ToString());
+            var result = await operation(_database, userId, cancellationToken);
+            LogMutation(context, user, result.ToString());
             return result switch
             {
                 OwnedResourceResult.Success => Results.NoContent(),
@@ -477,18 +474,18 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         }
         catch (DbUpdateConcurrencyException)
         {
-            LogMutation(context, userId, "concurrency conflict");
+            LogMutation(context, user, "concurrency conflict");
             return Results.Conflict("The database changed concurrently; retry the operation.");
         }
         catch (Exception ex) when (IsDatabaseBusy(ex))
         {
-            LogMutation(context, userId, "database busy");
+            LogMutation(context, user, "database busy");
             context.Response.Headers.RetryAfter = "30";
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
         catch (Exception ex)
         {
-            LogMutation(context, userId, "error");
+            LogMutation(context, user, "error");
             logger.LogError(ex, "Owner management mutation failed.");
             throw;
         }
@@ -503,16 +500,29 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
         if (hash is null)
             return (null, Results.Unauthorized());
         var user = await _database.ResolveBearerAsync(hash, context.RequestAborted);
-        return user is null ? (null, Results.Unauthorized()) : (user, null);
+        if (user is null)
+            return (null, Results.Unauthorized());
+        RequestLogContext.SetActor(context, user.Id, user.Name);
+        return (user, null);
     }
 
-    private void LogMutation(HttpContext context, int? userId, string result)
+    private void LogMutation(HttpContext context, OwnedUser? user, string result)
     {
         if (!logger.IsEnabled(LogLevel.Information))
             return;
-        var identity = userId is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId.Value.ToString(CultureInfo.InvariantCulture))));
+        var path = context.Request.Path.HasValue ? context.Request.Path.Value : "<unknown>";
         var remote = context.Connection.RemoteIpAddress;
-        logger.LogInformation("Owner mutation {Method} group {GroupId} node {NodeId} by user hash {UserHash} from {RemoteAddress}: {Result}.",
-            context.Request.Method, context.Request.RouteValues["groupId"], context.Request.RouteValues["nodeId"], identity, remote, result);
+        if (user is not null)
+        {
+            logger.LogInformation(
+                "Owner mutation {Method} {Path} by {Username} (user ID {UserId}) from {RemoteAddress}: {Result}.",
+                context.Request.Method, path, user.Name, user.Id, remote, result);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Owner mutation {Method} {Path} by unauthenticated caller from {RemoteAddress}: {Result}.",
+                context.Request.Method, path, remote, result);
+        }
     }
 }

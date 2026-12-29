@@ -49,7 +49,11 @@ public sealed record IssuedRegistrationToken(string Token, DateTimeOffset Expire
 public sealed record RegistrationTokenResult(RegistrationTokenStatus Status, int? UserId = null, string? ManagementToken = null);
 
 /// <summary>Represents the result of rotating a user's delivery secret.</summary>
-public sealed record DeliverySecretRotationResult(RegistrationTokenStatus Status, string? DeliverySecret = null);
+public sealed record DeliverySecretRotationResult(
+    RegistrationTokenStatus Status,
+    string? DeliverySecret = null,
+    int? UserId = null,
+    string? UserName = null);
 
 /// <summary>Single-use registration and Telegram linking credentials. Authorization of administrator operations is the caller's responsibility.</summary>
 public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> options, TimeProvider? timeProvider = null)
@@ -89,11 +93,15 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == authenticatedUserId, cancellationToken))
+        var user = await db.Users.AsNoTracking()
+            .Where(x => x.Id == authenticatedUserId)
+            .Select(x => new { x.Id, x.Name })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
             return new(RegistrationTokenStatus.UserNotFound);
         var issued = await IssueCoreAsync(db, BotLink, authenticatedUserId, BotLinkLifetime, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(RegistrationTokenStatus.Success, issued);
+        return new(RegistrationTokenStatus.Success, issued, user.Id, user.Name);
     }
 
     /// <summary>Authenticates a management bearer and issues a link credential under the same writer lock.</summary>
@@ -104,15 +112,15 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             return new(RegistrationTokenStatus.InvalidToken);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var userId = await (from token in db.ManagementTokens.AsNoTracking()
-                            join user in db.Users.AsNoTracking() on token.UserId equals user.Id
-                            where token.Hash == hash
-                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
-        if (userId is null)
+        var user = await (from token in db.ManagementTokens.AsNoTracking()
+                          join candidate in db.Users.AsNoTracking() on token.UserId equals candidate.Id
+                          where token.Hash == hash
+                          select new { candidate.Id, candidate.Name }).SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
             return new(RegistrationTokenStatus.InvalidToken);
-        var issued = await IssueCoreAsync(db, BotLink, userId.Value, BotLinkLifetime, cancellationToken);
+        var issued = await IssueCoreAsync(db, BotLink, user.Id, BotLinkLifetime, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(RegistrationTokenStatus.Success, issued);
+        return new(RegistrationTokenStatus.Success, issued, user.Id, user.Name);
     }
 
     /// <summary>Rotates the delivery secret after authenticating the management bearer within the write transaction.</summary>
@@ -123,13 +131,13 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             return new(RegistrationTokenStatus.InvalidToken);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var userId = await (from token in db.ManagementTokens.AsNoTracking()
-                            join user in db.Users.AsNoTracking() on token.UserId equals user.Id
-                            where token.Hash == bearerHash
-                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
-        if (userId is null)
+        var user = await (from token in db.ManagementTokens.AsNoTracking()
+                          join candidate in db.Users.AsNoTracking() on token.UserId equals candidate.Id
+                          where token.Hash == bearerHash
+                          select new { candidate.Id, candidate.Name }).SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
             return new(RegistrationTokenStatus.InvalidToken);
-        return await RotateAsync(db, userId.Value, cancellationToken);
+        return await RotateAsync(db, user.Id, user.Name, cancellationToken);
     }
 
     /// <summary>Rotates the delivery secret of a currently linked Telegram association.</summary>
@@ -139,16 +147,16 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             return new(RegistrationTokenStatus.InvalidTelegramId);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var userId = await (from association in db.BotAssociations.AsNoTracking()
-                            join user in db.Users.AsNoTracking() on association.UserId equals user.Id
-                            where association.TelegramUserId == telegramUserId
-                            select (int?)user.Id).SingleOrDefaultAsync(cancellationToken);
-        if (userId is null)
+        var user = await (from association in db.BotAssociations.AsNoTracking()
+                          join candidate in db.Users.AsNoTracking() on association.UserId equals candidate.Id
+                          where association.TelegramUserId == telegramUserId
+                          select new { candidate.Id, candidate.Name }).SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
             return new(RegistrationTokenStatus.NotLinked);
-        return await RotateAsync(db, userId.Value, cancellationToken);
+        return await RotateAsync(db, user.Id, user.Name, cancellationToken);
     }
 
-    private static async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, CancellationToken ct)
+    private static async Task<DeliverySecretRotationResult> RotateAsync(StorageContext db, int userId, string userName, CancellationToken ct)
     {
         var secret = DeliverySecretGenerator.Generate();
         int updated = await db.Users.Where(x => x.Id == userId)
@@ -157,7 +165,7 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             return new(RegistrationTokenStatus.UserNotFound);
         await BumpRevisionAsync(db, ct);
         await db.Database.CurrentTransaction!.CommitAsync(ct);
-        return new(RegistrationTokenStatus.Success, secret);
+        return new(RegistrationTokenStatus.Success, secret, userId, userName);
     }
 
     /// <summary>Consumes a registration token and creates a user and management credential atomically. An optional Telegram chat is linked in the same transaction.</summary>
@@ -279,4 +287,8 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
 }
 
 /// <summary>Represents the result of issuing a registration or bot-link token.</summary>
-public sealed record RegistrationTokenResultWithToken(RegistrationTokenStatus Status, IssuedRegistrationToken? Value = null);
+public sealed record RegistrationTokenResultWithToken(
+    RegistrationTokenStatus Status,
+    IssuedRegistrationToken? Value = null,
+    int? UserId = null,
+    string? UserName = null);

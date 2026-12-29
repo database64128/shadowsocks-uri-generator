@@ -260,7 +260,7 @@ public class MinimalApiIntegrationTests
             using var missing = await client.GetAsync("/sip008/missing", timeout.Token);
             await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
             await Assert.That(await missing.Content.ReadAsStringAsync(timeout.Token)).IsEqualTo("The delivery credential was not found.");
-            using var badGroup = await client.GetAsync($"/ooc/v1/{alice!.DeliverySecret}?group=secret-query-value", timeout.Token);
+            using var badGroup = await client.GetAsync($"/ooc/v1/{alice!.DeliverySecret}?group=secret-query-value&secret-query-key=another-secret-query-value", timeout.Token);
             await Assert.That(badGroup.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
             await queryLogged.Task.WaitAsync(timeout.Token);
         }
@@ -275,9 +275,18 @@ public class MinimalApiIntegrationTests
         }
 
         var logs = await stdout + await stderr;
-        await Assert.That(logs.Contains($"alice (user ID {alice!.Id}) retrieved online config", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(logs.Contains(alice!.DeliverySecret, StringComparison.Ordinal)).IsFalse();
-        await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains($"alice (user ID {alice!.Id}) retrieved OOCv1 online config", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains($"alice (user ID {alice.Id}) retrieved SIP008 online config", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("HTTP GET /sip008/<redacted> by alice (user ID 1)", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("Online config delivery (SIP008) from 127.0.0.1 failed: unknown delivery credential.", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("HTTP GET /sip008/<redacted> from 127.0.0.1 returned 404", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains("InvalidGroup; query: group[1], unknown[1]", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(logs.Contains(alice.DeliverySecret, StringComparison.Ordinal)).IsFalse();
+        await Assert.That(logs.Contains("/sip008/missing", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(logs.Contains("test-password", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(logs.Contains("secret-query-value", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(logs.Contains("another-secret-query-value", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(logs.Contains("secret-query-key", StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains("No action descriptors found", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -301,7 +310,7 @@ public class MinimalApiIntegrationTests
         while (await reader.ReadLineAsync() is { } line)
         {
             output.AppendLine(line);
-            if (line.Contains("secret-query-value", StringComparison.Ordinal))
+            if (line.Contains("InvalidGroup", StringComparison.Ordinal))
                 queryLogged.TrySetResult();
         }
         return output.ToString();
