@@ -1,7 +1,9 @@
 ﻿using ShadowsocksUriGenerator.Chatbot.Telegram;
 using ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling;
 using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 
+using var consoleEncodingScope = ConsoleHelper.ConfigureUtf8OutputEncoding();
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSystemd();
 LongPollingBotService.ConfigureHttpClient(

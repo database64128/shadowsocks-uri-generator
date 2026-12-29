@@ -16,6 +16,51 @@ public enum TableColumnAlignment
 public static class ConsoleHelper
 {
     private const int RepeatBufferLength = 128;
+    private const int StdoutBufferSize = 16 * 1024;
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>
+    /// Configures <see cref="Console.OutputEncoding"/> to UTF-8 without a BOM and restores the previous encoding on disposal.
+    /// </summary>
+    /// <returns>A disposable scope that restores the previous output encoding when disposed.</returns>
+    public static IDisposable ConfigureUtf8OutputEncoding() =>
+        new OutputEncodingScope(TrySetOutputEncoding(Utf8NoBom));
+
+    /// <summary>
+    /// Configures console output to UTF-8 without a BOM with a buffered <see cref="Console.Out"/> writer,
+    /// optionally configures standard input for Unicode input, and flushes and restores console state on disposal.
+    /// </summary>
+    /// <param name="configureInput">Whether to configure standard input decoding for interactive and redirected Unicode input.</param>
+    /// <returns>An asynchronously disposable scope that flushes output and restores previous console state when disposed.</returns>
+    public static IAsyncDisposable ConfigureUtf8Console(bool configureInput = false)
+    {
+        var previousOutputEncoding = TrySetOutputEncoding(Utf8NoBom);
+        var originalOut = Console.Out;
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), Utf8NoBom, StdoutBufferSize)
+        {
+            AutoFlush = false,
+        };
+        Console.SetOut(stdout);
+
+        Encoding? previousInputEncoding = null;
+        TextReader? originalIn = null;
+        StreamReader? stdin = null;
+        if (configureInput)
+        {
+            if (Console.IsInputRedirected)
+            {
+                originalIn = Console.In;
+                stdin = new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+                Console.SetIn(stdin);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                previousInputEncoding = TrySetInputEncoding(Encoding.Unicode);
+            }
+        }
+
+        return new ConsoleScope(originalOut, stdout, previousOutputEncoding, originalIn, stdin, previousInputEncoding);
+    }
 
     /// <summary>Gets the terminal display width of <paramref name="text"/>, counting wide runes and common status emojis as 2 columns.</summary>
     public static int GetDisplayWidth(ReadOnlySpan<char> text)
@@ -181,5 +226,101 @@ public static class ConsoleHelper
             count -= buffer.Length;
         }
         writer.Write(buffer.Slice(0, count));
+    }
+
+    private static Encoding? TrySetOutputEncoding(Encoding encoding)
+    {
+        try
+        {
+            var previous = Console.OutputEncoding;
+            if (previous.Equals(encoding))
+                return null;
+            Console.OutputEncoding = encoding;
+            return previous;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static Encoding? TrySetInputEncoding(Encoding encoding)
+    {
+        try
+        {
+            var previous = Console.InputEncoding;
+            if (previous.Equals(encoding))
+                return null;
+            Console.InputEncoding = encoding;
+            return previous;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void TryRestoreOutputEncoding(Encoding? previous)
+    {
+        if (previous is null)
+            return;
+        try
+        {
+            Console.OutputEncoding = previous;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+        }
+    }
+
+    private static void TryRestoreInputEncoding(Encoding? previous)
+    {
+        if (previous is null)
+            return;
+        try
+        {
+            Console.InputEncoding = previous;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+        }
+    }
+
+    private sealed class OutputEncodingScope(Encoding? previousOutputEncoding) : IDisposable
+    {
+        public void Dispose() => TryRestoreOutputEncoding(previousOutputEncoding);
+    }
+
+    private sealed class ConsoleScope(
+        TextWriter originalOut,
+        StreamWriter stdout,
+        Encoding? previousOutputEncoding,
+        TextReader? originalIn,
+        StreamReader? stdin,
+        Encoding? previousInputEncoding) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await stdout.FlushAsync();
+            }
+            finally
+            {
+                Console.SetOut(originalOut);
+                if (originalIn is not null)
+                    Console.SetIn(originalIn);
+                stdin?.Dispose();
+                TryRestoreInputEncoding(previousInputEncoding);
+                try
+                {
+                    await stdout.DisposeAsync();
+                }
+                finally
+                {
+                    TryRestoreOutputEncoding(previousOutputEncoding);
+                }
+            }
+        }
     }
 }

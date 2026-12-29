@@ -2,6 +2,7 @@ using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Diagnostics;
+using System.Text;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -191,6 +192,62 @@ public class ManagementCliTests
         await Assert.That(s1).IsNotEqualTo(s2);
         _ = new WebhookAuthentication(s1);
         _ = new WebhookAuthentication(s2);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CliInteractiveModeRoundTripsRedirectedUtf8Input(bool includeBom)
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"cli-utf8-stdin-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            const string userName = "节点🚀";
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            var payload = $"user add {userName}\nuser list\nexit\n";
+            var inputBytes = includeBom
+                ? [.. Encoding.UTF8.GetPreamble(), .. utf8NoBom.GetBytes(payload)]
+                : utf8NoBom.GetBytes(payload);
+
+            var configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;
+            var dll = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "ShadowsocksUriGenerator.CLI", configuration, "ss-uri-gen.dll"));
+            var info = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            info.ArgumentList.Add(dll);
+            info.ArgumentList.Add("interactive");
+
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start CLI.");
+            using var stdoutMs = new MemoryStream();
+            using var stderrMs = new MemoryStream();
+            var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(stdoutMs);
+            var stderrTask = process.StandardError.BaseStream.CopyToAsync(stderrMs);
+            await process.StandardInput.BaseStream.WriteAsync(inputBytes);
+            await process.StandardInput.BaseStream.FlushAsync();
+            process.StandardInput.Close();
+            await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+
+            var stdoutBytes = stdoutMs.ToArray();
+            var stdout = utf8NoBom.GetString(stdoutBytes);
+            var stderr = utf8NoBom.GetString(stderrMs.ToArray());
+
+            await Assert.That(process.ExitCode).IsEqualTo(0);
+            await Assert.That(stdoutBytes.Length >= 3 && stdoutBytes[0] == 0xEF && stdoutBytes[1] == 0xBB && stdoutBytes[2] == 0xBF).IsFalse();
+            await Assert.That(stderr).IsEqualTo(string.Empty);
+            await Assert.That(stdout).Contains($"Added {userName}.");
+            await Assert.That(stdout).Contains(userName);
+            await Assert.That(stdout).DoesNotContain('\uFEFF');
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
     }
 
     private static async Task<(int ExitCode, byte[] Bytes)> RunRawBytes(string directory, string dll, params string[] arguments)

@@ -161,7 +161,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             await using (var afterConn = OpenRawConnection(dbPath))
             {
                 await afterConn.OpenAsync();
-                await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo((long)StorageDatabase.CurrentSchemaVersion);
+                await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'sqlite_sequence'")).IsEqualTo(0L);
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE sql LIKE '%AUTOINCREMENT%'")).IsEqualTo(0L);
 

@@ -1,8 +1,8 @@
 ﻿using ShadowsocksUriGenerator.CLI;
 using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 using System.CommandLine;
 using System.CommandLine.Parsing;
-using System.Text;
 
 using var databaseSession = new CliDatabaseSession();
 Task<StorageDatabase> OpenStoreAsync(CancellationToken cancellationToken) => databaseSession.OpenAsync(cancellationToken);
@@ -567,7 +567,7 @@ userListCommand.SetAction(async (parseResult, cancellationToken) =>
 userJoinGroupsCommand.Arguments.Add(usernameArgument);
 userJoinGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userJoinGroupsCommand.Options.Add(allGroupsOption);
-userJoinGroupsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userJoinGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userJoinGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -579,7 +579,7 @@ userJoinGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
 userLeaveGroupsCommand.Arguments.Add(usernameArgument);
 userLeaveGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userLeaveGroupsCommand.Options.Add(allGroupsOption);
-userLeaveGroupsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userLeaveGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userLeaveGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -594,7 +594,7 @@ userAddCredentialCommand.Arguments.Add(methodArgument);
 userAddCredentialCommand.Arguments.Add(passwordArgument);
 userAddCredentialCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userAddCredentialCommand.Options.Add(allGroupsOption);
-userAddCredentialCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userAddCredentialCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userAddCredentialCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -609,7 +609,7 @@ userRemoveCredentialsCommand.Aliases.Add("rc");
 userRemoveCredentialsCommand.Arguments.Add(usernameArgument);
 userRemoveCredentialsCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userRemoveCredentialsCommand.Options.Add(allGroupsOption);
-userRemoveCredentialsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userRemoveCredentialsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userRemoveCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -681,7 +681,7 @@ userSetDataLimitCommand.Arguments.Add(usernamesArgumentOneOrMore);
 userSetDataLimitCommand.Options.Add(globalDataLimitOption);
 userSetDataLimitCommand.Options.Add(perGroupDataLimitOption);
 userSetDataLimitCommand.Options.Add(groupsOption);
-userSetDataLimitCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateUserSetDataLimit);
+userSetDataLimitCommand.Validators.Add(validateUserSetDataLimit);
 userSetDataLimitCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var usernames = parseResult.GetValue(usernamesArgumentOneOrMore)!;
@@ -696,7 +696,7 @@ userOwnGroupsCommand.Arguments.Add(usernameArgument);
 userOwnGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userOwnGroupsCommand.Options.Add(allGroupsOption);
 userOwnGroupsCommand.Options.Add(forceOption);
-userOwnGroupsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userOwnGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userOwnGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -710,7 +710,7 @@ userDisownGroupsCommand.Aliases.Add("dg");
 userDisownGroupsCommand.Arguments.Add(usernameArgument);
 userDisownGroupsCommand.Arguments.Add(groupsArgumentZeroOrMore);
 userDisownGroupsCommand.Options.Add(allGroupsOption);
-userDisownGroupsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsArgumentWhenAll);
+userDisownGroupsCommand.Validators.Add(enforceZeroGroupsArgumentWhenAll);
 userDisownGroupsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -726,8 +726,8 @@ userOwnNodesCommand.Options.Add(allGroupsNoAliasesOption);
 userOwnNodesCommand.Options.Add(nodenamesOption);
 userOwnNodesCommand.Options.Add(allNodesNoAliasesOption);
 userOwnNodesCommand.Options.Add(forceOption);
-userOwnNodesCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-userOwnNodesCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+userOwnNodesCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+userOwnNodesCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 userOwnNodesCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -745,8 +745,8 @@ userDisownNodesCommand.Options.Add(groupsOption);
 userDisownNodesCommand.Options.Add(allGroupsNoAliasesOption);
 userDisownNodesCommand.Options.Add(nodenamesOption);
 userDisownNodesCommand.Options.Add(allNodesNoAliasesOption);
-userDisownNodesCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-userDisownNodesCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+userDisownNodesCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+userDisownNodesCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 userDisownNodesCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var username = parseResult.GetValue(usernameArgument)!;
@@ -787,7 +787,7 @@ nodeAddCommand.Options.Add(pluginArgumentsOption);
 nodeAddCommand.Options.Add(ownerOption);
 nodeAddCommand.Options.Add(tagsOption);
 nodeAddCommand.Options.Add(iPSKOption);
-nodeAddCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateNodePlugin);
+nodeAddCommand.Validators.Add(validateNodePlugin);
 nodeAddCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -821,8 +821,8 @@ nodeEditCommand.Options.Add(addTagsOption);
 nodeEditCommand.Options.Add(removeTagsOption);
 nodeEditCommand.Options.Add(iPSKOption);
 nodeEditCommand.Options.Add(clearIPSKOption);
-nodeEditCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateNodePlugin);
-nodeEditCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateOwnerOptions);
+nodeEditCommand.Validators.Add(validateNodePlugin);
+nodeEditCommand.Validators.Add(validateOwnerOptions);
 nodeEditCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -896,7 +896,7 @@ nodeActivateCommand.Aliases.Add("unhide");
 nodeActivateCommand.Arguments.Add(groupArgument);
 nodeActivateCommand.Arguments.Add(nodenamesArgumentZeroOrMore);
 nodeActivateCommand.Options.Add(allNodesOption);
-nodeActivateCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesArgumentWhenAll);
+nodeActivateCommand.Validators.Add(enforceZeroNodenamesArgumentWhenAll);
 nodeActivateCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -910,7 +910,7 @@ nodeDeactivateCommand.Aliases.Add("hide");
 nodeDeactivateCommand.Arguments.Add(groupArgument);
 nodeDeactivateCommand.Arguments.Add(nodenamesArgumentZeroOrMore);
 nodeDeactivateCommand.Options.Add(allNodesOption);
-nodeDeactivateCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesArgumentWhenAll);
+nodeDeactivateCommand.Validators.Add(enforceZeroNodenamesArgumentWhenAll);
 nodeDeactivateCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -925,8 +925,8 @@ nodeAddTagsCommand.Options.Add(groupsOption);
 nodeAddTagsCommand.Options.Add(allGroupsNoAliasesOption);
 nodeAddTagsCommand.Options.Add(nodenamesOption);
 nodeAddTagsCommand.Options.Add(allNodesNoAliasesOption);
-nodeAddTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeAddTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeAddTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeAddTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeAddTagsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var tags = parseResult.GetValue(tagsArgument)!;
@@ -945,8 +945,8 @@ nodeEditTagsCommand.Options.Add(allNodesNoAliasesOption);
 nodeEditTagsCommand.Options.Add(clearTagsOption);
 nodeEditTagsCommand.Options.Add(addTagsOption);
 nodeEditTagsCommand.Options.Add(removeTagsOption);
-nodeEditTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeEditTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeEditTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeEditTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeEditTagsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var groups = parseResult.GetValue(groupsOption)!;
@@ -965,8 +965,8 @@ nodeRemoveTagsCommand.Options.Add(groupsOption);
 nodeRemoveTagsCommand.Options.Add(allGroupsNoAliasesOption);
 nodeRemoveTagsCommand.Options.Add(nodenamesOption);
 nodeRemoveTagsCommand.Options.Add(allNodesNoAliasesOption);
-nodeRemoveTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeRemoveTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeRemoveTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeRemoveTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeRemoveTagsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var tags = parseResult.GetValue(tagsArgument)!;
@@ -982,8 +982,8 @@ nodeClearTagsCommand.Options.Add(groupsOption);
 nodeClearTagsCommand.Options.Add(allGroupsNoAliasesOption);
 nodeClearTagsCommand.Options.Add(nodenamesOption);
 nodeClearTagsCommand.Options.Add(allNodesNoAliasesOption);
-nodeClearTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeClearTagsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeClearTagsCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeClearTagsCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeClearTagsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var groups = parseResult.GetValue(groupsOption)!;
@@ -999,8 +999,8 @@ nodeSetOwnerCommand.Options.Add(groupsOption);
 nodeSetOwnerCommand.Options.Add(allGroupsNoAliasesOption);
 nodeSetOwnerCommand.Options.Add(nodenamesOption);
 nodeSetOwnerCommand.Options.Add(allNodesNoAliasesOption);
-nodeSetOwnerCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeSetOwnerCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeSetOwnerCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeSetOwnerCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeSetOwnerCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var owner = parseResult.GetValue(ownerArgument)!;
@@ -1016,8 +1016,8 @@ nodeUnsetOwnerCommand.Options.Add(groupsOption);
 nodeUnsetOwnerCommand.Options.Add(allGroupsNoAliasesOption);
 nodeUnsetOwnerCommand.Options.Add(nodenamesOption);
 nodeUnsetOwnerCommand.Options.Add(allNodesNoAliasesOption);
-nodeUnsetOwnerCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroGroupsOptionWhenAll);
-nodeUnsetOwnerCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroNodenamesOptionWhenAll);
+nodeUnsetOwnerCommand.Validators.Add(enforceZeroGroupsOptionWhenAll);
+nodeUnsetOwnerCommand.Validators.Add(enforceZeroNodenamesOptionWhenAll);
 nodeUnsetOwnerCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var groups = parseResult.GetValue(groupsOption)!;
@@ -1051,7 +1051,7 @@ groupEditCommand.Options.Add(ssmv1BaseUriOption);
 groupEditCommand.Options.Add(ssmv1ServerMethodOption);
 groupEditCommand.Options.Add(unsetOwnerOption);
 groupEditCommand.Options.Add(unsetSSMv1BaseUriOption);
-groupEditCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateOwnerOptions);
+groupEditCommand.Validators.Add(validateOwnerOptions);
 groupEditCommand.Validators.Add(commandResult =>
 {
     if (commandResult.GetValue(unsetSSMv1BaseUriOption)
@@ -1113,7 +1113,7 @@ groupAddUsersCommand.Aliases.Add("au");
 groupAddUsersCommand.Arguments.Add(groupArgument);
 groupAddUsersCommand.Arguments.Add(usernamesArgumentZeroOrMore);
 groupAddUsersCommand.Options.Add(allUsersOption);
-groupAddUsersCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroUsernamesArgumentWhenAll);
+groupAddUsersCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
 groupAddUsersCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -1126,7 +1126,7 @@ groupRemoveUsersCommand.Aliases.Add("ru");
 groupRemoveUsersCommand.Arguments.Add(groupArgument);
 groupRemoveUsersCommand.Arguments.Add(usernamesArgumentZeroOrMore);
 groupRemoveUsersCommand.Options.Add(allUsersOption);
-groupRemoveUsersCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroUsernamesArgumentWhenAll);
+groupRemoveUsersCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
 groupRemoveUsersCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -1164,7 +1164,7 @@ groupAddCredentialCommand.Arguments.Add(methodArgument);
 groupAddCredentialCommand.Arguments.Add(passwordArgument);
 groupAddCredentialCommand.Arguments.Add(usernamesArgumentZeroOrMore);
 groupAddCredentialCommand.Options.Add(allUsersOption);
-groupAddCredentialCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroUsernamesArgumentWhenAll);
+groupAddCredentialCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
 groupAddCredentialCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -1181,7 +1181,7 @@ groupGenerateCredentialsCommand.Arguments.Add(methodArgument);
 groupGenerateCredentialsCommand.Arguments.Add(usernamesArgumentZeroOrMore);
 groupGenerateCredentialsCommand.Options.Add(allUsersOption);
 groupGenerateCredentialsCommand.Options.Add(forceOption);
-groupGenerateCredentialsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroUsernamesArgumentWhenAll);
+groupGenerateCredentialsCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
 groupGenerateCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -1196,7 +1196,7 @@ groupRemoveCredentialsCommand.Aliases.Add("rc");
 groupRemoveCredentialsCommand.Arguments.Add(groupArgument);
 groupRemoveCredentialsCommand.Arguments.Add(usernamesArgumentZeroOrMore);
 groupRemoveCredentialsCommand.Options.Add(allUsersOption);
-groupRemoveCredentialsCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)enforceZeroUsernamesArgumentWhenAll);
+groupRemoveCredentialsCommand.Validators.Add(enforceZeroUsernamesArgumentWhenAll);
 groupRemoveCredentialsCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var group = parseResult.GetValue(groupArgument)!;
@@ -1259,7 +1259,7 @@ groupSetDataLimitCommand.Arguments.Add(groupsArgumentOneOrMore);
 groupSetDataLimitCommand.Options.Add(globalDataLimitOption);
 groupSetDataLimitCommand.Options.Add(perUserDataLimitOption);
 groupSetDataLimitCommand.Options.Add(usernamesOption);
-groupSetDataLimitCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateGroupSetDataLimit);
+groupSetDataLimitCommand.Validators.Add(validateGroupSetDataLimit);
 groupSetDataLimitCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var groups = parseResult.GetValue(groupsArgumentOneOrMore)!;
@@ -1349,7 +1349,7 @@ outlineServerRotatePasswordCommand.Aliases.Add("rotate");
 outlineServerRotatePasswordCommand.Options.Add(usernamesOption);
 outlineServerRotatePasswordCommand.Options.Add(groupsOption);
 outlineServerRotatePasswordCommand.Options.Add(allGroupsOption);
-outlineServerRotatePasswordCommand.Validators.Add((Action<System.CommandLine.Parsing.CommandResult>)validateOutlineServerRotatePassword);
+outlineServerRotatePasswordCommand.Validators.Add(validateOutlineServerRotatePassword);
 outlineServerRotatePasswordCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     var usernames = parseResult.GetValue(usernamesOption)!;
@@ -1414,33 +1414,5 @@ interactiveCommand.SetAction(
         }
     });
 
-var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-Console.OutputEncoding = utf8NoBom;
-await using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8NoBom, 16 * 1024)
-{
-    AutoFlush = false,
-};
-Console.SetOut(stdout);
-if (!Console.IsInputRedirected)
-{
-    try
-    {
-        Console.InputEncoding = utf8NoBom;
-    }
-    catch (IOException)
-    {
-        // No console input handle is available; keep the default encoding.
-    }
-    catch (PlatformNotSupportedException)
-    {
-        // The platform does not allow changing the console input encoding.
-    }
-}
-try
-{
-    return await rootCommand.Parse(args).InvokeAsync();
-}
-finally
-{
-    await stdout.FlushAsync();
-}
+await using var consoleScope = ConsoleHelper.ConfigureUtf8Console(configureInput: true);
+return await rootCommand.Parse(args).InvokeAsync();

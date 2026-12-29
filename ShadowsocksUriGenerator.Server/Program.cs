@@ -4,10 +4,12 @@ using ShadowsocksUriGenerator.OnlineConfig;
 using ShadowsocksUriGenerator.Server;
 using ShadowsocksUriGenerator.Server.Utils;
 using ShadowsocksUriGenerator.Storage;
+using ShadowsocksUriGenerator.Utils;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 
+using var consoleEncodingScope = ConsoleHelper.ConfigureUtf8OutputEncoding();
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSystemd();
 // Capture the socket peer before our single trusted-proxy pass.

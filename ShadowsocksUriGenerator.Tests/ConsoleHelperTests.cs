@@ -1,4 +1,5 @@
 using ShadowsocksUriGenerator.Utils;
+using System.Text;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -105,5 +106,42 @@ public class ConsoleHelperTests
         writer.WriteNameList(["alice", "bob"], onePerLine: true);
 
         await Assert.That(writer.ToString()).IsEqualTo("alice\nbob\n");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task ConfigureUtf8OutputEncodingSetsNoBomUtf8AndRestoresPrevious()
+    {
+        var original = Console.OutputEncoding;
+        try
+        {
+            try
+            {
+                Console.OutputEncoding = Encoding.UTF8;
+            }
+            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+            {
+                return;
+            }
+
+            var beforeScope = Console.OutputEncoding;
+            using (ConsoleHelper.ConfigureUtf8OutputEncoding())
+            {
+                await Assert.That(Console.OutputEncoding.CodePage).IsEqualTo(Encoding.UTF8.CodePage);
+                await Assert.That(Console.OutputEncoding.GetPreamble().Length).IsEqualTo(0);
+            }
+
+            await Assert.That(Console.OutputEncoding.Equals(beforeScope)).IsTrue();
+        }
+        finally
+        {
+            try
+            {
+                Console.OutputEncoding = original;
+            }
+            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+            {
+            }
+        }
     }
 }
