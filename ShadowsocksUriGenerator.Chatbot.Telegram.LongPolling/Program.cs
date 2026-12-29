@@ -6,17 +6,14 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSystemd();
 builder.Services.AddHttpClient();
 builder.Services.Configure<BotConfig>(builder.Configuration.GetSection(BotConfig.SectionName));
-var contentRoot = builder.Environment.ContentRootPath;
-var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
-var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
-    ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
-    : Path.GetFullPath(configuredDatabasePath, contentRoot);
-var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
 StorageDatabase? database = null;
 try
 {
     _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
-    database = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
+    database = await ApplicationDatabase.OpenConnectionStringAsync(
+        builder.Configuration.GetConnectionString(ApplicationDatabase.ConnectionStringName),
+        builder.Environment.ContentRootPath,
+        builder.Configuration[ApplicationDatabase.LegacyDatabasePathConfigurationKey]);
 }
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
 {

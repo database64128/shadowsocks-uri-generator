@@ -22,13 +22,6 @@ var botWebhookSection = builder.Configuration.GetSection(TelegramBotWebhookOptio
 botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 
-var contentRoot = builder.Environment.ContentRootPath;
-var configuredDatabasePath = builder.Configuration["Storage:DatabasePath"];
-var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
-    ? Path.Combine(contentRoot, ApplicationDatabase.DefaultFileName)
-    : Path.GetFullPath(configuredDatabasePath, contentRoot);
-var databaseDirectory = Path.GetDirectoryName(databasePath) ?? contentRoot;
-
 ManagementCredentials managementCredentials;
 WebhookAuthentication? webhookAuthentication;
 StorageDatabase? sqliteStore = null;
@@ -39,7 +32,10 @@ try
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
     if (enableBotWebhook)
         _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
-    sqliteStore = await ApplicationDatabase.OpenAsync(databasePath, databaseDirectory);
+    sqliteStore = await ApplicationDatabase.OpenConnectionStringAsync(
+        builder.Configuration.GetConnectionString(ApplicationDatabase.ConnectionStringName),
+        builder.Environment.ContentRootPath,
+        builder.Configuration[ApplicationDatabase.LegacyDatabasePathConfigurationKey]);
 }
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
 {

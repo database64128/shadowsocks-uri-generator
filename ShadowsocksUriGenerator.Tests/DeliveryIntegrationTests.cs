@@ -104,6 +104,14 @@ public class DeliveryIntegrationTests
                 await Assert.That(process.ExitCode).IsNotEqualTo(0);
                 await Assert.That(await stderr).Contains("ScheduledTasks:IntervalSecs");
             }
+            foreach (var badConnectionString in new[] { "Data Source=:memory:", "Data Source=data.db;Mode=ReadOnly", "Data Source=file:data.db" })
+            {
+                using var process = StartServer(directory, GetPort(), $"--ConnectionStrings:Storage={badConnectionString}");
+                var stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                await Assert.That(process.ExitCode).IsEqualTo(1);
+                await Assert.That(await stderr).Contains("ConnectionStrings:Storage");
+            }
         }
         finally
         {
