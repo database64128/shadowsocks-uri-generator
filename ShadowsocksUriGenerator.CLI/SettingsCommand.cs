@@ -34,13 +34,19 @@ namespace ShadowsocksUriGenerator.CLI
             StorageDatabase store,
             CancellationToken cancellationToken = default)
         {
+            if (apiRequestConcurrency is <= 0)
+            {
+                Console.Error.WriteLine("Error: --api-request-concurrency must be greater than zero.");
+                return 1;
+            }
+
             await new SettingsDatabase(store.Options).SetAsync(settings =>
             {
                 if (apiRequestConcurrency is int concurrency)
                     settings.ApiRequestConcurrency = concurrency;
                 if (ssmTrafficRetentionDays is int retentionDays)
                     settings.SsmTrafficRetentionDays = retentionDays;
-                if (!string.IsNullOrEmpty(apiServerBaseUrl))
+                if (apiServerBaseUrl is not null)
                     settings.ApiServerBaseUrl = apiServerBaseUrl;
             }, cancellationToken);
             return 0;

@@ -12,6 +12,7 @@ namespace ShadowsocksUriGenerator.SSMv1;
 public static class SSMv1EndpointPolicy
 {
     private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan s_pooledConnectionLifetime = TimeSpan.FromMinutes(2);
 
     private static readonly IPNetwork[] s_blockedIPv4Networks =
     [
@@ -95,7 +96,12 @@ public static class SSMv1EndpointPolicy
     /// Plain HTTP and private addresses are allowed, but redirects are never followed.
     /// </summary>
     public static HttpClient CreateAdminHttpClient() =>
-        new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = s_timeout };
+        new(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = s_pooledConnectionLifetime,
+        })
+        { Timeout = s_timeout };
 
     /// <summary>Creates the HTTP client used for base URIs set by a group owner.</summary>
     public static HttpClient CreateOwnedHttpClient() =>
@@ -110,6 +116,7 @@ public static class SSMv1EndpointPolicy
     {
         AllowAutoRedirect = false,
         UseProxy = false,
+        PooledConnectionLifetime = s_pooledConnectionLifetime,
         ConnectCallback = ConnectToPublicAddressAsync,
     };
 

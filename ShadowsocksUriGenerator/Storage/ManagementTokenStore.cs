@@ -11,9 +11,6 @@ public enum ManagementTokenStatus
     /// <summary>No matching user was found.</summary>
     UserNotFound,
 
-    /// <summary>Multiple users matched the lookup criteria.</summary>
-    AmbiguousUser,
-
     /// <summary>The Telegram user is not linked to any local user.</summary>
     NotLinked,
 
@@ -123,67 +120,15 @@ public sealed class ManagementTokenStore(DbContextOptions<StorageContext> option
             : null);
     }
 
-    /// <summary>Authenticates a token hash and reads the associated user name.</summary>
-    public async Task<ManagementTokenResult<string>> ReadAuthorizedAsync(string hash, CancellationToken cancellationToken = default)
-    {
-        ValidateHash(hash);
-        await using var db = new StorageContext(options);
-        var (status, userName) = await ResolveHashAsync(db, hash, cancellationToken);
-        return status == ManagementTokenStatus.Success
-            ? new(status, userName)
-            : new(status);
-    }
-
-    /// <summary>Authenticates a token hash and runs a read-only action with the associated user name.</summary>
-    public async Task<ManagementTokenResult<T>> ReadAuthorizedAsync<T>(string hash, Func<string, T> action, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var result = await ReadAuthorizedAsync(hash, cancellationToken);
-        return result.Status == ManagementTokenStatus.Success
-            ? new(result.Status, action(result.Value!))
-            : new(result.Status);
-    }
-
-    /// <summary>Authenticates a token hash and runs a callback while holding a write transaction.</summary>
-    public async Task<ManagementTokenResult<T>> ExecuteAuthorizedAsync<T>(string hash, Func<string, CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
-    {
-        ValidateHash(hash);
-        ArgumentNullException.ThrowIfNull(action);
-        await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var (status, userName) = await ResolveHashAsync(db, hash, cancellationToken);
-        if (status != ManagementTokenStatus.Success)
-            return new(status);
-        var value = await action(userName!, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return new(status, value);
-    }
-
-    private static async Task<(ManagementTokenStatus Status, string? UserName)> ResolveHashAsync(StorageContext db, string hash, CancellationToken cancellationToken)
-    {
-        var token = await db.ManagementTokens.AsNoTracking().SingleOrDefaultAsync(x => x.Hash == hash, cancellationToken);
-        if (token is null)
-            return (ManagementTokenStatus.TokenNotFound, null);
-        var user = await db.Users.AsNoTracking()
-            .Where(x => x.Id == token.UserId)
-            .Select(x => x.Name)
-            .SingleOrDefaultAsync(cancellationToken);
-        return user is null ? (ManagementTokenStatus.UserNotFound, null) : (ManagementTokenStatus.Success, user);
-    }
-
     private static async Task<(ManagementTokenStatus Status, int? UserId)> ResolveNameAsync(StorageContext db, string name, CancellationToken ct)
     {
-        var matches = await db.Users.AsNoTracking()
+        int? userId = await db.Users.AsNoTracking()
             .Where(x => x.Name == name)
-            .Select(x => x.Id)
-            .Take(2)
-            .ToArrayAsync(ct);
-        return matches.Length switch
-        {
-            0 => (ManagementTokenStatus.UserNotFound, null),
-            1 => (ManagementTokenStatus.Success, matches[0]),
-            _ => (ManagementTokenStatus.AmbiguousUser, null),
-        };
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync(ct);
+        return userId is null
+            ? (ManagementTokenStatus.UserNotFound, null)
+            : (ManagementTokenStatus.Success, userId);
     }
 
     private static async Task<(ManagementTokenStatus Status, int? UserId)> ResolveTelegramAsync(StorageContext db, long telegramUserId, CancellationToken ct)

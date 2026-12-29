@@ -4,7 +4,8 @@ using ShadowsocksUriGenerator.Storage;
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSystemd();
-builder.Services.AddHttpClient();
+LongPollingBotService.ConfigureHttpClient(
+    builder.Services.AddHttpClient(BotService.HttpClientName));
 builder.Services.Configure<BotConfig>(builder.Configuration.GetSection(BotConfig.SectionName));
 StorageDatabase? database = null;
 try

@@ -98,7 +98,13 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         return new(report.Groups, [.. report.FailedGroups, .. missing], errors);
     }
 
-    private static readonly HttpClient s_httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient s_httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
     private static readonly HttpClient s_ssmAdminHttpClient = SSMv1EndpointPolicy.CreateAdminHttpClient();
     private static readonly HttpClient s_ssmOwnedHttpClient = SSMv1EndpointPolicy.CreateOwnedHttpClient();
 
@@ -196,15 +202,16 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         OutlinePullData data;
         try
         {
-            data = await FetchOutlineAsync(probeGroup, httpClient, cancellationToken);
+            using var api = CreateOutlineClient(httpClient, probeGroup);
+            data = await FetchOutlineAsync(probeGroup, api, cancellationToken);
             bool mutated = false;
             if (applyDefaultUser && !string.IsNullOrEmpty(defaultUser))
             {
                 var adminKey = data.AccessKeys.FirstOrDefault(x => x.Id == "0");
                 if (adminKey is not null && !string.Equals(adminKey.Name, defaultUser, StringComparison.Ordinal))
                 {
-                    using var api = CreateOutlineClient(httpClient, probeGroup);
-                    await EnsureSuccessAsync(probeGroup.Name, await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken), cancellationToken);
+                    using var response = await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken);
+                    await EnsureSuccessAsync(probeGroup.Name, response, cancellationToken);
                     mutated = true;
                 }
             }
@@ -212,19 +219,19 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             {
                 if (probeGroup.PerUserDataLimitInBytes > 0L)
                 {
-                    using var api = CreateOutlineClient(httpClient, probeGroup);
-                    await EnsureSuccessAsync(probeGroup.Name, await api.SetDataLimitAsync(probeGroup.PerUserDataLimitInBytes, cancellationToken), cancellationToken);
+                    using var response = await api.SetDataLimitAsync(probeGroup.PerUserDataLimitInBytes, cancellationToken);
+                    await EnsureSuccessAsync(probeGroup.Name, response, cancellationToken);
                     mutated = true;
                 }
                 else if (data.Info.AccessKeyDataLimit is not null)
                 {
-                    using var api = CreateOutlineClient(httpClient, probeGroup);
-                    await EnsureSuccessAsync(probeGroup.Name, await api.DeleteDataLimitAsync(cancellationToken), cancellationToken);
+                    using var response = await api.DeleteDataLimitAsync(cancellationToken);
+                    await EnsureSuccessAsync(probeGroup.Name, response, cancellationToken);
                     mutated = true;
                 }
             }
             if (mutated)
-                data = await FetchOutlineAsync(probeGroup, httpClient, cancellationToken);
+                data = await FetchOutlineAsync(probeGroup, api, cancellationToken);
         }
         catch (Exception ex) when (ex is GroupApiRequestException or HttpRequestException or JsonException)
         {
@@ -287,20 +294,36 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         if (group?.OutlineApiUrl is null)
             return null;
         var httpClient = s_httpClient;
+        OutlinePullData data;
         using (var api = CreateOutlineClient(httpClient, group))
         {
             if (!string.IsNullOrEmpty(name))
-                await EnsureSuccessAsync(group.Name, await api.SetServerNameAsync(name, cancellationToken), cancellationToken);
+            {
+                using var response = await api.SetServerNameAsync(name, cancellationToken);
+                await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            }
             if (!string.IsNullOrEmpty(hostname))
-                await EnsureSuccessAsync(group.Name, await api.SetServerHostnameAsync(hostname, cancellationToken), cancellationToken);
+            {
+                using var response = await api.SetServerHostnameAsync(hostname, cancellationToken);
+                await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            }
             if (port is int value)
-                await EnsureSuccessAsync(group.Name, await api.SetAccessKeysPortAsync(value, cancellationToken), cancellationToken);
+            {
+                using var response = await api.SetAccessKeysPortAsync(value, cancellationToken);
+                await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            }
             if (metrics is bool enabled)
-                await EnsureSuccessAsync(group.Name, await api.SetServerMetricsAsync(enabled, cancellationToken), cancellationToken);
+            {
+                using var response = await api.SetServerMetricsAsync(enabled, cancellationToken);
+                await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            }
             if (!string.IsNullOrEmpty(defaultUser))
-                await EnsureSuccessAsync(group.Name, await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken), cancellationToken);
+            {
+                using var response = await api.SetAccessKeyNameAsync("0", defaultUser, cancellationToken);
+                await EnsureSuccessAsync(group.Name, response, cancellationToken);
+            }
+            data = await FetchOutlineAsync(group, api, cancellationToken);
         }
-        var data = await FetchOutlineAsync(group, httpClient, cancellationToken);
 
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -424,7 +447,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     .Where(x => x.Id != "0" && (targetSet is null || targetSet.Contains(x.Name)))
                     .ToArray();
                 foreach (var key in keysToDelete)
-                    await EnsureSuccessAsync(group.Name, await api.DeleteAccessKeyAsync(key.Id, cancellationToken), cancellationToken);
+                {
+                    using var deleteResponse = await api.DeleteAccessKeyAsync(key.Id, cancellationToken);
+                    await EnsureSuccessAsync(group.Name, deleteResponse, cancellationToken);
+                }
 
                 var adminKeyName = existingKeys.FirstOrDefault(x => x.Id == "0")?.Name;
                 var rotatedCredentials = new List<MembershipCredential>();
@@ -438,12 +464,16 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                     await EnsureSuccessAsync(group.Name, response, cancellationToken);
                     var created = await response.Content.ReadFromJsonAsync(OutlineJsonSerializerContext.Default.OutlineAccessKey, cancellationToken)
                         ?? throw new GroupApiRequestException(group.Name, "Deserialized access key is null", null);
-                    await EnsureSuccessAsync(group.Name, await api.SetAccessKeyNameAsync(created.Id, membership.UserName, cancellationToken), cancellationToken);
+                    using (var nameResponse = await api.SetAccessKeyNameAsync(created.Id, membership.UserName, cancellationToken))
+                        await EnsureSuccessAsync(group.Name, nameResponse, cancellationToken);
                     long limit = membership.DataLimitInBytes > 0L
                         ? membership.DataLimitInBytes
                         : userPerGroupLimits.GetValueOrDefault(membership.UserId);
                     if (limit > 0L)
-                        await EnsureSuccessAsync(group.Name, await api.SetAccessKeyDataLimitAsync(created.Id, limit, cancellationToken), cancellationToken);
+                    {
+                        using var limitResponse = await api.SetAccessKeyDataLimitAsync(created.Id, limit, cancellationToken);
+                        await EnsureSuccessAsync(group.Name, limitResponse, cancellationToken);
+                    }
                     rotatedCredentials.Add(new(membership.UserId, created.Method, created.Password));
                 }
 
@@ -676,6 +706,11 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
     private static async Task<OutlinePullData> FetchOutlineAsync(GroupRecord group, HttpClient httpClient, CancellationToken cancellationToken)
     {
         using var api = CreateOutlineClient(httpClient, group);
+        return await FetchOutlineAsync(group, api, cancellationToken);
+    }
+
+    private static async Task<OutlinePullData> FetchOutlineAsync(GroupRecord group, OutlineApiClient api, CancellationToken cancellationToken)
+    {
         var info = await api.GetServerInfoAsync(cancellationToken)
             ?? throw new GroupApiRequestException(group.Name, "Failed to pull server information", null);
         var accessKeys = (await api.GetAccessKeysAsync(cancellationToken))?.AccessKeys ?? [];
@@ -767,7 +802,10 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         var memberNames = memberships.Select(x => x.UserName).ToHashSet(StringComparer.Ordinal);
 
         foreach (var key in accessKeys.Where(x => x.Id != "0" && !memberNames.Contains(x.Name)))
-            await EnsureSuccessAsync(group.Name, await api.DeleteAccessKeyAsync(key.Id, cancellationToken), cancellationToken);
+        {
+            using var deleteResponse = await api.DeleteAccessKeyAsync(key.Id, cancellationToken);
+            await EnsureSuccessAsync(group.Name, deleteResponse, cancellationToken);
+        }
 
         var resultKeys = new List<OutlineKeyRecord>(memberships.Length + 1);
         var credentials = new List<MembershipCredential>(memberships.Length);
@@ -783,7 +821,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 await EnsureSuccessAsync(group.Name, response, cancellationToken);
                 key = await response.Content.ReadFromJsonAsync(OutlineJsonSerializerContext.Default.OutlineAccessKey, cancellationToken)
                     ?? throw new GroupApiRequestException(group.Name, "Deserialized access key is null", null);
-                await EnsureSuccessAsync(group.Name, await api.SetAccessKeyNameAsync(key.Id, membership.UserName, cancellationToken), cancellationToken);
+                using (var nameResponse = await api.SetAccessKeyNameAsync(key.Id, membership.UserName, cancellationToken))
+                    await EnsureSuccessAsync(group.Name, nameResponse, cancellationToken);
                 key.Name = membership.UserName;
             }
             else if (key.Id == "0")
@@ -795,12 +834,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 : userPerGroupLimits.GetValueOrDefault(membership.UserId);
             if (limit > 0L)
             {
-                await EnsureSuccessAsync(group.Name, await api.SetAccessKeyDataLimitAsync(key.Id, limit, cancellationToken), cancellationToken);
+                using var limitResponse = await api.SetAccessKeyDataLimitAsync(key.Id, limit, cancellationToken);
+                await EnsureSuccessAsync(group.Name, limitResponse, cancellationToken);
                 key.DataLimit = new(limit);
             }
             else if (key.DataLimit is not null)
             {
-                await EnsureSuccessAsync(group.Name, await api.DeleteAccessKeyDataLimitAsync(key.Id, cancellationToken), cancellationToken);
+                using var deleteLimitResponse = await api.DeleteAccessKeyDataLimitAsync(key.Id, cancellationToken);
+                await EnsureSuccessAsync(group.Name, deleteLimitResponse, cancellationToken);
                 key.DataLimit = null;
             }
             resultKeys.Add(new OutlineKeyRecord
@@ -835,9 +876,15 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 resultKeys[i].Position = i;
         }
         if (group.PerUserDataLimitInBytes > 0L)
-            await EnsureSuccessAsync(group.Name, await api.SetDataLimitAsync(group.PerUserDataLimitInBytes, cancellationToken), cancellationToken);
+        {
+            using var setLimitResponse = await api.SetDataLimitAsync(group.PerUserDataLimitInBytes, cancellationToken);
+            await EnsureSuccessAsync(group.Name, setLimitResponse, cancellationToken);
+        }
         else
-            await EnsureSuccessAsync(group.Name, await api.DeleteDataLimitAsync(cancellationToken), cancellationToken);
+        {
+            using var deleteLimitResponse = await api.DeleteDataLimitAsync(cancellationToken);
+            await EnsureSuccessAsync(group.Name, deleteLimitResponse, cancellationToken);
+        }
         return new(resultKeys, credentials);
     }
 

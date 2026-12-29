@@ -43,7 +43,7 @@ public class ManagementTelegramTests
             updates.Writer.Complete();
             await handler.RunAsync(updates.Reader);
         }
-        var tokens = new ManagementTokenStore(store.Options);
+        var owned = new OwnedResourceDatabase(store.Options);
         var (_, hash) = ManagementToken.Generate();
         var otherHash = new string('c', 64);
         await Run((1, ChatType.Group, "/token_add shared " + hash),
@@ -63,7 +63,7 @@ public class ManagementTelegramTests
         var generated = ExtractMarkdownCodeBlock(replies.Texts[5]);
         var generatedHash = ManagementToken.HashBearer(generated);
         await Assert.That(generatedHash).IsNotNull();
-        await Assert.That((await tokens.ReadAuthorizedAsync(generatedHash!)).Value).IsEqualTo("alice");
+        await Assert.That((await owned.ResolveBearerAsync(generatedHash!))?.Name).IsEqualTo("alice");
         await Assert.That(replies.Texts[6]).IsEqualTo("Token not found.");
         await Assert.That(replies.Texts[7]).Contains("novice");
         await Assert.That(replies.Texts[7]).Contains("shared");
@@ -72,7 +72,7 @@ public class ManagementTelegramTests
         await Assert.That(replies.FailedToken).IsNotNull();
         await Assert.That(replies.Texts[^1]).Contains("outcome is uncertain");
         await Run((1, ChatType.Private, "/token_revoke novice"), (1, ChatType.Private, "/token_revoke shared"), (1, ChatType.Private, "/token_revoke lost"));
-        await Assert.That((await tokens.ReadAuthorizedAsync(generatedHash!)).Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+        await Assert.That(await owned.ResolveBearerAsync(generatedHash!)).IsNull();
         var logs = string.Join("\n", logger.Messages);
         await Assert.That(logs.Contains(hash, StringComparison.OrdinalIgnoreCase)).IsFalse();
         await Assert.That(logs.Contains(generated, StringComparison.Ordinal)).IsFalse();

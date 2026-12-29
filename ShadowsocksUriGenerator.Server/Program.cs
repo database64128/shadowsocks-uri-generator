@@ -65,6 +65,8 @@ if (scheduledTasksOptions.Enabled)
 
 if (enableBotWebhook)
 {
+    TelegramBotWebhookService.ConfigureHttpClient(
+        builder.Services.AddHttpClient(BotService.HttpClientName));
     builder.Services.Configure<BotConfig>(builder.Configuration.GetSection(BotConfig.SectionName));
     builder.Services.Configure<TelegramBotWebhookOptions>(botWebhookSection);
     builder.Services.AddTelegramWebhookJsonOptions();

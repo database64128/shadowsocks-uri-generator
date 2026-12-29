@@ -35,16 +35,20 @@ public class CliSettingsTests
             var failedRotation = await Run(directory, ["outline-server", "rotate-password", "--groups", "missing"]);
             await Assert.That(failedRotation.ExitCode).IsNotEqualTo(0);
             await Assert.That(failedRotation.Output).Contains("Group missing not found");
+            var clearBaseUrl = await Run(directory, ["settings", "set", "--api-server-base-url", ""]);
+            await Assert.That(clearBaseUrl.ExitCode).IsEqualTo(0);
+            await Assert.That((await store.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("");
+            var invalidConcurrency = await Run(directory, ["settings", "set", "--api-request-concurrency", "0"]);
+            await Assert.That(invalidConcurrency.ExitCode).IsEqualTo(1);
             var denied = await Run(directory, ["service"]);
             await Assert.That(denied.ExitCode).IsNotEqualTo(0);
-            await Assert.That(denied.Output).Contains("moved to the server");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
             await Assert.That(File.Exists(Path.Combine(directory, "Settings.json"))).IsFalse();
             var help = await Run(directory, ["user", "--help"]);
             await Assert.That(help.ExitCode).IsEqualTo(0);
-            var interactive = await Run(directory, ["interactive"], "user add repl-user\nservice\nexit\n");
-            await Assert.That(interactive.Output).Contains("moved to the server");
+            var interactive = await Run(directory, ["interactive"], "user add repl-user\nsettings set --api-server-base-url https://repl.example.com/\nexit\n");
             await Assert.That(await store.FindUserAsync("repl-user")).IsNotNull();
+            await Assert.That((await store.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://repl.example.com");
             await Assert.That(File.Exists(Path.Combine(directory, "Users.json"))).IsFalse();
         }
         finally

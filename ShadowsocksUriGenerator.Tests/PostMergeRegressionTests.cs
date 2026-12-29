@@ -27,6 +27,57 @@ namespace ShadowsocksUriGenerator.Tests;
 public class PostMergeRegressionTests
 {
     [Test]
+    public async Task TelegramBotHttpClientPipelineNeverLogsBotTokenInServerOrLongPolling()
+    {
+        const string fakeToken = "999888777:AAFakeSecretBotTokenForHttpClientLogLeakRegression";
+
+        // Positive control: a default named HttpClient without RemoveAllLoggers logs the /bot<token>/... path at Information.
+        var controlLogProvider = new CapturingLoggerProvider();
+        var controlServices = new ServiceCollection();
+        controlServices.AddLogging(logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Trace);
+            logging.AddProvider(controlLogProvider);
+        });
+        controlServices.AddHttpClient("UnprotectedControl")
+            .ConfigurePrimaryHttpMessageHandler(() => new StubTelegramGetMeTransport());
+        using (var controlProvider = controlServices.BuildServiceProvider())
+        {
+            var controlClient = controlProvider.GetRequiredService<IHttpClientFactory>().CreateClient("UnprotectedControl");
+            var controlBot = new TelegramBotClient(new TelegramBotClientOptions(fakeToken), controlClient);
+            _ = await controlBot.GetMe();
+        }
+        await Assert.That(controlLogProvider.Entries.Any(line => line.Contains(fakeToken, StringComparison.Ordinal))).IsTrue();
+
+        // Both production pipelines (Server webhook and LongPolling) must emit zero log entries containing the bot token even at Trace level.
+        foreach (Action<IHttpClientBuilder> configureProductionPipeline in new Action<IHttpClientBuilder>[]
+        {
+            builder => TelegramBotWebhookService.ConfigureHttpClient(builder),
+            builder => LongPollingBotService.ConfigureHttpClient(builder),
+        })
+        {
+            var logProvider = new CapturingLoggerProvider();
+            var services = new ServiceCollection();
+            services.AddLogging(logging =>
+            {
+                logging.SetMinimumLevel(LogLevel.Trace);
+                logging.AddProvider(logProvider);
+            });
+            var builder = services.AddHttpClient(BotService.HttpClientName);
+            configureProductionPipeline(builder);
+            builder.ConfigurePrimaryHttpMessageHandler(() => new StubTelegramGetMeTransport());
+
+            using var provider = services.BuildServiceProvider();
+            var httpClient = provider.GetRequiredService<IHttpClientFactory>().CreateClient(BotService.HttpClientName);
+            var bot = new TelegramBotClient(new TelegramBotClientOptions(fakeToken), httpClient);
+            var me = await bot.GetMe();
+
+            await Assert.That(me.Username).IsEqualTo("examplebot");
+            await Assert.That(logProvider.Entries.Any(line => line.Contains(fakeToken, StringComparison.Ordinal))).IsFalse();
+        }
+    }
+
+    [Test]
     public async Task LongPollingStartAsyncDoesNotBlockWhenTelegramIsUnreachable()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -214,6 +265,14 @@ public class PostMergeRegressionTests
             SqliteConnection.ClearAllPools();
             TestDirectory.Delete(directory, recursive: true);
         }
+
+        // Verify pinned-certificate OutlineApiClient preserves the caller HttpClient's Timeout.
+        using var callerClient = new HttpClient { Timeout = TimeSpan.FromSeconds(17) };
+        var pinnedKey = new ShadowsocksUriGenerator.Outline.OutlineApiKey(
+            new Uri("https://outline.example.com/prefix"),
+            new string('a', 64));
+        using var pinnedClient = new ShadowsocksUriGenerator.Outline.OutlineApiClient(callerClient, pinnedKey);
+        await Assert.That(pinnedClient.Timeout).IsEqualTo(TimeSpan.FromSeconds(17));
     }
 
     [Test]
@@ -590,6 +649,45 @@ public class PostMergeRegressionTests
                     Encoding.UTF8,
                     "application/json"),
             };
+        }
+    }
+
+    private sealed class StubTelegramGetMeTransport : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"ok\":true,\"result\":{\"id\":123456,\"is_bot\":true,\"first_name\":\"Example\",\"username\":\"examplebot\"}}",
+                    Encoding.UTF8,
+                    "application/json"),
+            });
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new EntryLogger(categoryName, Entries);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class EntryLogger(string category, System.Collections.Concurrent.ConcurrentQueue<string> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+            {
+                entries.Enqueue($"[{category}:Scope] {state}");
+                return null;
+            }
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                entries.Enqueue($"[{category}:{logLevel}] {formatter(state, exception)} {exception}");
+            }
         }
     }
 }

@@ -40,10 +40,9 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         await Assert.That(await store.ReadAsync(db => db.Nodes.AsNoTracking().AnyAsync(x => x.Uuid == lowerUuid))).IsTrue();
         await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 4242))).UserId).IsEqualTo(1);
 
-        var management = new ManagementTokenStore(store.Options);
-        var owner = await management.ReadAuthorizedAsync(database.ManagementTokenHash);
-        await Assert.That(owner.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(owner.Value).IsEqualTo("alice");
+        var owner = await new OwnedResourceDatabase(store.Options).ResolveBearerAsync(database.ManagementTokenHash);
+        await Assert.That(owner).IsNotNull();
+        await Assert.That(owner!.Name).IsEqualTo("alice");
         var linked = await new TelegramStore(store.Options).GetLinkedUserAsync(4242);
         await Assert.That(linked.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(linked.Value!.DeliverySecret).IsEqualTo(AliceSecret);

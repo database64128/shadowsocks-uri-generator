@@ -12,10 +12,19 @@ public sealed partial class LongPollingBotService(
     ILogger<LongPollingBotService> logger,
     IOptionsMonitor<BotConfig> botConfigOptions,
     IHttpClientFactory httpClientFactory,
-    DbContextOptions<StorageContext> databaseOptions) : BotService(logger, httpClientFactory.CreateClient(), databaseOptions, botConfigOptions)
+    DbContextOptions<StorageContext> databaseOptions) : BotService(logger, () => httpClientFactory.CreateClient(HttpClientName), databaseOptions, botConfigOptions)
 {
     private Task? _startupTask;
     private Task? _pollUpdatesTask;
+
+    public static IHttpClientBuilder ConfigureHttpClient(IHttpClientBuilder builder) =>
+        builder
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            })
+            .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+            .RemoveAllLoggers();
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {

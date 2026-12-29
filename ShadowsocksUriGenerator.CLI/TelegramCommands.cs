@@ -8,14 +8,14 @@ namespace ShadowsocksUriGenerator.CLI;
 
 internal static class TelegramCommands
 {
-    public static Command Create()
+    public static Command Create(Func<CancellationToken, Task<StorageDatabase>> openStore)
     {
         var telegramId = new Argument<long>("telegram-user-id") { Description = "Telegram user ID of the existing association." };
 
         var associationList = new Command("list", "List Telegram associations.");
         associationList.Aliases.Add("l");
         associationList.Aliases.Add("ls");
-        associationList.SetAction(async (_, ct) => await RunTelegramStoreAsync(async store =>
+        associationList.SetAction(async (_, ct) => await RunTelegramStoreAsync(openStore, async store =>
         {
             var associations = await store.ListAssociationsAsync(ct);
             Console.WriteLine($"Associations: {associations.Count}");
@@ -51,7 +51,7 @@ internal static class TelegramCommands
         associationRemove.Aliases.Add("rm");
         associationRemove.Aliases.Add("del");
         associationRemove.Aliases.Add("delete");
-        associationRemove.SetAction(async (result, ct) => await RunTelegramStoreAsync(async store =>
+        associationRemove.SetAction(async (result, ct) => await RunTelegramStoreAsync(openStore, async store =>
         {
             var id = result.GetValue(telegramId);
             if (id <= 0)
@@ -96,6 +96,9 @@ internal static class TelegramCommands
         return command;
     }
 
-    private static Task<int> RunTelegramStoreAsync(Func<TelegramStore, Task<int>> action, CancellationToken ct) =>
-        ManagementTokenCommands.RunStoreAsync(store => action(new TelegramStore(store.Options)), "Telegram operation failed", ct);
+    private static Task<int> RunTelegramStoreAsync(
+        Func<CancellationToken, Task<StorageDatabase>> openStore,
+        Func<TelegramStore, Task<int>> action,
+        CancellationToken ct) =>
+        ManagementTokenCommands.RunStoreAsync(openStore, store => action(new TelegramStore(store.Options)), "Telegram operation failed", ct);
 }

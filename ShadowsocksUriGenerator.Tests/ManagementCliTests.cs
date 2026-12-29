@@ -30,9 +30,10 @@ public class ManagementCliTests
             var tokenHash = ManagementToken.HashBearer(token);
             await Assert.That(tokenHash).IsNotNull();
             var tokens = new ManagementTokenStore(store.Options);
-            var authenticated = await tokens.ReadAuthorizedAsync(tokenHash!.ToLowerInvariant());
-            await Assert.That(authenticated.Status).IsEqualTo(ManagementTokenStatus.Success);
-            await Assert.That(authenticated.Value).IsEqualTo("alice");
+            var owned = new OwnedResourceDatabase(store.Options);
+            var authenticated = await owned.ResolveBearerAsync(tokenHash!.ToLowerInvariant());
+            await Assert.That(authenticated).IsNotNull();
+            await Assert.That(authenticated!.Name).IsEqualTo("alice");
             var list = await Run(directory, "management-token", "list", "alice");
             await Assert.That(list.ExitCode).IsEqualTo(0);
             await Assert.That(list.Output.Trim()).IsEqualTo("phone");
@@ -48,8 +49,8 @@ public class ManagementCliTests
             await Assert.That((await Run(directory, "management-token", "issue", "missing", "new")).ExitCode).IsNotEqualTo(0);
             await Assert.That((await Run(directory, "management-token", "revoke", "alice", "phone")).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, "management-token", "revoke", "alice", "phone")).ExitCode).IsNotEqualTo(0);
-            var revoked = await tokens.ReadAuthorizedAsync(tokenHash!.ToLowerInvariant());
-            await Assert.That(revoked.Status).IsEqualTo(ManagementTokenStatus.TokenNotFound);
+            var revoked = await owned.ResolveBearerAsync(tokenHash!.ToLowerInvariant());
+            await Assert.That(revoked).IsNull();
             await Assert.That((await Run(directory, "management-token", "list", "bob")).Output.Trim()).IsEqualTo("manual");
 
             var associations = await Run(directory, "telegram", "association", "list");

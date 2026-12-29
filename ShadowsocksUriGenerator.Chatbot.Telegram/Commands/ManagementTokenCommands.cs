@@ -68,7 +68,7 @@ public static class ManagementTokenCommands
     {
         ManagementTokenStatus.Success => "Done.",
         ManagementTokenStatus.NotLinked => "Link your account first with /link.",
-        ManagementTokenStatus.UserNotFound or ManagementTokenStatus.AmbiguousUser => "Your linked user does not exist or is ambiguous; contact the administrator.",
+        ManagementTokenStatus.UserNotFound => "Your linked user does not exist; contact the administrator.",
         ManagementTokenStatus.TokenNotFound => "Token not found.",
         ManagementTokenStatus.DuplicateName => "A token with that name already exists.",
         ManagementTokenStatus.DuplicateHash => "That token hash is already in use.",

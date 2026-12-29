@@ -19,9 +19,6 @@ public enum TelegramAssociationResult
 
     /// <summary>The Telegram user is not linked.</summary>
     NotLinked,
-
-    /// <summary>Multiple users matched the lookup criteria.</summary>
-    AmbiguousUser,
 }
 
 /// <summary>Describes an association between a Telegram user and a local user.</summary>
@@ -43,52 +40,12 @@ public sealed class TelegramStore(DbContextOptions<StorageContext> options)
             : new(ManagementTokenStatus.Success, user);
     }
 
-    /// <summary>Resolves the linked user and runs a callback while holding a write transaction.</summary>
-    public async Task<ManagementTokenResult<T>> ExecuteLinkedAsync<T>(long telegramUserId, Func<TelegramLinkedUser, CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var user = await FindLinkedUserAsync(db, telegramUserId, cancellationToken);
-        if (user is null)
-            return new(ManagementTokenStatus.NotLinked);
-        var value = await action(user, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return new(ManagementTokenStatus.Success, value);
-    }
-
     private static async Task<TelegramLinkedUser?> FindLinkedUserAsync(StorageContext db, long telegramUserId, CancellationToken cancellationToken) =>
         await (from association in db.BotAssociations.AsNoTracking()
                join candidate in db.Users.AsNoTracking() on association.UserId equals candidate.Id
                where association.TelegramUserId == telegramUserId
                select new TelegramLinkedUser(candidate.Id, candidate.Name, candidate.DeliverySecret))
             .SingleOrDefaultAsync(cancellationToken);
-
-    /// <summary>Links a Telegram user to the user matching the given delivery secret.</summary>
-    public async Task<TelegramAssociationResult> LinkAsync(long telegramUserId, string deliverySecret, CancellationToken cancellationToken = default)
-    {
-        await using var db = new StorageContext(options);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var users = await db.Users.AsNoTracking()
-            .Where(x => x.DeliverySecret == deliverySecret)
-            .Select(x => new { x.Id, x.DeliverySecret })
-            .Take(2)
-            .ToArrayAsync(cancellationToken);
-        if (users.Length == 0)
-            return TelegramAssociationResult.UserNotFound;
-        if (users.Length > 1)
-            return TelegramAssociationResult.AmbiguousUser;
-
-        int userId = users[0].Id;
-        if (await db.BotAssociations.AsNoTracking().AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken))
-            return TelegramAssociationResult.AlreadyLinked;
-        db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = telegramUserId, UserId = userId });
-        await BumpRevisionAsync(db, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return TelegramAssociationResult.Success;
-    }
 
     /// <summary>Links a Telegram user to a user by numeric user ID.</summary>
     public async Task<TelegramAssociationResult> LinkByUserIdAsync(long telegramUserId, int userId, CancellationToken cancellationToken = default)

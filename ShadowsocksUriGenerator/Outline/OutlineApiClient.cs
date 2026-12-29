@@ -29,6 +29,8 @@ public sealed class OutlineApiClient : IDisposable
     /// <param name="apiKey">Outline API key.</param>
     public OutlineApiClient(HttpClient httpClient, OutlineApiKey apiKey)
     {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(apiKey);
         if (string.IsNullOrEmpty(apiKey.CertSha256))
         {
             _httpClient = httpClient;
@@ -46,8 +48,12 @@ public sealed class OutlineApiClient : IDisposable
             SocketsHttpHandler socketsHttpHandler = new()
             {
                 SslOptions = sslClientAuthenticationOptions,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             };
-            _httpClient = new(socketsHttpHandler);
+            _httpClient = new(socketsHttpHandler)
+            {
+                Timeout = httpClient.Timeout,
+            };
             _disposeHttpClient = true;
         }
 

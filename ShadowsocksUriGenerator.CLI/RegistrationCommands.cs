@@ -5,7 +5,7 @@ namespace ShadowsocksUriGenerator.CLI;
 
 internal static class RegistrationCommands
 {
-    public static Command Create()
+    public static Command Create(Func<CancellationToken, Task<StorageDatabase>> openStore)
     {
         var lifetime = new Option<int>("--hours") { Description = "Token lifetime in hours (1-168; default 24).", DefaultValueFactory = _ => 24 };
         var issue = new Command("issue", "Issue a single-use registration token.") { lifetime };
@@ -17,7 +17,7 @@ internal static class RegistrationCommands
                 Console.Error.WriteLine("Lifetime must be between 1 and 168 hours.");
                 return 1;
             }
-            var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
+            var store = await openStore(cancellationToken);
             var token = await new RegistrationTokenStore(store.Options).IssueRegistrationAsync(TimeSpan.FromHours(hours), cancellationToken);
             Console.WriteLine($"Registration token: {token.Token}");
             Console.WriteLine($"Expires at: {token.ExpiresAt:O}");

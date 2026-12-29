@@ -5,7 +5,7 @@ namespace ShadowsocksUriGenerator.CLI;
 
 internal static class ManagementTokenCommands
 {
-    public static Command Create()
+    public static Command Create(Func<CancellationToken, Task<StorageDatabase>> openStore)
     {
         var user = new Argument<string>("username") { Description = "Existing user name." };
         var name = new Argument<string>("name") { Description = "Name of the management token." };
@@ -21,7 +21,7 @@ internal static class ManagementTokenCommands
         });
 
         var issue = new Command("issue", "Generate and save a named token for a user; the secret is shown once after it is saved.") { user, name };
-        issue.SetAction(async (result, ct) => await RunTokenStoreAsync(async store =>
+        issue.SetAction(async (result, ct) => await RunTokenStoreAsync(openStore, async store =>
         {
             var username = result.GetValue(user)!;
             var tokenName = result.GetValue(name)!;
@@ -35,7 +35,7 @@ internal static class ManagementTokenCommands
         }, ct));
 
         var add = new Command("add", "Save a named token hash for a user.") { user, name, hash };
-        add.SetAction(async (result, ct) => await RunTokenStoreAsync(async store =>
+        add.SetAction(async (result, ct) => await RunTokenStoreAsync(openStore, async store =>
         {
             var username = result.GetValue(user)!;
             var tokenName = result.GetValue(name)!;
@@ -52,7 +52,7 @@ internal static class ManagementTokenCommands
         var list = new Command("list", "List a user's management token names.") { user };
         list.Aliases.Add("l");
         list.Aliases.Add("ls");
-        list.SetAction(async (result, ct) => await RunTokenStoreAsync(async store =>
+        list.SetAction(async (result, ct) => await RunTokenStoreAsync(openStore, async store =>
         {
             var username = result.GetValue(user)!;
             if (!ValidName(username, "User name")) return 1;
@@ -66,7 +66,7 @@ internal static class ManagementTokenCommands
         revoke.Aliases.Add("rm");
         revoke.Aliases.Add("del");
         revoke.Aliases.Add("delete");
-        revoke.SetAction(async (result, ct) => await RunTokenStoreAsync(async store =>
+        revoke.SetAction(async (result, ct) => await RunTokenStoreAsync(openStore, async store =>
         {
             var username = result.GetValue(user)!;
             var tokenName = result.GetValue(name)!;
@@ -86,11 +86,15 @@ internal static class ManagementTokenCommands
         return command;
     }
 
-    internal static async Task<int> RunStoreAsync(Func<StorageDatabase, Task<int>> action, string failurePrefix, CancellationToken ct)
+    internal static async Task<int> RunStoreAsync(
+        Func<CancellationToken, Task<StorageDatabase>> openStore,
+        Func<StorageDatabase, Task<int>> action,
+        string failurePrefix,
+        CancellationToken ct)
     {
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, ct);
+            var store = await openStore(ct);
             return await action(store);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -101,8 +105,11 @@ internal static class ManagementTokenCommands
         }
     }
 
-    private static Task<int> RunTokenStoreAsync(Func<ManagementTokenStore, Task<int>> action, CancellationToken ct) =>
-        RunStoreAsync(store => action(new ManagementTokenStore(store.Options)), "Management token operation failed", ct);
+    private static Task<int> RunTokenStoreAsync(
+        Func<CancellationToken, Task<StorageDatabase>> openStore,
+        Func<ManagementTokenStore, Task<int>> action,
+        CancellationToken ct) =>
+        RunStoreAsync(openStore, store => action(new ManagementTokenStore(store.Options)), "Management token operation failed", ct);
 
     private static bool ValidName(string value, string label)
     {
@@ -121,7 +128,6 @@ internal static class ManagementTokenCommands
         Console.Error.WriteLine(status switch
         {
             ManagementTokenStatus.UserNotFound => "User not found.",
-            ManagementTokenStatus.AmbiguousUser => "User UUID is ambiguous.",
             ManagementTokenStatus.NotLinked => "Telegram user is not associated with the specified user.",
             ManagementTokenStatus.TokenNotFound => "Token not found.",
             ManagementTokenStatus.DuplicateName => "A token with that name already exists for the user.",

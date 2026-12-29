@@ -68,9 +68,9 @@ public class RegistrationTokenStorageTests
         await Assert.That(result.UserId > 0).IsTrue();
         await Assert.That(result.ManagementToken).IsNotNull();
         await Assert.That((await tokens.RedeemRegistrationAsync(issued.Token, "another")).Status).IsEqualTo(RegistrationTokenStatus.InvalidToken);
-        var authorized = await new ManagementTokenStore(db.Store.Options).ReadAuthorizedAsync(ManagementToken.HashBearer(result.ManagementToken!)!);
-        await Assert.That(authorized.Status).IsEqualTo(ManagementTokenStatus.Success);
-        await Assert.That(authorized.Value).IsEqualTo("alice");
+        var authorized = await new OwnedResourceDatabase(db.Store.Options).ResolveBearerAsync(ManagementToken.HashBearer(result.ManagementToken!)!);
+        await Assert.That(authorized).IsNotNull();
+        await Assert.That(authorized!.Name).IsEqualTo("alice");
         var bot = await new TelegramStore(db.Store.Options).GetLinkedUserAsync(42);
         await Assert.That(bot.Status).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(bot.Value!.Id).IsEqualTo(result.UserId);

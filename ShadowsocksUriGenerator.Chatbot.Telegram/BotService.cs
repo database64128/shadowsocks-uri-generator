@@ -12,20 +12,23 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram;
 
 public abstract partial class BotService : IHostedService
 {
+    public const string HttpClientName = "TelegramBot";
+
     private readonly ILogger<BotService> _logger;
-    private readonly HttpClient _httpClient;
+    private readonly Func<HttpClient> _createHttpClient;
     private readonly DbContextOptions<StorageContext> _databaseOptions;
     private readonly IOptionsMonitor<BotConfig> _botConfigOptions;
     private readonly ChannelReader<Update> _updateReader;
 
     public BotService(
         ILogger<BotService> logger,
-        HttpClient httpClient,
+        Func<HttpClient> createHttpClient,
         DbContextOptions<StorageContext> databaseOptions,
         IOptionsMonitor<BotConfig> botConfigOptions)
     {
+        ArgumentNullException.ThrowIfNull(createHttpClient);
         _logger = logger;
-        _httpClient = httpClient;
+        _createHttpClient = createHttpClient;
         _databaseOptions = databaseOptions;
         _botConfigOptions = botConfigOptions;
         Channel<Update> updateChannel = Channel.CreateBounded<Update>(new BoundedChannelOptions(64)
@@ -61,7 +64,8 @@ public abstract partial class BotService : IHostedService
         {
             RetryCount = 7,
         };
-        TelegramBotClient bot = new(options, _httpClient);
+        HttpClient httpClient = _createHttpClient();
+        TelegramBotClient bot = new(options, httpClient);
         User me;
 
         while (true)

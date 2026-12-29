@@ -71,7 +71,7 @@ namespace ShadowsocksUriGenerator.CLI
             }
             else if (hasGroups && hasAllGroups)
             {
-                commandResult.AddError("You can't specify target groups when targeting all users with `--all-groups`.");
+                commandResult.AddError("You can't specify target groups when targeting all groups with `--all-groups`.");
             }
         }
 

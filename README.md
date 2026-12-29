@@ -58,20 +58,23 @@ The shipped `appsettings.json` starts with scheduled tasks disabled, no trusted
 management proxies, and the Telegram webhook disabled (empty URL). Set these
 options for your deployment as described below. When running under systemd, the
 server automatically uses the systemd console log formatter and sends readiness
-and shutdown notifications (`Type=notify`). The SQLite database path is configured by
-`Storage:DatabasePath` (default: `data.db`); relative paths resolve against the
-server content root. The server creates the database when the file does not
-exist and no legacy JSON files are present beside it.
+and shutdown notifications (`Type=notify`). The SQLite database is configured by
+`ConnectionStrings:Storage` (default: `Data Source=data.db`); relative `Data Source`
+paths resolve against the server content root, and in-memory, read-only, or
+`file:` URI data sources are rejected at startup. The server creates the database
+when the file does not exist and no legacy JSON files are present beside it.
 
 API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
 (ReDoc); the OpenAPI document is at `/openapi/v1.json`. When using a
 reverse-proxy prefix, expose these routes under that prefix too.
 
-To run scheduled tasks in the server, set `ScheduledTasks:Enabled` to `true` in
-server configuration (or set the environment variable `ScheduledTasks__Enabled=true`).
-The task interval and operations are configured through the existing CLI settings.
+To run scheduled tasks in the server, configure the `ScheduledTasks` section in
+`appsettings.json` (or via `ScheduledTasks__*` environment variables): set
+`ScheduledTasks:Enabled` to `true`, `ScheduledTasks:IntervalSecs` (default `900`,
+must be `> 0`), `ScheduledTasks:PullFromServers` (default `true`), and
+`ScheduledTasks:DeployToServers` (default `false`).
 The worker is disabled by default to avoid running it twice during an upgrade:
-stop and disable the old `ss-uri-gen.service` before enabling it in the server.
+stop and disable any old `ss-uri-gen.service` before enabling it in the server.
 For systemd, set `Environment=ScheduledTasks__Enabled=true` in a drop-in for
 `ss-uri-gen-server.service` and restart the server. The server worker uses SQLite.
 Enable the worker on only one server instance; multiple workers can repeat the
@@ -83,8 +86,9 @@ A database transaction cannot undo remote calls; in particular, SSMv1 statistics
 cleared remotely can be lost if a request or database commit fails. Monitor
 worker errors and maintain independent backups.
 
-To generate API URLs and tokens, make sure to set `ApiServerBaseUrl` and `ApiServerSecretPath`.
-The secret path is a **URL-generation setting**, not an access-control rule in the
+To generate API URLs and tokens, set `ApiServerBaseUrl` (including any reverse-proxy
+secret path prefix, e.g., `https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`).
+Any path prefix in `ApiServerBaseUrl` is a **URL-generation setting**, not an access-control rule in the
 server. Configure a reverse proxy to accept that prefix and strip it before
 forwarding requests to the server's root routes, and restrict direct access to the
 server. Delivery URLs grant access to user configurations, so a secret path alone is
@@ -94,8 +98,8 @@ reports; configure the reverse proxy and ASP.NET Core logging accordingly. Prote
 existing logs and backups because they may already contain delivery credentials.
 
 ```console
-$ # Set ApiServerBaseUrl and ApiServerSecretPath.
-$ ss-uri-gen settings set --api-server-base-url https://example.com --api-server-secret-path 8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52
+$ # Set ApiServerBaseUrl (including any reverse-proxy secret path prefix; pass "" to clear).
+$ ss-uri-gen settings set --api-server-base-url https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52
 $ # Get API URLs and tokens from CLI.
 $ ss-uri-gen online-config get-links
 ```
@@ -113,8 +117,8 @@ $ ss-uri-gen --help
 $ # Enter interactive mode (REPL).
 $ ss-uri-gen interactive
 
-$ # Configure the scheduled worker; enable it in the server configuration.
-$ ss-uri-gen settings set --service-run-interval-secs 3600 --service-pull-from-servers true
+$ # Configure shared database settings (e.g., SSMv1 traffic retention days and API request concurrency).
+$ ss-uri-gen settings set --ssm-traffic-retention-days 90 --api-request-concurrency 32
 
 $ # Add users.
 $ ss-uri-gen user add MyUserA MyUserB
@@ -162,8 +166,8 @@ $ ss-uri-gen group get-data-usage MyGroupA
 $ # Print all users' online config API URLs and tokens.
 $ ss-uri-gen online-config get-links
 
-$ # Associate a group with an Outline server.
-$ ss-uri-gen outline-server add MyGroupA '{"apiUrl":"https://localhost/example","certSha256":"EXAMPLE"}'
+$ # Associate a group with an Outline server (optionally setting access key 0's default user and applying per-user data limit).
+$ ss-uri-gen outline-server add MyGroupA '{"apiUrl":"https://localhost/example","certSha256":"EXAMPLE"}' --default-user MyUserA --apply-data-limit true
 
 $ # Change Outline server settings.
 $ ss-uri-gen outline-server set MyGroupA --name MyOutlineA --hostname github.com --metrics true
@@ -176,9 +180,6 @@ $ ss-uri-gen group deploy MyGroupA
 
 $ # Generate data usage report and export as CSV to current directory.
 $ ss-uri-gen report --csv-outdir .
-
-$ # Set default user for Outline server's access key id 0.
-$ ss-uri-gen settings set --outline-server-global-default-user MyUserA
 
 ```
 
@@ -208,9 +209,10 @@ files. SQLite uses WAL mode; store the database on a local filesystem, and use
 SQLite's online backup API or stop all writers and close connections before copying
 it. A live `data.db` copy alone may omit committed changes in `data.db-wal`.
 WAL permits readers alongside a writer, but SQLite still serializes writers.
-The main CLI uses SQLite by default. The old CLI `service` command no longer
-runs scheduled work: stop any old CLI service before enabling
-`ScheduledTasks:Enabled` on the SQLite server.
+The main CLI uses SQLite by default. Scheduled background sync runs in
+`ss-uri-gen-server` (the legacy `ss-uri-gen service` CLI subcommand has been
+removed): stop any old CLI service before enabling `ScheduledTasks:Enabled` on
+the SQLite server.
 User removal clears database ownership and Telegram associations; group
 pull/deploy and Outline operations may call remote servers, whose effects
 cannot be rolled back if the database transaction fails.
@@ -221,7 +223,8 @@ configured in `appsettings.json` rather than SQLite. EF Core does not support
 Native AOT or trimming for these executables.
 
 Place the migrated `data.db` in the working directory shared by the server and
-CLIs, or point the server at it with `Storage:DatabasePath`. Check the working
+CLIs, or point the server/bot at it with `ConnectionStrings:Storage` (for example
+`"Data Source=/path/to/data.db"` or `ConnectionStrings__Storage="Data Source=/path/to/data.db"`). Check the working
 directory before starting any executable: an empty unrelated directory creates
 a separate empty database. The server, webhook bot,
 scheduled worker, and optional separate long-polling bot use SQLite. Run only one bot instance at a time and keep older JSON-backed
@@ -229,6 +232,23 @@ processes stopped to prevent divergent data. If legacy JSON exists without
 `data.db`, applications refuse to start rather than silently creating an empty
 database. Keep the original JSON and independent backups for rollback; changes
 made after migration are not written back to JSON.
+
+#### Breaking Configuration & CLI Migration Reference
+
+> **Important pre-upgrade checklist (SQLite `v12 -> v13`)**:
+> 1. Back up `data.db` (and any `-wal` / `-shm` files after stopping all writers). Older binaries **cannot** open a `v13` database once upgraded.
+> 2. Before upgrading, run `ss-uri-gen settings get` with your **existing** binary and record any non-default scheduled-task (`ServiceRunIntervalSecs`, `ServicePullFromServers`, `ServiceDeployToServers`) or Outline association (`OutlineServerGlobalDefaultUser`, `OutlineServerApplyDefaultUserOnAssociation`, `OutlineServerApplyDataLimitOnAssociation`) settings—the `v12 -> v13` upgrade drops those columns permanently.
+> 3. Remove any residual `Storage:DatabasePath` key from `appsettings.json` and any `Storage__DatabasePath` environment variable. If either is non-empty, `ss-uri-gen-server` and `ss-uri-gen-chatbot-telegram-long-polling` refuse to start with exit code `1` (even when `ConnectionStrings:Storage` is also configured) rather than silently creating an empty database.
+
+| Legacy Setting / Option / Command | Replacement | Migration Notes |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` environment variable | `TelegramBot:BotToken` in `appsettings.json` or `TelegramBot__BotToken` env var | Standard .NET configuration binding; both hosts validate the token before opening/upgrading SQLite and fail fast on startup if missing or whitespace. |
+| `Storage:DatabasePath` (`Storage__DatabasePath`) | `ConnectionStrings:Storage` (`ConnectionStrings__Storage`, default `Data Source=data.db`) | Residual non-empty `Storage:DatabasePath` / `Storage__DatabasePath` causes immediate startup exit (`1`). Relative `Data Source` paths resolve against `ContentRootPath`; `:memory:`, `Mode=Memory`, `Mode=ReadOnly`, `file:` URIs, and missing files under explicit `Mode=ReadWrite` are rejected. |
+| `ServiceRunIntervalSecs`, `ServicePullFromServers`, `ServiceDeployToServers` (SQLite `Settings` / CLI `settings set`) | `ScheduledTasks:IntervalSecs`, `ScheduledTasks:PullFromServers`, `ScheduledTasks:DeployToServers` in `Server/appsettings.json` (or `ScheduledTasks__*`) | Dropped from SQLite `Settings` during the `v12 -> v13` upgrade (a warning is printed to `stderr` if non-default values were present); configure non-default values in `Server/appsettings.json`. |
+| `ApiServerSecretPath` (`--api-server-secret-path`) | Merged into `ApiServerBaseUrl` (`--api-server-base-url https://example.com/<prefix>`) | Automatically combined during SQLite `v12 -> v13` upgrade and `ss-uri-gen-rescue migrate-json`. Note: `ss-uri-gen online-config get-links` now exits with code `1` when `ApiServerBaseUrl` is unconfigured. |
+| `OutlineServerGlobalDefaultUser`, `OutlineServerApplyDefaultUserOnAssociation`, `OutlineServerApplyDataLimitOnAssociation` | Explicit CLI options on `ss-uri-gen outline-server add`: `--default-user <user>` and `--apply-data-limit <true\|false>` | Dropped from SQLite `Settings`. `--apply-data-limit` still defaults to `true`; pass `--apply-data-limit false` explicitly if you previously disabled `OutlineServerApplyDataLimitOnAssociation`. |
+| `UserDataUsageDefaultSortBy`, `GroupDataUsageDefaultSortBy` | `--sort-by`, `--user-sort-by`, `--group-sort-by` CLI options on `get-data-usage` and `report` | Dropped from SQLite `Settings`; CLI defaults remain `DefaultAscending` (users) and `DataUsedDescending` (groups). |
+| `ss-uri-gen service` CLI subcommand | `ScheduledTasks:Enabled=true` on `ss-uri-gen-server` | Legacy tombstone subcommand removed from the CLI. |
 
 ### Owner management API
 
@@ -508,7 +528,7 @@ host (`ss-uri-gen-chatbot-telegram-long-polling`):
 }
 ```
 
-- `BotToken`: Telegram bot token from BotFather. The `TELEGRAM_BOT_TOKEN` environment variable takes precedence if set.
+- `BotToken`: Telegram bot token from BotFather (or set via the standard `TelegramBot__BotToken` environment variable).
 - `ServiceName`: Optional service name shown in `/start` welcome messages.
 - `UsersCanSeeAllUsers`: Whether users may view all registered users and their usage/limits (default `false`).
 - `UsersCanSeeAllGroups`: Whether users may see all groups instead of only public, owned, or joined groups (default `false`).
@@ -530,7 +550,7 @@ in `appsettings.json` (generate `SecretToken` with `ss-uri-gen telegram generate
 ```
 
 For the standalone long-polling bot (`ss-uri-gen-chatbot-telegram-long-polling`),
-point `Storage:DatabasePath` (default `data.db`) to the shared SQLite database if
+point `ConnectionStrings:Storage` (default `Data Source=data.db`) to the shared SQLite database if
 it is not in the working directory, and do not run a webhook bot at the same time:
 
 ```console
@@ -544,4 +564,4 @@ $ ss-uri-gen-chatbot-telegram-long-polling
 - [`System.CommandLine`](https://github.com/dotnet/command-line-api) is licensed under the MIT license.
 - [`Telegram.Bot`](https://github.com/TelegramBots/Telegram.Bot) is licensed under the MIT license.
 
-© 2025 database64128
+© 2026 database64128

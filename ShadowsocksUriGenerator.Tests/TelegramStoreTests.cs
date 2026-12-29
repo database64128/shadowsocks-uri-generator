@@ -20,10 +20,12 @@ public class TelegramStoreTests
             return Task.CompletedTask;
         });
         var telegram = new TelegramStore(store.Options);
-        await Assert.That(await telegram.LinkAsync(1, "missing")).IsEqualTo(TelegramAssociationResult.UserNotFound);
-        await Assert.That(await telegram.LinkAsync(1, "Alice-ID")).IsEqualTo(TelegramAssociationResult.Success);
-        await Assert.That(await telegram.LinkAsync(1, "Bob-ID")).IsEqualTo(TelegramAssociationResult.AlreadyLinked);
-        await Assert.That(await telegram.LinkAsync(2, "Bob-ID")).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 999)).IsEqualTo(TelegramAssociationResult.UserNotFound);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That(await telegram.LinkByUserIdAsync(1, 2)).IsEqualTo(TelegramAssociationResult.AlreadyLinked);
+        await Assert.That(await telegram.LinkByUserIdAsync(2, 2)).IsEqualTo(TelegramAssociationResult.Success);
+        await Assert.That((await telegram.GetLinkedUserAsync(1)).Value!.Name).IsEqualTo("alice");
+        await Assert.That((await telegram.ListAssociationsAsync()).Count).IsEqualTo(2);
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.Success);
         await Assert.That(await telegram.UnlinkAsync(1)).IsEqualTo(TelegramAssociationResult.NotLinked);
         await Assert.That((await store.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 2))).UserId).IsEqualTo(2);

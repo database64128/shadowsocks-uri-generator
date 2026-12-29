@@ -563,8 +563,8 @@ public static class ResourceCommands
     private static (string Reply, string Result) AuthorizationFailure(ManagementTokenStatus status) => status switch
     {
         ManagementTokenStatus.NotLinked => (Plain("Link your Telegram account first with /link."), "not linked"),
-        ManagementTokenStatus.UserNotFound or ManagementTokenStatus.AmbiguousUser =>
-            (Plain("Your linked user no longer exists or is ambiguous; contact the administrator."), "user not found"),
+        ManagementTokenStatus.UserNotFound =>
+            (Plain("Your linked user no longer exists; contact the administrator."), "user not found"),
         _ => throw new InvalidOperationException("Unexpected authorization result."),
     };
 
