@@ -16,7 +16,7 @@ public class TrafficDatabaseTests
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero), 10, 100, 1, 10, 2, 3, 50, 5, 1, 5),
                     Sample(1, new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero), 20, 200, 2, 20, 3, 4, 150, 15, 2, 6),
@@ -221,7 +221,7 @@ public class TrafficDatabaseTests
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
                     Sample(1, new DateTimeOffset(2026, 1, 20, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));
@@ -346,7 +346,7 @@ public class TrafficDatabaseTests
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" });
                 db.SsmTrafficSamples.AddRange(
                     Sample(1, new DateTimeOffset(2026, 1, 5, 11, 59, 59, TimeSpan.Zero), 10, 100, 2, 20, 3, 4, 100, 20, 10, 2),
                     Sample(1, new DateTimeOffset(2026, 1, 5, 12, 0, 0, TimeSpan.Zero), 20, 200, 4, 40, 6, 8, 200, 40, 20, 4));

@@ -37,6 +37,7 @@ public class JsonMigrationIntegrationTests
             var settings = await store.GetSettingsAsync();
             await Assert.That(alice!.DeliverySecret).IsEqualTo("user-id");
             await Assert.That(membership!.Password).IsEqualTo("test-password");
+            await Assert.That(membership.RemoteUserName).IsEqualTo("alice");
             await Assert.That(node!.Plugin).IsNull();
             await Assert.That(group!.OwnerUserId).IsEqualTo(1);
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://api.example/secret-prefix");
@@ -44,6 +45,7 @@ public class JsonMigrationIntegrationTests
             await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(0);
             await using (var context = new StorageContext(options))
             {
+                await Assert.That((await context.Revisions.SingleAsync()).SchemaVersion).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
                 await Assert.That((await context.BotAssociations.SingleAsync()).UserId).IsEqualTo((await context.Users.SingleAsync()).Id);
             }
             await Assert.That(output).Contains("appsettings.json");

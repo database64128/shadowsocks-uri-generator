@@ -754,6 +754,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 .Where(x => keyNames.Contains(x.Name))
                 .ToDictionaryAsync(x => x.Name, x => (x.Id, x.PerGroupDataLimitInBytes), StringComparer.Ordinal, cancellationToken);
         var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
+        var usedRemoteNames = memberships.Values.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
         for (int i = 0; i < data.AccessKeys.Count; i++)
         {
             var key = data.AccessKeys[i];
@@ -774,7 +775,7 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             {
                 if (!memberships.TryGetValue(userInfo.Id, out var membership))
                 {
-                    membership = new MembershipRecord { UserId = userInfo.Id, GroupId = group.Id };
+                    membership = MembershipRemoteNames.Create(userInfo.Id, group.Id, key.Name, usedRemoteNames);
                     db.Memberships.Add(membership);
                     memberships.Add(userInfo.Id, membership);
                 }
@@ -948,13 +949,14 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             .Where(x => serverNames.Contains(x.Name))
             .ToDictionaryAsync(x => x.Name, x => x.Id, cancellationToken);
         var memberships = await db.Memberships.Where(x => x.GroupId == group.Id).ToDictionaryAsync(x => x.UserId, cancellationToken);
+        var usedRemoteNames = memberships.Values.Select(x => x.RemoteUserName).ToHashSet(StringComparer.Ordinal);
         foreach (var user in data.Users)
         {
             if (!knownUsers.TryGetValue(user.Username, out int userId))
                 continue;
             if (!memberships.TryGetValue(userId, out var membership))
             {
-                membership = new MembershipRecord { UserId = userId, GroupId = group.Id };
+                membership = MembershipRemoteNames.Create(userId, group.Id, user.Username, usedRemoteNames);
                 db.Memberships.Add(membership);
                 memberships.Add(userId, membership);
             }

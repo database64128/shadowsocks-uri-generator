@@ -301,8 +301,8 @@ public class PostMergeRegressionTests
             groupId = group.Id;
 
             db.Memberships.AddRange(
-                new MembershipRecord { UserId = aliceId, GroupId = groupId },
-                new MembershipRecord { UserId = bobId, GroupId = groupId });
+                new MembershipRecord { UserId = aliceId, GroupId = groupId, RemoteUserName = "alice" },
+                new MembershipRecord { UserId = bobId, GroupId = groupId, RemoteUserName = "bob" });
             db.BotAssociations.AddRange(
                 new BotAssociationRecord { TelegramUserId = 1001, UserId = aliceId },
                 new BotAssociationRecord { TelegramUserId = 1002, UserId = bobId });
@@ -402,7 +402,7 @@ public class PostMergeRegressionTests
             vipGroupId = vipGroup.Id;
             malloryGroupId = malloryGroup.Id;
 
-            db.Memberships.Add(new MembershipRecord { UserId = malloryId, GroupId = malloryGroupId });
+            db.Memberships.Add(new MembershipRecord { UserId = malloryId, GroupId = malloryGroupId, RemoteUserName = "mallory" });
             db.OutlineKeys.AddRange(
                 new OutlineKeyRecord { GroupId = vipGroupId, Position = 0, Id = "1", Name = "reserved-outline-key", Password = "p1", Port = 8388, Method = "chacha20-ietf-poly1305" },
                 new OutlineKeyRecord { GroupId = vipGroupId, Position = 1, Id = "2", Name = "mallory", Password = "p2", Port = 8388, Method = "chacha20-ietf-poly1305" },
@@ -507,8 +507,8 @@ public class PostMergeRegressionTests
             bobId = bob.Id;
             groupId = group.Id;
             db.Memberships.AddRange(
-                new MembershipRecord { UserId = aliceId, GroupId = groupId, DataLimitInBytes = 0L },
-                new MembershipRecord { UserId = bobId, GroupId = groupId, DataLimitInBytes = 5000000L });
+                new MembershipRecord { UserId = aliceId, GroupId = groupId, RemoteUserName = "alice", DataLimitInBytes = 0L },
+                new MembershipRecord { UserId = bobId, GroupId = groupId, RemoteUserName = "bob", DataLimitInBytes = 5000000L });
             await db.SaveChangesAsync();
         });
 

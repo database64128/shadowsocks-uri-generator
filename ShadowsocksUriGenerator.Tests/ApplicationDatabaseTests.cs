@@ -277,6 +277,7 @@ public class ApplicationDatabaseTests
                 db.Groups.Add(group);
                 await db.SaveChangesAsync();
                 groupId = group.Id;
+                db.Memberships.Add(new MembershipRecord { UserId = alice!.Id, GroupId = group.Id, RemoteUserName = "alice" });
                 db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = group.Id, Position = 0, Name = "alice", Id = "key" });
                 var sample = new SsmTrafficSampleRecord { GroupId = group.Id };
                 db.SsmTrafficSamples.Add(sample);
@@ -328,7 +329,7 @@ public class ApplicationDatabaseTests
                 db.Groups.Add(group);
                 await db.SaveChangesAsync();
                 groupId = group.Id;
-                db.Memberships.Add(new MembershipRecord { UserId = alice.Id, GroupId = group.Id, Method = "aes-256-gcm", Password = "secret" });
+                db.Memberships.Add(new MembershipRecord { UserId = alice.Id, GroupId = group.Id, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "secret" });
                 db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = group.Id, Position = 0, Name = "alice", Id = "key" });
                 db.BotAssociations.Add(new BotAssociationRecord { TelegramUserId = 1001, UserId = alice.Id });
                 var (_, hash) = ManagementToken.Generate();

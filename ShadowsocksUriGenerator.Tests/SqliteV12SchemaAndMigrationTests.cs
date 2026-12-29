@@ -41,7 +41,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             var outlineGroup = (await store.FindGroupAsync("outline-group"))!;
             await store.WriteAsync(db =>
             {
-                db.Memberships.Add(new MembershipRecord { UserId = alice.Id, GroupId = outlineGroup.Id, Method = "aes-256-gcm", Password = "pw", DataLimitInBytes = 250 });
+                db.Memberships.Add(new MembershipRecord { UserId = alice.Id, GroupId = outlineGroup.Id, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "pw", DataLimitInBytes = 250 });
                 db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = outlineGroup.Id, Position = 0, Id = "0", Name = "alice", Password = "pw", Port = 8388, Method = "chacha20-ietf-poly1305", DataLimit = 250, AccessUrl = "ss://0" });
                 db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = outlineGroup.Id, KeyId = 0, Bytes = 123 });
                 var sample = new SsmTrafficSampleRecord
@@ -91,6 +91,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             var membershipCols = await ReadTableInfoAsync(connection, "Memberships");
             await Assert.That(membershipCols.Any(x => x.Name == "UserId")).IsTrue();
             await Assert.That(membershipCols.Any(x => x.Name == "UserName")).IsFalse();
+            await Assert.That(membershipCols.Single(x => x.Name == "RemoteUserName").NotNull).IsTrue();
             await Assert.That(membershipCols.Single(x => x.Name == "DataLimitInBytes").Type).IsEqualTo("INTEGER");
 
             var outlineKeyCols = await ReadTableInfoAsync(connection, "OutlineKeys");
@@ -132,7 +133,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
     }
 
     [Test]
-    public async Task UpgradeFromV11MigratesDataEliminatesSqliteSequenceAndMatchesFreshV12Schema()
+    public async Task UpgradeFromV11MigratesDataEliminatesSqliteSequenceAndMatchesFreshCurrentSchema()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-v11-to-v12-{Guid.NewGuid():N}");
         var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-v12-parity-{Guid.NewGuid():N}");
@@ -201,6 +202,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
 
             var membership = (await store.FindMembershipAsync("alice", "alpha"))!;
             await Assert.That(membership.UserId).IsEqualTo(alice.Id);
+            await Assert.That(membership.RemoteUserName).IsEqualTo("alice");
             await Assert.That(membership.DataLimitInBytes).IsEqualTo(2_500L);
 
             var traffic = new TrafficDatabase(store.Options);
@@ -344,7 +346,8 @@ public sealed class SqliteV12SchemaAndMigrationTests
         [
             "INSERT INTO Users (Name, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES ('bad', 'sec', -1, 0);",
             "INSERT INTO Groups (Name, IsPublic, DataLimitInBytes, PerUserDataLimitInBytes, HasOutlineServerInfo, OutlineMetricsEnabled, OutlinePortForNewAccessKeys, HasOutlineAccessKeys, HasOutlineDataUsage, SsmEndpointExempt) VALUES ('bad', 0, -1, 0, 0, 0, 0, 0, 0, 0);",
-            "INSERT INTO Memberships (UserId, GroupId, Method, Password, DataLimitInBytes) VALUES (1, 1, '', '', -1);",
+            "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (1, 1, 'alice', '', '', -1);",
+            "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (1, 1, '', '', '', 0);",
             "INSERT INTO OutlineKeys (GroupId, Position, Id, Name, Password, Port, Method, DataLimit, AccessUrl) VALUES (1, 0, '0', 'alice', 'pw', 8388, 'aes-256-gcm', -1, 'ss://0');",
             "INSERT INTO OutlineUsage (GroupId, KeyId, Bytes) VALUES (1, 0, -1);",
             "INSERT INTO SsmTrafficSamples (GroupId, CollectedAt, DownlinkPackets, DownlinkBytes, UplinkPackets, UplinkBytes, TcpSessions, UdpSessions) VALUES (1, 1000, 0, -1, 0, 0, 0, 0);",
@@ -363,7 +366,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
     [Arguments("https://api.example/", "/secret/", 16, "https://api.example/secret", 16)]
     [Arguments("https://api.example/subpath/", "", 0, "https://api.example/subpath", 32)]
     [Arguments("", "orphan-secret", -5, "", 32)]
-    public async Task UpgradeFromV12MergesApiServerBaseUrlNormalizesConcurrencyAndMatchesFreshV13Schema(
+    public async Task UpgradeFromV12MergesApiServerBaseUrlNormalizesConcurrencyAndMatchesFreshCurrentSchema(
         string v12BaseUrl,
         string v12SecretPath,
         int v12Concurrency,
@@ -380,11 +383,11 @@ public sealed class SqliteV12SchemaAndMigrationTests
             var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
             File.Copy(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName), dbPath);
 
-            // Downgrade Settings table back to v12 layout and set SchemaVersion = 12.
+            // Downgrade Settings and Memberships tables back to v12 layout and set SchemaVersion = 12.
             await using (var beforeConn = OpenRawConnection(dbPath))
             {
                 await beforeConn.OpenAsync();
-                await ExecuteNonQueryAsync(beforeConn, """
+                await ExecuteNonQueryAsync(beforeConn, $"""
                     DROP TABLE "Settings";
                     CREATE TABLE "Settings" (
                         "Id" INTEGER NOT NULL CONSTRAINT "PK_Settings" PRIMARY KEY,
@@ -401,6 +404,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                         "ServicePullFromServers" INTEGER NOT NULL,
                         "ServiceDeployToServers" INTEGER NOT NULL
                     );
+                    {RecreateV13MembershipsSql}
                     UPDATE "Revisions" SET "SchemaVersion" = 12 WHERE "Id" = 1;
                     """);
                 await using var insert = beforeConn.CreateCommand();
@@ -419,7 +423,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
 
             await using var afterConn = OpenRawConnection(dbPath);
             await afterConn.OpenAsync();
-            await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(13L);
+            await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             var upgradedSchema = await ReadNormalizedSchemaAsync(afterConn);
             var upgradedVerbatimSchema = await ReadVerbatimSchemaAsync(afterConn);
             await using var freshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName));
@@ -436,6 +440,198 @@ public sealed class SqliteV12SchemaAndMigrationTests
             TestDirectory.Delete(freshDirectory, recursive: true);
         }
     }
+
+    [Test]
+    public async Task UpgradeFromV13BackfillsRemoteUserNameMatchesVerbatimV14SchemaAndRejectsUnsupportedVersions()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-v13-to-v14-{Guid.NewGuid():N}");
+        var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-v14-parity-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(freshDirectory);
+        try
+        {
+            var freshStore = await ApplicationDatabase.OpenAsync(freshDirectory);
+            await new RegistrationTokenStore(freshStore.Options).IssueRegistrationAsync(TimeSpan.FromHours(1));
+            freshStore.Dispose();
+
+            var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
+            File.Copy(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName), dbPath);
+
+            // Clear bearer_tokens in freshDirectory so both databases have identical schema objects.
+            await using (var cleanFreshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName)))
+            {
+                await cleanFreshConn.OpenAsync();
+                await ExecuteNonQueryAsync(cleanFreshConn, "DELETE FROM bearer_tokens;");
+            }
+
+            // Downgrade dbPath to exact v13 layout with populated Users, Groups, and Memberships.
+            await using (var v13Conn = OpenRawConnection(dbPath))
+            {
+                await v13Conn.OpenAsync();
+                await ExecuteNonQueryAsync(v13Conn, $"""
+                    DELETE FROM bearer_tokens;
+                    INSERT INTO "Users" ("Id", "Name", "DeliverySecret", "DataLimitInBytes", "PerGroupDataLimitInBytes")
+                    VALUES (1, 'Alice', 'sec-1', 1000, 500), (2, 'alice', 'sec-2', 2000, 0);
+                    INSERT INTO "Groups" ("Id", "Name", "OwnerUserId", "IsPublic", "DataLimitInBytes", "PerUserDataLimitInBytes",
+                        "HasOutlineServerInfo", "OutlineMetricsEnabled", "OutlinePortForNewAccessKeys",
+                        "HasOutlineAccessKeys", "HasOutlineDataUsage", "SsmEndpointExempt")
+                    VALUES (1, 'alpha', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    {RecreateV13MembershipsSql}
+                    INSERT INTO "Memberships" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
+                    VALUES (1, 1, 'aes-256-gcm', 'pw-upper', 128), (2, 1, 'aes-256-gcm', 'pw-lower', 256);
+                    UPDATE "Revisions" SET "SchemaVersion" = 13 WHERE "Id" = 1;
+                    """);
+            }
+
+            var upgradedStore = await ApplicationDatabase.OpenAsync(directory);
+            var upper = (await upgradedStore.FindMembershipAsync("Alice", "alpha"))!;
+            var lower = (await upgradedStore.FindMembershipAsync("alice", "alpha"))!;
+            await Assert.That(upper.RemoteUserName).IsEqualTo("Alice");
+            await Assert.That(upper.Password).IsEqualTo("pw-upper");
+            await Assert.That(upper.DataLimitInBytes).IsEqualTo(128L);
+            await Assert.That(lower.RemoteUserName).IsEqualTo("alice");
+            await Assert.That(lower.Password).IsEqualTo("pw-lower");
+            await Assert.That(lower.DataLimitInBytes).IsEqualTo(256L);
+
+            await using (var afterConn = OpenRawConnection(dbPath))
+            {
+                await afterConn.OpenAsync();
+                await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1"))
+                    .IsEqualTo(14L);
+                await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'IX_Memberships_GroupId'"))
+                    .IsEqualTo(0L);
+                await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'IX_Memberships_GroupId_RemoteUserName'"))
+                    .IsEqualTo(1L);
+
+                var upgradedVerbatim = await ReadVerbatimSchemaAsync(afterConn);
+                await using var freshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName));
+                await freshConn.OpenAsync();
+                var freshVerbatim = await ReadVerbatimSchemaAsync(freshConn);
+                await Assert.That(upgradedVerbatim).IsEquivalentTo(freshVerbatim);
+
+                // Duplicate (GroupId, RemoteUserName) in the same group is rejected by the unique index.
+                await ExecuteNonQueryAsync(afterConn, "INSERT INTO Users (Id, Name, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES (3, 'bob', 'sec-3', 0, 0);");
+                await Assert.That(() => ExecuteNonQueryAsync(afterConn, "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (3, 1, 'alice', '', '', 0);"))
+                    .Throws<SqliteException>();
+
+                // Newer schema versions are rejected cleanly (matching how v13 binaries reject v14 databases).
+                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1;");
+            }
+
+            upgradedStore.Dispose();
+            var ex = await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 15; expected 14.");
+
+            // Corrupted v14 database missing the unique RemoteUserName index is also rejected.
+            await using (var repairConn = OpenRawConnection(dbPath))
+            {
+                await repairConn.OpenAsync();
+                await ExecuteNonQueryAsync(repairConn, """
+                    UPDATE Revisions SET SchemaVersion = 14 WHERE Id = 1;
+                    DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
+                    """);
+            }
+            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TestDirectory.Delete(directory, recursive: true);
+            TestDirectory.Delete(freshDirectory, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("DELETE FROM \"Users\" WHERE \"Id\" = 2;")]
+    [Arguments("UPDATE \"Users\" SET \"Name\" = '' WHERE \"Id\" = 2;")]
+    public async Task UpgradeFromV13WithAMissingOrUnnamedMemberFailsAndStaysOnV13(string corruptUserSql)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-v13-rollback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            (await ApplicationDatabase.OpenAsync(directory)).Dispose();
+            var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
+            await using (var connection = OpenRawConnection(dbPath))
+            {
+                await connection.OpenAsync();
+                await ExecuteNonQueryAsync(connection, $"""
+                    PRAGMA foreign_keys = OFF;
+                    {RecreateV13MembershipsSql}
+                    INSERT INTO "Users" ("Id", "Name", "DeliverySecret", "DataLimitInBytes", "PerGroupDataLimitInBytes")
+                    VALUES (1, 'alice', 'sec-1', 0, 0), (2, 'bob', 'sec-2', 0, 0);
+                    INSERT INTO "Groups" ("Id", "Name", "IsPublic", "DataLimitInBytes", "PerUserDataLimitInBytes",
+                        "HasOutlineServerInfo", "OutlineMetricsEnabled", "OutlinePortForNewAccessKeys",
+                        "HasOutlineAccessKeys", "HasOutlineDataUsage", "SsmEndpointExempt")
+                    VALUES (1, 'alpha', 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    INSERT INTO "Memberships" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
+                    VALUES (1, 1, 'aes-256-gcm', 'pw-1', 0), (2, 1, 'aes-256-gcm', 'pw-2', 0);
+                    {corruptUserSql}
+                    UPDATE "Revisions" SET "SchemaVersion" = 13 WHERE "Id" = 1;
+                    """);
+            }
+
+            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+
+            await using var verify = OpenRawConnection(dbPath);
+            await verify.OpenAsync();
+            await Assert.That(await ScalarLongAsync(verify, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(13L);
+            await Assert.That(await ScalarStringAsync(verify, "SELECT group_concat(Password, ',') FROM Memberships")).IsEqualTo("pw-1,pw-2");
+            await Assert.That((await ReadTableInfoAsync(verify, "Memberships")).Select(x => x.Name))
+                .IsEquivalentTo(["UserId", "GroupId", "Method", "Password", "DataLimitInBytes"]);
+            await Assert.That(await ScalarLongAsync(verify, "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'Memberships_v14'")).IsEqualTo(0L);
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("(\"RemoteUserName\", \"GroupId\")")]
+    [Arguments("(\"GroupId\", \"RemoteUserName\", \"UserId\")")]
+    [Arguments("(\"GroupId\", \"RemoteUserName\" COLLATE NOCASE)")]
+    [Arguments("(\"GroupId\", \"RemoteUserName\") WHERE \"Method\" <> ''")]
+    public async Task V14DatabaseWithADifferentRemoteUserNameIndexIsRejected(string indexDefinition)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-v14-index-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            (await ApplicationDatabase.OpenAsync(directory)).Dispose();
+            await using (var connection = OpenRawConnection(Path.Combine(directory, ApplicationDatabase.DefaultFileName)))
+            {
+                await connection.OpenAsync();
+                await ExecuteNonQueryAsync(connection, $"""
+                    DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
+                    CREATE UNIQUE INDEX "IX_Memberships_GroupId_RemoteUserName" ON "Memberships" {indexDefinition};
+                    """);
+            }
+
+            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>Replaces Memberships with the empty layout used by schema versions 12 and 13.</summary>
+    private const string RecreateV13MembershipsSql = """
+        DROP TABLE "Memberships";
+        CREATE TABLE "Memberships" (
+            "UserId" INTEGER NOT NULL,
+            "GroupId" INTEGER NOT NULL,
+            "Method" TEXT NOT NULL,
+            "Password" TEXT NOT NULL,
+            "DataLimitInBytes" INTEGER NOT NULL,
+            CONSTRAINT "PK_Memberships" PRIMARY KEY ("UserId", "GroupId"),
+            CONSTRAINT "CK_Memberships_NonNegative" CHECK (DataLimitInBytes >= 0),
+            CONSTRAINT "FK_Memberships_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_Memberships_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+        );
+        CREATE INDEX "IX_Memberships_GroupId" ON "Memberships" ("GroupId");
+        """;
 
     private static SqliteConnection OpenRawConnection(string dbPath) =>
         new(new SqliteConnectionStringBuilder { DataSource = dbPath, ForeignKeys = true, Pooling = false }.ToString());

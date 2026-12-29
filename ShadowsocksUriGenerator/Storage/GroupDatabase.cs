@@ -255,12 +255,18 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
             if (isPublic is true)
             {
-                int[] userIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
-                if (userIds.Length > 0)
+                var users = await db.Users.AsNoTracking()
+                    .OrderBy(x => x.Id)
+                    .Select(x => new { x.Id, x.Name })
+                    .ToArrayAsync(cancellationToken);
+                if (users.Length > 0)
                 {
                     foreach (var group in addedGroups)
-                        foreach (int userId in userIds)
-                            db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = group.Id });
+                    {
+                        var usedRemoteNames = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (var user in users)
+                            db.Memberships.Add(MembershipRemoteNames.Create(user.Id, group.Id, user.Name, usedRemoteNames));
+                    }
                     await db.SaveChangesAsync(cancellationToken);
                 }
             }
@@ -314,13 +320,17 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 g.IsPublic = value;
                 if (value && !wasPublic)
                 {
-                    int[] userIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
-                    int[] existing = await db.Memberships.AsNoTracking()
-                        .Where(x => x.GroupId == g.Id)
-                        .Select(x => x.UserId)
+                    var missingUsers = await (from user in db.Users.AsNoTracking()
+                                              where !db.Memberships.Any(m => m.GroupId == g.Id && m.UserId == user.Id)
+                                              orderby user.Id
+                                              select new { user.Id, user.Name })
                         .ToArrayAsync(cancellationToken);
-                    foreach (int userId in userIds.Except(existing))
-                        db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
+                    if (missingUsers.Length > 0)
+                    {
+                        var usedRemoteNames = await MembershipRemoteNames.LoadGroupAsync(db, g.Id, cancellationToken);
+                        foreach (var user in missingUsers)
+                            db.Memberships.Add(MembershipRemoteNames.Create(user.Id, g.Id, user.Name, usedRemoteNames));
+                    }
                 }
             }
             if (unsetOwner)
@@ -475,19 +485,23 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             return new(GroupMembershipBatchStatus.PublicGroup, [], [], 0);
         var missingUsers = new List<string>();
         int changedCount = 0;
+        var usedRemoteNames = await MembershipRemoteNames.LoadGroupAsync(db, g.Id, cancellationToken);
         if (allUsers)
         {
-            int[] allUserIds = await db.Users.AsNoTracking().Select(x => x.Id).ToArrayAsync(cancellationToken);
+            var allUsersList = await db.Users.AsNoTracking()
+                .OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.Name })
+                .ToArrayAsync(cancellationToken);
             var existingMemberIds = (await db.Memberships.AsNoTracking()
                 .Where(x => x.GroupId == g.Id)
                 .Select(x => x.UserId)
                 .ToArrayAsync(cancellationToken))
                 .ToHashSet();
-            foreach (int userId in allUserIds)
+            foreach (var candidate in allUsersList)
             {
-                if (existingMemberIds.Contains(userId))
+                if (existingMemberIds.Contains(candidate.Id))
                     continue;
-                db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
+                db.Memberships.Add(MembershipRemoteNames.Create(candidate.Id, g.Id, candidate.Name, usedRemoteNames));
                 changedCount++;
             }
         }
@@ -514,7 +528,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 }
                 if (existingMemberIds.Contains(userId))
                     continue;
-                db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = g.Id });
+                db.Memberships.Add(MembershipRemoteNames.Create(userId, g.Id, user, usedRemoteNames));
                 changedCount++;
             }
         }
@@ -602,6 +616,7 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             : [.. users.Distinct(StringComparer.Ordinal)];
         var userResults = new List<GroupCredentialUserResult>(names.Length);
         bool changed = false;
+        HashSet<string>? usedRemoteNames = null;
         foreach (string user in names)
         {
             if (!userIdsByName.TryGetValue(user, out int userId))
@@ -612,7 +627,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
             var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserId == userId && x.GroupId == g.Id, cancellationToken);
             if (membership is null)
             {
-                membership = new MembershipRecord { UserId = userId, GroupId = g.Id };
+                usedRemoteNames ??= await MembershipRemoteNames.LoadGroupAsync(db, g.Id, cancellationToken);
+                membership = MembershipRemoteNames.Create(userId, g.Id, user, usedRemoteNames);
                 db.Memberships.Add(membership);
             }
             if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password) && !overwrite)

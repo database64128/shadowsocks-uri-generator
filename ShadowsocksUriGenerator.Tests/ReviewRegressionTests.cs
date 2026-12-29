@@ -589,8 +589,8 @@ public class ReviewRegressionTests
                     new GroupRecord { Id = VipGroupId, Name = "VIP", OwnerUserId = 1, PerUserDataLimitInBytes = 2048 },
                     new GroupRecord { Id = QuotedVipGroupId, Name = "\"VIP\"", OwnerUserId = 1 });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserId = 2, GroupId = 1 },
-                    new MembershipRecord { UserId = 1, GroupId = VipGroupId });
+                    new MembershipRecord { UserId = 2, GroupId = 1, RemoteUserName = "bob" },
+                    new MembershipRecord { UserId = 1, GroupId = VipGroupId, RemoteUserName = "alice" });
                 var collectedAt = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
                 db.SsmTrafficSamples.AddRange(
                     new SsmTrafficSampleRecord { GroupId = VipGroupId, CollectedAt = collectedAt, DownlinkBytes = 100 },

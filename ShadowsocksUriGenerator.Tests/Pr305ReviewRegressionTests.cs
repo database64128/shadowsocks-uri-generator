@@ -88,7 +88,7 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-secret" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "secret" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "secret" });
             db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "n1", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388 });
             db.NodeValues.Add(new NodeValueRecord { GroupId = 1, NodeName = "n1", IsIdentityPsk = false, Position = 0, Value = "US-West" });
             return Task.CompletedTask;
@@ -187,7 +187,7 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "a", PerGroupDataLimitInBytes = 1000 });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha", PerUserDataLimitInBytes = 5000 });
-            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "pw" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "pw" });
             var sample = new SsmTrafficSampleRecord { GroupId = 1, CollectedAt = DateTimeOffset.UtcNow, DownlinkBytes = 800 };
             sample.Users.Add(new SsmUserTrafficSampleRecord { UserId = 1, DownlinkBytes = 100 });
             sample.Users.Add(new SsmUserTrafficSampleRecord { UserName = "alice-old", UserId = 1, DownlinkBytes = 200 });
@@ -286,7 +286,7 @@ public class Pr305ReviewRegressionTests
         {
             var g = await db.Groups.SingleAsync(x => x.Id == 1);
             g.PerUserDataLimitInBytes = 4096;
-            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 1, RemoteUserName = "bob" });
         });
         requests.Clear();
         var deployReport = await sync.SyncAsync(["alpha"], pull: false);
@@ -376,7 +376,7 @@ public class Pr305ReviewRegressionTests
         await fixture.Store.WriteAsync(db =>
         {
             db.Groups.Add(new GroupRecord { Id = 2, Name = "secretGroup", OwnerUserId = 2 });
-            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 2, DataLimitInBytes = 1024 });
+            db.Memberships.Add(new MembershipRecord { UserId = 2, GroupId = 2, RemoteUserName = "bob", DataLimitInBytes = 1024 });
             return Task.CompletedTask;
         });
 
@@ -416,7 +416,7 @@ public class Pr305ReviewRegressionTests
         {
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-1" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
-            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" });
             var sample = new SsmTrafficSampleRecord
             {
                 GroupId = 1,
@@ -512,7 +512,7 @@ public class Pr305ReviewRegressionTests
         await SeedBotFixtureAsync(fixture.Store);
         await fixture.Store.WriteAsync(db =>
         {
-            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "super-secret-password" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "super-secret-password" });
             for (int i = 0; i < 60; i++)
                 db.Nodes.Add(new NodeRecord { GroupId = 1, Name = $"long-node-name-number-{i:D3}", Uuid = Guid.CreateVersion7(), Host = $"node-{i:D3}.very-long-example-domain.test", Port = 8388 });
             return Task.CompletedTask;

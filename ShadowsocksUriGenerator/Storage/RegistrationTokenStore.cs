@@ -193,8 +193,12 @@ public sealed class RegistrationTokenStore(DbContextOptions<StorageContext> opti
             .Where(x => x.IsPublic)
             .Select(x => x.Id)
             .ToArrayAsync(cancellationToken);
-        foreach (int groupId in publicGroupIds)
-            db.Memberships.Add(new MembershipRecord { UserId = userId, GroupId = groupId });
+        if (publicGroupIds.Length > 0)
+        {
+            var usedRemoteNamesByGroup = await MembershipRemoteNames.LoadGroupsAsync(db, publicGroupIds, cancellationToken);
+            foreach (int groupId in publicGroupIds)
+                db.Memberships.Add(MembershipRemoteNames.Create(userId, groupId, username, usedRemoteNamesByGroup[groupId]));
+        }
         var (managementToken, managementHash) = ManagementToken.Generate();
         db.ManagementTokens.Add(new ManagementTokenRecord { UserId = userId, Name = "registration", Hash = managementHash });
         if (telegramUserId is long telegramId)

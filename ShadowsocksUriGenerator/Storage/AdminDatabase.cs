@@ -239,9 +239,10 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             await db.SaveChangesAsync(cancellationToken);
             if (publicGroupIds.Length > 0)
             {
+                var usedRemoteNamesByGroup = await MembershipRemoteNames.LoadGroupsAsync(db, publicGroupIds, cancellationToken);
                 foreach (var user in addedUsers)
                     foreach (int groupId in publicGroupIds)
-                        db.Memberships.Add(new MembershipRecord { UserId = user.Id, GroupId = groupId });
+                        db.Memberships.Add(MembershipRemoteNames.Create(user.Id, groupId, user.Name, usedRemoteNamesByGroup[groupId]));
                 await db.SaveChangesAsync(cancellationToken);
             }
             await BumpRevisionAsync(db, cancellationToken);
@@ -317,7 +318,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             return new(userName, groupName, AdminMutationStatus.GroupNotFound, false);
         if (await db.Memberships.AnyAsync(x => x.UserId == userId.Value && x.GroupId == groupId, cancellationToken))
             return new(userName, groupName, AdminMutationStatus.Conflict, false);
-        db.Memberships.Add(new MembershipRecord { UserId = userId.Value, GroupId = groupId.Value });
+        var usedRemoteNames = await MembershipRemoteNames.LoadGroupAsync(db, groupId.Value, cancellationToken);
+        db.Memberships.Add(MembershipRemoteNames.Create(userId.Value, groupId.Value, userName, usedRemoteNames));
         await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -419,7 +421,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserId == userId.Value && x.GroupId == groupId, cancellationToken);
         if (membership is null)
         {
-            membership = new MembershipRecord { UserId = userId.Value, GroupId = groupId.Value, Method = method, Password = password };
+            var usedRemoteNames = await MembershipRemoteNames.LoadGroupAsync(db, groupId.Value, cancellationToken);
+            membership = MembershipRemoteNames.Create(userId.Value, groupId.Value, userName, usedRemoteNames, method, password);
             db.Memberships.Add(membership);
         }
         else if (!string.IsNullOrEmpty(membership.Method) && !string.IsNullOrEmpty(membership.Password))

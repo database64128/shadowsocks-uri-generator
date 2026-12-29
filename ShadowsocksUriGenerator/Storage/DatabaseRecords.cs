@@ -41,6 +41,9 @@ public sealed class MembershipRecord
     /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
     public int GroupId { get; set; }
 
+    /// <summary>Gets or sets the immutable user identifier used on remote Outline and SSMv1 servers.</summary>
+    public string RemoteUserName { get; set; } = "";
+
     /// <summary>Gets or sets the Shadowsocks encryption method. Empty when no credential is assigned.</summary>
     public string Method { get; set; } = "";
 

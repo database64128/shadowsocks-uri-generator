@@ -53,10 +53,14 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<UserRecord>().ToTable(t => t.HasCheckConstraint("CK_Users_NonNegative", "DataLimitInBytes >= 0 AND PerGroupDataLimitInBytes >= 0"));
 
         modelBuilder.Entity<MembershipRecord>().HasKey(x => new { x.UserId, x.GroupId });
-        modelBuilder.Entity<MembershipRecord>().HasIndex(x => x.GroupId);
+        modelBuilder.Entity<MembershipRecord>().HasIndex(x => new { x.GroupId, x.RemoteUserName }).IsUnique();
         modelBuilder.Entity<MembershipRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<MembershipRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<MembershipRecord>().ToTable(t => t.HasCheckConstraint("CK_Memberships_NonNegative", "DataLimitInBytes >= 0"));
+        modelBuilder.Entity<MembershipRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_Memberships_NonNegative", "DataLimitInBytes >= 0");
+            t.HasCheckConstraint("CK_Memberships_RemoteUserName", "length(RemoteUserName) > 0");
+        });
 
         modelBuilder.Entity<GroupRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<GroupRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);

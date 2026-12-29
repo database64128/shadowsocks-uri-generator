@@ -442,7 +442,7 @@ public class Ssmv1SecurityTests
                     SsmServerMethod = ssmBaseUri is null ? null : ServerMethod,
                 },
                 new GroupRecord { Id = PlainGroupId, Name = "plain", OwnerUserId = OwnerId });
-            db.Memberships.Add(new MembershipRecord { UserId = OwnerId, GroupId = OwnedGroupId, Method = ServerMethod, Password = "old-owner-psk" });
+            db.Memberships.Add(new MembershipRecord { UserId = OwnerId, GroupId = OwnedGroupId, RemoteUserName = "owner", Method = ServerMethod, Password = "old-owner-psk" });
             return Task.CompletedTask;
         });
 

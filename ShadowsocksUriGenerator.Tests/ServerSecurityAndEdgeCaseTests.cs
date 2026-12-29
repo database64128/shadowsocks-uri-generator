@@ -315,7 +315,7 @@ public class ServerSecurityAndEdgeCaseTests
     private static void AddOutlineUsage(StorageContext db, int groupId, string groupName, long bytes)
     {
         db.Groups.Add(new GroupRecord { Id = groupId, Name = groupName, OwnerUserId = 1, PerUserDataLimitInBytes = 100 });
-        db.Memberships.Add(new MembershipRecord { GroupId = groupId, UserId = 1 });
+        db.Memberships.Add(new MembershipRecord { GroupId = groupId, UserId = 1, RemoteUserName = "alice" });
         db.OutlineKeys.Add(new OutlineKeyRecord { GroupId = groupId, Id = "0", Name = "alice" });
         db.OutlineUsage.Add(new OutlineUsageRecord { GroupId = groupId, KeyId = 0, Bytes = bytes });
     }

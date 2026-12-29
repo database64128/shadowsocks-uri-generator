@@ -44,17 +44,18 @@ internal static class NewDatabaseWriter
                 }
                 await db.SaveChangesAsync(token);
 
+                var usedRemoteNamesByGroupId = groupIdsByName.Values.ToDictionary(id => id, _ => new HashSet<string>(StringComparer.Ordinal));
                 foreach (var (name, user) in users.Users)
                     foreach (var (groupName, membership) in user.Memberships)
                         if (groupIdsByName.TryGetValue(groupName, out int groupId))
-                            db.Memberships.Add(new MembershipRecord
-                            {
-                                UserId = user.Id,
-                                GroupId = groupId,
-                                Method = membership.Method,
-                                Password = membership.Password,
-                                DataLimitInBytes = ToInt64(membership.DataLimitInBytes, $"Users[\"{name}\"].Memberships[\"{groupName}\"].DataLimitInBytes"),
-                            });
+                            db.Memberships.Add(MembershipRemoteNames.Create(
+                                user.Id,
+                                groupId,
+                                name,
+                                usedRemoteNamesByGroupId[groupId],
+                                membership.Method,
+                                membership.Password,
+                                ToInt64(membership.DataLimitInBytes, $"Users[\"{name}\"].Memberships[\"{groupName}\"].DataLimitInBytes")));
 
                 var userIdsByName = users.Users.ToDictionary(x => x.Key, x => x.Value.Id, StringComparer.Ordinal);
                 foreach (var (groupName, group) in nodes.Groups)

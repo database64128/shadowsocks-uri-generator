@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 13;
+    public const int CurrentSchemaVersion = 14;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV13Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV14Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -147,6 +147,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 13 WHERE Id = 1", cancellationToken);
                 needsVacuum = true;
             }
+            if (schemaVersion == 13)
+            {
+                await UpgradeV13ToV14Async(db, cancellationToken);
+                schemaVersion = 14;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 14 WHERE Id = 1", cancellationToken);
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -154,8 +160,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGuidStorageAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV13Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v13 layout.");
+            if (!await SchemaStructureMatchesV14Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v14 layout.");
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
             await writeTransaction.CommitAsync(cancellationToken);
         }
@@ -181,7 +187,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (versions.Count != 1)
             throw new InvalidDataException("The SQLite database is missing its storage revision.");
         int version = versions[0];
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13))
+        if (version is < 1 or > CurrentSchemaVersion)
             ValidateSchema(version);
 
         var objects = await ReadRowsAsync(db, "SELECT type FROM sqlite_schema WHERE name = 'bearer_tokens'", reader => reader.GetString(0), cancellationToken);
@@ -537,11 +543,56 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return await db.Database.ExecuteSqlRawAsync(sql, cancellationToken);
     }
 
-    private static async Task<bool> SchemaMatchesV13Async(StorageContext db, CancellationToken cancellationToken) =>
-        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV13Async(db, cancellationToken);
+    private static async Task<int> UpgradeV13ToV14Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        var invalidCount = await ReadRowsAsync(
+            db,
+            """
+            SELECT COUNT(*)
+            FROM "Memberships" m
+            LEFT JOIN "Users" u ON u."Id" = m."UserId"
+            WHERE u."Id" IS NULL OR length(u."Name") = 0
+            """,
+            reader => reader.GetInt64(0),
+            cancellationToken);
+        if (invalidCount is [> 0])
+            throw new InvalidDataException("Cannot migrate Memberships to v14: one or more rows reference a missing or empty user.");
 
-    private static async Task<bool> SchemaStructureMatchesV13Async(StorageContext db, CancellationToken cancellationToken)
+        string sql = """
+            CREATE TABLE "Memberships_v14" (
+                "UserId" INTEGER NOT NULL,
+                "GroupId" INTEGER NOT NULL,
+                "RemoteUserName" TEXT NOT NULL,
+                "Method" TEXT NOT NULL,
+                "Password" TEXT NOT NULL,
+                "DataLimitInBytes" INTEGER NOT NULL,
+                CONSTRAINT "PK_Memberships" PRIMARY KEY ("UserId", "GroupId"),
+                CONSTRAINT "CK_Memberships_NonNegative" CHECK (DataLimitInBytes >= 0),
+                CONSTRAINT "CK_Memberships_RemoteUserName" CHECK (length(RemoteUserName) > 0),
+                CONSTRAINT "FK_Memberships_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_Memberships_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "Memberships_v14" ("UserId", "GroupId", "RemoteUserName", "Method", "Password", "DataLimitInBytes")
+            SELECT m."UserId", m."GroupId", u."Name", m."Method", m."Password", m."DataLimitInBytes"
+            FROM "Memberships" m
+            JOIN "Users" u ON u."Id" = m."UserId";
+            DROP TABLE "Memberships";
+            ALTER TABLE "Memberships_v14" RENAME TO "Memberships";
+            CREATE UNIQUE INDEX "IX_Memberships_GroupId_RemoteUserName" ON "Memberships" ("GroupId", "RemoteUserName");
+            """.ReplaceLineEndings();
+
+        int result = await db.Database.ExecuteSqlRawAsync(sql, cancellationToken);
+        var fkViolations = await ReadRowsAsync(db, """PRAGMA foreign_key_check("Memberships");""", reader => reader.GetString(0), cancellationToken);
+        if (fkViolations.Count != 0)
+            throw new InvalidDataException($"SQLite foreign key check failed during v14 migration on table \"{fkViolations[0]}\".");
+        return result;
+    }
+
+    private static async Task<bool> SchemaMatchesV14Async(StorageContext db, CancellationToken cancellationToken) =>
+        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
+        && await SchemaStructureMatchesV14Async(db, cancellationToken);
+
+    private static async Task<bool> SchemaStructureMatchesV14Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -565,8 +616,20 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             cancellationToken);
         if (settingsSql.Count != 1 || !settingsSql[0].Contains("CK_Settings_PositiveConcurrency", StringComparison.Ordinal))
             return false;
-        var memberCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Memberships\")", reader => reader.GetString(1), cancellationToken);
-        if (!memberCols.Contains("UserId", StringComparer.Ordinal) || memberCols.Contains("UserName", StringComparer.Ordinal))
+        var memberCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Memberships\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), NotNull: reader.GetInt32(3) != 0), cancellationToken);
+        if (!memberCols.Any(x => string.Equals(x.Name, "UserId", StringComparison.Ordinal))
+            || !memberCols.Any(x => string.Equals(x.Name, "RemoteUserName", StringComparison.Ordinal) && string.Equals(x.Type, "TEXT", StringComparison.OrdinalIgnoreCase) && x.NotNull)
+            || memberCols.Any(x => string.Equals(x.Name, "UserName", StringComparison.Ordinal)))
+            return false;
+        var membershipsSql = await ReadRowsAsync(
+            db,
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'Memberships'",
+            reader => reader.IsDBNull(0) ? "" : reader.GetString(0),
+            cancellationToken);
+        if (membershipsSql.Count != 1
+            || !membershipsSql[0].Contains("CK_Memberships_NonNegative", StringComparison.Ordinal)
+            || !membershipsSql[0].Contains("CK_Memberships_RemoteUserName", StringComparison.Ordinal)
+            || !await RemoteUserNameIndexMatchesAsync(db, cancellationToken))
             return false;
         var sampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
         if (!sampleCols.Any(x => string.Equals(x.Name, "CollectedAt", StringComparison.Ordinal))
@@ -588,6 +651,37 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             reader => reader.GetString(0),
             cancellationToken);
         return bearerIndexes.Count != 0;
+    }
+
+    /// <summary>
+    /// Checks that remote names are unique per group for every row and compared byte by byte: the index must be
+    /// unique, not partial, and cover exactly GroupId then RemoteUserName, both ascending with BINARY collation.
+    /// </summary>
+    private static async Task<bool> RemoteUserNameIndexMatchesAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        const string indexName = "IX_Memberships_GroupId_RemoteUserName";
+        var indexes = await ReadRowsAsync(
+            db,
+            "PRAGMA index_list(\"Memberships\")",
+            reader => (Name: reader.GetString(1), Unique: reader.GetInt32(2) != 0, Partial: reader.GetInt32(4) != 0),
+            cancellationToken);
+        if (!indexes.Contains((indexName, true, false)))
+            return false;
+
+        // Rows whose last column is 0 are the row ID that SQLite appends, not key columns.
+        var columns = await ReadRowsAsync(
+            db,
+            $"PRAGMA index_xinfo(\"{indexName}\")",
+            reader => (
+                Name: reader.IsDBNull(2) ? "" : reader.GetString(2),
+                Descending: reader.GetInt32(3) != 0,
+                Collation: reader.IsDBNull(4) ? "" : reader.GetString(4),
+                IsKey: reader.GetInt32(5) != 0),
+            cancellationToken);
+        return columns.Where(x => x.IsKey).SequenceEqual([
+            ("GroupId", false, "BINARY", true),
+            ("RemoteUserName", false, "BINARY", true),
+        ]);
     }
 
     private sealed record LegacyUser(string Name, string Secret, int Id);

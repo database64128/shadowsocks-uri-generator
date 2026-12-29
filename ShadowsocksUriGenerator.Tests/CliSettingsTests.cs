@@ -242,9 +242,9 @@ public class CliSettingsTests
                     new GroupRecord { Id = 3, Name = "shared", IsPublic = true });
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice" });
                 db.Memberships.AddRange(
-                    new MembershipRecord { UserId = 1, GroupId = 1 },
-                    new MembershipRecord { UserId = 1, GroupId = 2 },
-                    new MembershipRecord { UserId = 1, GroupId = 3, Method = "aes-256-gcm", Password = "fixture-password" });
+                    new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" },
+                    new MembershipRecord { UserId = 1, GroupId = 2, RemoteUserName = "alice" },
+                    new MembershipRecord { UserId = 1, GroupId = 3, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "fixture-password" });
                 return Task.CompletedTask;
             });
 

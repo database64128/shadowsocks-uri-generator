@@ -29,6 +29,7 @@ public class GroupSyncDatabaseTests
                 {
                     UserId = 1,
                     GroupId = 1,
+                    RemoteUserName = "alice",
                     Method = "aes-256-gcm",
                     Password = "password",
                     DataLimitInBytes = 100,

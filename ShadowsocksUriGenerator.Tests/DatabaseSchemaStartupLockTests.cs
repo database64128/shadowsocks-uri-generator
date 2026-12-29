@@ -384,4 +384,69 @@ public class DatabaseSchemaStartupLockTests
         }
         finally { TestDirectory.Delete(root, recursive: true); }
     }
+
+    [Test]
+    public async Task ConcurrentV13UpgradesBackfillRemoteUserNameUnderWriterLock()
+    {
+        var root = NewDirectory();
+        try
+        {
+            var initial = await ApplicationDatabase.OpenAsync(root);
+            await new AdminDatabase(initial.Options).AddUsersAsync(["alice", "bob"]);
+            await new GroupDatabase(initial.Options).AddAsync(["alpha"], "alice", isPublic: false, null, null);
+            await new GroupDatabase(initial.Options).SetCredentialAsync("alpha", "aes-256-gcm", "secret", ["alice", "bob"], allUsers: false, generate: false, overwrite: true);
+            initial.Dispose();
+
+            var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            await using (var downgrade = new SqliteConnection(ConnectionString(path)))
+            {
+                await downgrade.OpenAsync();
+                await ExecuteAsync(downgrade, """
+                    CREATE TABLE "Memberships_v13" (
+                        "UserId" INTEGER NOT NULL,
+                        "GroupId" INTEGER NOT NULL,
+                        "Method" TEXT NOT NULL,
+                        "Password" TEXT NOT NULL,
+                        "DataLimitInBytes" INTEGER NOT NULL,
+                        CONSTRAINT "PK_Memberships" PRIMARY KEY ("UserId", "GroupId"),
+                        CONSTRAINT "CK_Memberships_NonNegative" CHECK (DataLimitInBytes >= 0),
+                        CONSTRAINT "FK_Memberships_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
+                        CONSTRAINT "FK_Memberships_Users_UserId" FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+                    );
+                    INSERT INTO "Memberships_v13" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
+                    SELECT "UserId", "GroupId", "Method", "Password", "DataLimitInBytes" FROM "Memberships";
+                    DROP TABLE "Memberships";
+                    ALTER TABLE "Memberships_v13" RENAME TO "Memberships";
+                    CREATE INDEX "IX_Memberships_GroupId" ON "Memberships" ("GroupId");
+                    UPDATE "Revisions" SET "SchemaVersion" = 13 WHERE "Id" = 1;
+                    """);
+            }
+
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var openings = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+            {
+                await gate.Task;
+                return await ApplicationDatabase.OpenAsync(root);
+            })).ToArray();
+            gate.SetResult();
+            var stores = await Task.WhenAll(openings);
+
+            try
+            {
+                await Assert.That((await stores[0].FindMembershipAsync("alice", "alpha"))!.RemoteUserName).IsEqualTo("alice");
+                await Assert.That((await stores[0].FindMembershipAsync("bob", "alpha"))!.RemoteUserName).IsEqualTo("bob");
+                await using var verify = new SqliteConnection(ConnectionString(path));
+                await verify.OpenAsync();
+                await using var cmd = verify.CreateCommand();
+                cmd.CommandText = "SELECT SchemaVersion FROM Revisions WHERE Id = 1";
+                await Assert.That(Convert.ToInt32(await cmd.ExecuteScalarAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
+            }
+            finally
+            {
+                foreach (var store in stores)
+                    store.Dispose();
+            }
+        }
+        finally { TestDirectory.Delete(root, recursive: true); }
+    }
 }

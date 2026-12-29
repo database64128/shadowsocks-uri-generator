@@ -51,8 +51,8 @@ public class TelegramCommandTests
                 new GroupRecord { Id = 2, Name = "aliceTeam", OwnerUserId = 1 },
                 new GroupRecord { Id = 3, Name = "bobTeam", OwnerUserId = 2 });
             db.Memberships.AddRange(
-                new MembershipRecord { UserId = 1, GroupId = 2 },
-                new MembershipRecord { UserId = 2, GroupId = 3 });
+                new MembershipRecord { UserId = 1, GroupId = 2, RemoteUserName = "alice" },
+                new MembershipRecord { UserId = 2, GroupId = 3, RemoteUserName = "bob" });
             return Task.CompletedTask;
         });
 
@@ -132,7 +132,7 @@ public class TelegramCommandTests
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "My Group", OwnerUserId = 1 });
-            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1 });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice" });
             return Task.CompletedTask;
         });
         await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1);

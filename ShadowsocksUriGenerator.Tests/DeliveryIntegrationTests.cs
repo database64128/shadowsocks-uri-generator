@@ -21,7 +21,7 @@ public class DeliveryIntegrationTests
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
                 db.Groups.Add(new GroupRecord { Id = 1, Name = "group" });
-                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "password" });
+                db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "password" });
                 db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.NewGuid(), Host = "before.example.com", Port = 8388 });
                 return Task.CompletedTask;
             });

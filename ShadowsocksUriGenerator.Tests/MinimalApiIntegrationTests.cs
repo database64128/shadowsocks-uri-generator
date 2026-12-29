@@ -23,8 +23,8 @@ public class MinimalApiIntegrationTests
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
             db.Groups.AddRange(new GroupRecord { Id = 1, Name = "alpha" }, new GroupRecord { Id = 2, Name = "beta" });
             db.Memberships.AddRange(
-                new MembershipRecord { UserId = 1, GroupId = 1, Method = "aes-256-gcm", Password = "test-password" },
-                new MembershipRecord { UserId = 1, GroupId = 2, Method = "aes-256-gcm", Password = "test-password" });
+                new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "test-password" },
+                new MembershipRecord { UserId = 1, GroupId = 2, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "test-password" });
             db.Nodes.AddRange(
                 new NodeRecord { GroupId = 1, Name = "node", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388, PluginVersion = "1.0" },
                 new NodeRecord { GroupId = 2, Name = "aaa", Uuid = Guid.CreateVersion7(), Host = "example.org", Port = 8389 });
