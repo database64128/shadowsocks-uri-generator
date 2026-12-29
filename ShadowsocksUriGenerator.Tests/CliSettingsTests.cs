@@ -185,7 +185,7 @@ public class CliSettingsTests
             await Assert.That(node1!.OwnerUserId).IsEqualTo(bob.Id);
             await Assert.That(node1.Host).IsEqualTo("new.example.com");
             var tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupId == alpha!.Id && x.NodeName == "node1" && !x.IsIdentityPsk)
+                .Where(x => x.NodeId == node1.Id && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags).Contains("fast");
@@ -309,15 +309,14 @@ public class CliSettingsTests
             await Assert.That((await Run(directory, ["node", "activate", "beta", "--all-nodes"])).ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.Deactivated).IsFalse();
             await Assert.That((await Run(directory, ["node", "add-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
-            var beta = await store.FindGroupAsync("beta");
             var tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupId == beta!.Id && x.NodeName == "two" && !x.IsIdentityPsk)
+                .Where(x => x.NodeId == createdNode.Id && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags).Contains("fast");
             await Assert.That((await Run(directory, ["node", "remove-tags", "fast", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             tags = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-                .Where(x => x.GroupId == beta!.Id && x.NodeName == "two" && !x.IsIdentityPsk)
+                .Where(x => x.NodeId == createdNode.Id && !x.IsIdentityPsk)
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags.Length).IsEqualTo(0);

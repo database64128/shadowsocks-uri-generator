@@ -120,7 +120,8 @@ public class DatabaseSchemaStartupLockTests
         await new RegistrationTokenStore(store.Options).IssueRegistrationAsync();
         await using var connection = new SqliteConnection(ConnectionString(Path.Combine(root, ApplicationDatabase.DefaultFileName)));
         await connection.OpenAsync();
-        await ExecuteAsync(connection, """
+        await ExecuteAsync(connection, $"""
+            {TestDatabase.RecreateV14NodesSql}
             DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
             DROP TABLE SsmUserTrafficSamples;
             DROP TABLE SsmTrafficSamples;
@@ -401,7 +402,8 @@ public class DatabaseSchemaStartupLockTests
             await using (var downgrade = new SqliteConnection(ConnectionString(path)))
             {
                 await downgrade.OpenAsync();
-                await ExecuteAsync(downgrade, """
+                await ExecuteAsync(downgrade, $"""
+                    {TestDatabase.RecreateV14NodesSql}
                     CREATE TABLE "Memberships_v13" (
                         "UserId" INTEGER NOT NULL,
                         "GroupId" INTEGER NOT NULL,

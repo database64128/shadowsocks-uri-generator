@@ -339,7 +339,8 @@ public class Ssmv1SecurityTests
         await WithStoreAsync(async (store, directory) =>
         {
             await SeedAsync(store, $"http://127.0.0.1:{server.Port}/ssm", exempt: false);
-            await ExecuteSqlAsync(directory, """
+            await ExecuteSqlAsync(directory, $"""
+                {TestDatabase.RecreateV14NodesSql}
                 ALTER TABLE Groups DROP COLUMN SsmEndpointExempt;
                 UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1;
                 """);
@@ -380,7 +381,7 @@ public class Ssmv1SecurityTests
             });
 
             // Revision rewound to v9 while the column already exists.
-            await ExecuteSqlAsync(directory, "UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1;");
+            await ExecuteSqlAsync(directory, TestDatabase.RecreateV14NodesSql + "UPDATE Revisions SET SchemaVersion = 9 WHERE Id = 1;");
             await store.UpgradeAsync();
             await AssertExemptionsAsync();
 

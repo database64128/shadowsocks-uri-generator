@@ -147,10 +147,13 @@ public sealed class GroupRecord
 /// <summary>Stores a node's address, plugin settings, and ownership.</summary>
 public sealed class NodeRecord
 {
-    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
+    /// <summary>Gets or sets the numeric primary key, stable across node and group renames.</summary>
+    public int Id { get; set; }
+
+    /// <summary>Gets or sets the numeric group ID.</summary>
     public int GroupId { get; set; }
 
-    /// <summary>Gets or sets the node name. Part of the composite primary key.</summary>
+    /// <summary>Gets or sets the node name, unique within the group.</summary>
     public string Name { get; set; } = "";
 
     /// <summary>Gets or sets the node UUID exposed in generated server configurations.</summary>
@@ -179,16 +182,58 @@ public sealed class NodeRecord
 
     /// <summary>Gets or sets the numeric ID of the node owner.</summary>
     public int? OwnerUserId { get; set; }
+
+    /// <summary>Gets the version of the connection settings for this node UUID.</summary>
+    public long EndpointVersion { get; private set; }
+
+    /// <summary>Gets the tags and identity PSKs associated with this node.</summary>
+    public List<NodeValueRecord> Values { get; } = [];
+
+    /// <summary>Preserves the first valid occurrence of each legacy node UUID during migration or import.</summary>
+    public static Guid AllocateUuid(string? value, ISet<Guid> used)
+    {
+        if (Guid.TryParse(value, out var uuid) && uuid != Guid.Empty && used.Add(uuid))
+            return uuid;
+
+        do
+            uuid = Guid.CreateVersion7();
+        while (!used.Add(uuid));
+        return uuid;
+    }
+
+    // Compare the final settings once per edit, including the ordered identity PSK chain.
+    internal void UpdateEndpoint(
+        string host, int port, string? plugin, string? pluginVersion, string? pluginOpts,
+        string? pluginArguments, bool deactivated, IReadOnlyList<string>? identityPsks)
+    {
+        bool replacePsks = identityPsks is not null && !Values.Where(x => x.IsIdentityPsk)
+            .OrderBy(x => x.Position).Select(x => x.Value).SequenceEqual(identityPsks);
+        if (replacePsks || Host != host || Port != port || Deactivated != deactivated
+            || (Plugin ?? "") != (plugin ?? "") || (PluginVersion ?? "") != (pluginVersion ?? "")
+            || (PluginOpts ?? "") != (pluginOpts ?? "") || (PluginArguments ?? "") != (pluginArguments ?? ""))
+            EndpointVersion = checked(EndpointVersion + 1);
+
+        Host = host;
+        Port = port;
+        Plugin = plugin;
+        PluginVersion = pluginVersion;
+        PluginOpts = pluginOpts;
+        PluginArguments = pluginArguments;
+        Deactivated = deactivated;
+        if (replacePsks)
+        {
+            Values.RemoveAll(x => x.IsIdentityPsk);
+            for (int i = 0; i < identityPsks!.Count; i++)
+                Values.Add(new NodeValueRecord { IsIdentityPsk = true, Position = i, Value = identityPsks[i] });
+        }
+    }
 }
 
 /// <summary>Stores an ordered node tag or identity PSK.</summary>
 public sealed class NodeValueRecord
 {
-    /// <summary>Gets or sets the numeric group ID. Part of the composite primary key.</summary>
-    public int GroupId { get; set; }
-
-    /// <summary>Gets or sets the node name. Part of the composite primary key.</summary>
-    public string NodeName { get; set; } = "";
+    /// <summary>Gets or sets the numeric node ID. Part of the composite primary key.</summary>
+    public int NodeId { get; set; }
 
     /// <summary>Gets or sets whether the value is an identity PSK instead of a tag.</summary>
     public bool IsIdentityPsk { get; set; }

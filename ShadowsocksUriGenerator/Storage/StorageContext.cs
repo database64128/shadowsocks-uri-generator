@@ -69,14 +69,17 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<GroupRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<GroupRecord>().ToTable(t => t.HasCheckConstraint("CK_Groups_NonNegative", "DataLimitInBytes >= 0 AND PerUserDataLimitInBytes >= 0 AND (OutlineAccessKeyDataLimit IS NULL OR OutlineAccessKeyDataLimit >= 0)"));
 
-        modelBuilder.Entity<NodeRecord>().HasKey(x => new { x.GroupId, x.Name });
-        modelBuilder.Entity<NodeRecord>().HasIndex(x => x.Uuid);
+        modelBuilder.Entity<NodeRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<NodeRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<NodeRecord>().HasIndex(x => new { x.GroupId, x.Name }).IsUnique();
+        modelBuilder.Entity<NodeRecord>().HasIndex(x => x.Uuid).IsUnique();
         modelBuilder.Entity<NodeRecord>().HasIndex(x => x.OwnerUserId);
+        modelBuilder.Entity<NodeRecord>().ToTable(t => t.HasCheckConstraint("CK_Nodes_EndpointVersion", "typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0"));
         modelBuilder.Entity<NodeRecord>().HasOne<GroupRecord>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<NodeRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.SetNull);
 
-        modelBuilder.Entity<NodeValueRecord>().HasKey(x => new { x.GroupId, x.NodeName, x.IsIdentityPsk, x.Position });
-        modelBuilder.Entity<NodeValueRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => new { x.GroupId, x.NodeName }).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<NodeValueRecord>().HasKey(x => new { x.NodeId, x.IsIdentityPsk, x.Position });
+        modelBuilder.Entity<NodeValueRecord>().HasOne<NodeRecord>().WithMany(x => x.Values).HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
 
         modelBuilder.Entity<OutlineKeyRecord>().HasKey(x => new { x.GroupId, x.Position });
         modelBuilder.Entity<OutlineKeyRecord>().Property(x => x.Id).IsRequired();

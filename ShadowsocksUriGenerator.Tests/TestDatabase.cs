@@ -18,6 +18,39 @@ internal static class TestDirectory
 /// <summary>Small direct-EF inspection helpers for integration tests.</summary>
 internal static class TestDatabase
 {
+    // Database fixtures that rewind a fresh database also need the pre-v15 node keys.
+    public const string CreateLegacyNodeTablesSql = """
+        CREATE TABLE "Nodes" (
+            "GroupId" INTEGER NOT NULL,
+            "Name" TEXT NOT NULL,
+            "Uuid" TEXT NOT NULL,
+            "Host" TEXT NOT NULL,
+            "Port" INTEGER NOT NULL,
+            "Plugin" TEXT NULL,
+            "PluginVersion" TEXT NULL,
+            "PluginOpts" TEXT NULL,
+            "PluginArguments" TEXT NULL,
+            "Deactivated" INTEGER NOT NULL,
+            "OwnerUserId" INTEGER NULL,
+            CONSTRAINT "PK_Nodes" PRIMARY KEY ("GroupId", "Name"),
+            CONSTRAINT "FK_Nodes_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_Nodes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE SET NULL
+        );
+        CREATE INDEX "IX_Nodes_Uuid" ON "Nodes" ("Uuid");
+        CREATE INDEX "IX_Nodes_OwnerUserId" ON "Nodes" ("OwnerUserId");
+        CREATE TABLE "NodeValues" (
+            "GroupId" INTEGER NOT NULL,
+            "NodeName" TEXT NOT NULL,
+            "IsIdentityPsk" INTEGER NOT NULL,
+            "Position" INTEGER NOT NULL,
+            "Value" TEXT NOT NULL,
+            CONSTRAINT "PK_NodeValues" PRIMARY KEY ("GroupId", "NodeName", "IsIdentityPsk", "Position"),
+            CONSTRAINT "FK_NodeValues_Nodes_GroupId_NodeName" FOREIGN KEY ("GroupId", "NodeName") REFERENCES "Nodes" ("GroupId", "Name") ON DELETE CASCADE
+        );
+        """;
+
+    public const string RecreateV14NodesSql = "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
+
     public static async Task<TResult> ReadAsync<TResult>(this StorageDatabase store, Func<StorageContext, Task<TResult>> read, CancellationToken _ = default)
     {
         await using var db = new StorageContext(store.Options);

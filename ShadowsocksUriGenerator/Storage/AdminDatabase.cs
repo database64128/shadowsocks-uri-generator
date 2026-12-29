@@ -797,7 +797,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                                 && (groups.Count == 0 || groups.Contains(g.Name))
                           select new
                           {
-                              node.GroupId,
+                              Values = node.Values.OrderBy(x => x.Position).ToArray(),
                               GroupName = g.Name,
                               membership.Method,
                               membership.Password,
@@ -812,18 +812,12 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                               node.OwnerUserId,
                               node.Deactivated,
                           }).ToArrayAsync(cancellationToken);
-        int[] groupIds = [.. rows.Select(r => r.GroupId).Distinct()];
-        var values = await db.NodeValues.AsNoTracking()
-            .Where(x => groupIds.Contains(x.GroupId))
-            .OrderBy(x => x.Position)
-            .ToArrayAsync(cancellationToken);
         var ownerNames = await GetUserNamesAsync(db, rows.Select(x => x.OwnerUserId), cancellationToken);
         var result = new List<ShadowsocksServerConfig>();
         foreach (var row in rows)
         {
             if (row.Deactivated)
                 continue;
-            var valuesForNode = values.Where(x => x.GroupId == row.GroupId && x.NodeName == row.Name).ToArray();
             result.Add(new ShadowsocksServerConfig
             {
                 Id = row.Uuid,
@@ -832,14 +826,14 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 Port = row.Port,
                 Method = row.Method,
                 UserPSK = row.Password,
-                IdentityPSKs = [.. valuesForNode.Where(x => x.IsIdentityPsk).Select(x => x.Value)],
+                IdentityPSKs = [.. row.Values.Where(x => x.IsIdentityPsk).Select(x => x.Value)],
                 PluginName = row.Plugin,
                 PluginVersion = row.PluginVersion,
                 PluginOptions = row.PluginOpts,
                 PluginArguments = row.PluginArguments,
                 Group = row.GroupName,
                 Owner = row.OwnerUserId is int ownerId && ownerNames.TryGetValue(ownerId, out string? owner) ? owner : null,
-                Tags = [.. valuesForNode.Where(x => !x.IsIdentityPsk).Select(x => x.Value)],
+                Tags = [.. row.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value)],
             });
         }
         return result;

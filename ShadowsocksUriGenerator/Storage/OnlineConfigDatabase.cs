@@ -125,13 +125,8 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
                               join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
                               orderby g.Name, node.Name
                               select new NodeRow(node.GroupId, g.Name, node.Name, node.Uuid, node.Host, node.Port,
-                                  node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments, node.OwnerUserId))
-            .ToArrayAsync(cancellationToken);
-
-        var nodeValues = await db.NodeValues.AsNoTracking()
-            .Where(x => groupIds.Contains(x.GroupId))
-            .OrderBy(x => x.Position)
-            .Select(x => new { x.GroupId, x.NodeName, x.IsIdentityPsk, x.Value })
+                                  node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments, node.OwnerUserId,
+                                  node.Values.OrderBy(x => x.Position).ToArray()))
             .ToArrayAsync(cancellationToken);
 
         var ownerIds = nodeRows.Where(x => x.OwnerUserId.HasValue)
@@ -142,16 +137,12 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
             .Where(x => x.Id == userRow.Id || ownerIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
 
-        var valuesByNode = nodeValues
-            .GroupBy(x => (x.GroupId, x.NodeName))
-            .ToDictionary(x => x.Key, x => x.ToArray());
         var membershipByGroup = membershipRows.ToDictionary(x => x.GroupId);
         var servers = new List<ShadowsocksServerConfig>(nodeRows.Length);
         foreach (var node in nodeRows)
         {
-            valuesByNode.TryGetValue((node.GroupId, node.Name), out var values);
-            var identityPsks = values?.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
-            var nodeTags = values?.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
+            var identityPsks = node.Values.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray();
+            var nodeTags = node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray();
             if (tags.Count > 0 && tags.Any(tag => !nodeTags.Contains(tag, StringComparer.OrdinalIgnoreCase)))
                 continue;
 
@@ -204,5 +195,6 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         string? PluginVersion,
         string? PluginOpts,
         string? PluginArguments,
-        int? OwnerUserId);
+        int? OwnerUserId,
+        NodeValueRecord[] Values);
 }

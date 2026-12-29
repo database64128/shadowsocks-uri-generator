@@ -398,7 +398,6 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
                 continue;
             }
             await db.Memberships.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
-            await db.NodeValues.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
             await db.Nodes.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
             await db.OutlineUsage.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);
             await db.OutlineKeys.Where(x => x.GroupId == g.Id).ExecuteDeleteAsync(cancellationToken);

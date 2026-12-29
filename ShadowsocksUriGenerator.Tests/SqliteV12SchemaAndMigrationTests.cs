@@ -404,6 +404,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                         "ServicePullFromServers" INTEGER NOT NULL,
                         "ServiceDeployToServers" INTEGER NOT NULL
                     );
+                    {TestDatabase.RecreateV14NodesSql}
                     {RecreateV13MembershipsSql}
                     UPDATE "Revisions" SET "SchemaVersion" = 12 WHERE "Id" = 1;
                     """);
@@ -442,10 +443,10 @@ public sealed class SqliteV12SchemaAndMigrationTests
     }
 
     [Test]
-    public async Task UpgradeFromV13BackfillsRemoteUserNameMatchesVerbatimV14SchemaAndRejectsUnsupportedVersions()
+    public async Task UpgradeFromV13BackfillsRemoteUserNameMatchesVerbatimCurrentSchemaAndRejectsUnsupportedVersions()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-v13-to-v14-{Guid.NewGuid():N}");
-        var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-v14-parity-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-v13-to-current-{Guid.NewGuid():N}");
+        var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-current-parity-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         Directory.CreateDirectory(freshDirectory);
         try
@@ -476,6 +477,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                         "HasOutlineServerInfo", "OutlineMetricsEnabled", "OutlinePortForNewAccessKeys",
                         "HasOutlineAccessKeys", "HasOutlineDataUsage", "SsmEndpointExempt")
                     VALUES (1, 'alpha', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    {TestDatabase.RecreateV14NodesSql}
                     {RecreateV13MembershipsSql}
                     INSERT INTO "Memberships" ("UserId", "GroupId", "Method", "Password", "DataLimitInBytes")
                     VALUES (1, 1, 'aes-256-gcm', 'pw-upper', 128), (2, 1, 'aes-256-gcm', 'pw-lower', 256);
@@ -497,7 +499,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             {
                 await afterConn.OpenAsync();
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1"))
-                    .IsEqualTo(14L);
+                    .IsEqualTo(StorageDatabase.CurrentSchemaVersion);
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'IX_Memberships_GroupId'"))
                     .IsEqualTo(0L);
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'IX_Memberships_GroupId_RemoteUserName'"))
@@ -514,20 +516,20 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await Assert.That(() => ExecuteNonQueryAsync(afterConn, "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (3, 1, 'alice', '', '', 0);"))
                     .Throws<SqliteException>();
 
-                // Newer schema versions are rejected cleanly (matching how v13 binaries reject v14 databases).
-                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1;");
+                // Newer schema versions are rejected cleanly (matching how v14 binaries reject v15 databases).
+                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1;");
             }
 
             upgradedStore.Dispose();
             var ex = await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
-            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 15; expected 14.");
+            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 16; expected 15.");
 
-            // Corrupted v14 database missing the unique RemoteUserName index is also rejected.
+            // Corrupted v15 database missing the unique RemoteUserName index is also rejected.
             await using (var repairConn = OpenRawConnection(dbPath))
             {
                 await repairConn.OpenAsync();
                 await ExecuteNonQueryAsync(repairConn, """
-                    UPDATE Revisions SET SchemaVersion = 14 WHERE Id = 1;
+                    UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1;
                     DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
                     """);
             }
@@ -557,6 +559,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await connection.OpenAsync();
                 await ExecuteNonQueryAsync(connection, $"""
                     PRAGMA foreign_keys = OFF;
+                    {TestDatabase.RecreateV14NodesSql}
                     {RecreateV13MembershipsSql}
                     INSERT INTO "Users" ("Id", "Name", "DeliverySecret", "DataLimitInBytes", "PerGroupDataLimitInBytes")
                     VALUES (1, 'alice', 'sec-1', 0, 0), (2, 'bob', 'sec-2', 0, 0);
@@ -592,9 +595,9 @@ public sealed class SqliteV12SchemaAndMigrationTests
     [Arguments("(\"GroupId\", \"RemoteUserName\", \"UserId\")")]
     [Arguments("(\"GroupId\", \"RemoteUserName\" COLLATE NOCASE)")]
     [Arguments("(\"GroupId\", \"RemoteUserName\") WHERE \"Method\" <> ''")]
-    public async Task V14DatabaseWithADifferentRemoteUserNameIndexIsRejected(string indexDefinition)
+    public async Task CurrentDatabaseWithADifferentRemoteUserNameIndexIsRejected(string indexDefinition)
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"ss-v14-index-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-current-index-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
@@ -700,7 +703,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
     {
         await using var connection = OpenRawConnection(dbPath);
         await connection.OpenAsync();
-        await ExecuteNonQueryAsync(connection, """
+        await ExecuteNonQueryAsync(connection, $"""
             CREATE TABLE "Revisions" (
                 "Id" INTEGER NOT NULL CONSTRAINT "PK_Revisions" PRIMARY KEY,
                 "SchemaVersion" INTEGER NOT NULL,
@@ -772,33 +775,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 CONSTRAINT "FK_Memberships_Users_UserName" FOREIGN KEY ("UserName") REFERENCES "Users" ("Name") ON DELETE CASCADE
             );
             CREATE INDEX "IX_Memberships_GroupId" ON "Memberships" ("GroupId");
-            CREATE TABLE "Nodes" (
-                "GroupId" INTEGER NOT NULL,
-                "Name" TEXT NOT NULL,
-                "Uuid" TEXT NOT NULL,
-                "Host" TEXT NOT NULL,
-                "Port" INTEGER NOT NULL,
-                "Plugin" TEXT NULL,
-                "PluginVersion" TEXT NULL,
-                "PluginOpts" TEXT NULL,
-                "PluginArguments" TEXT NULL,
-                "Deactivated" INTEGER NOT NULL,
-                "OwnerUserId" INTEGER NULL,
-                CONSTRAINT "PK_Nodes" PRIMARY KEY ("GroupId", "Name"),
-                CONSTRAINT "FK_Nodes_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
-                CONSTRAINT "FK_Nodes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE SET NULL
-            );
-            CREATE INDEX "IX_Nodes_Uuid" ON "Nodes" ("Uuid");
-            CREATE INDEX "IX_Nodes_OwnerUserId" ON "Nodes" ("OwnerUserId");
-            CREATE TABLE "NodeValues" (
-                "GroupId" INTEGER NOT NULL,
-                "NodeName" TEXT NOT NULL,
-                "IsIdentityPsk" INTEGER NOT NULL,
-                "Position" INTEGER NOT NULL,
-                "Value" TEXT NOT NULL,
-                CONSTRAINT "PK_NodeValues" PRIMARY KEY ("GroupId", "NodeName", "IsIdentityPsk", "Position"),
-                CONSTRAINT "FK_NodeValues_Nodes_GroupId_NodeName" FOREIGN KEY ("GroupId", "NodeName") REFERENCES "Nodes" ("GroupId", "Name") ON DELETE CASCADE
-            );
+            {TestDatabase.CreateLegacyNodeTablesSql}
             CREATE TABLE "OutlineKeys" (
                 "GroupId" INTEGER NOT NULL,
                 "Position" INTEGER NOT NULL,

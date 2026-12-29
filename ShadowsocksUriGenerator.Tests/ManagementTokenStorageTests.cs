@@ -236,7 +236,8 @@ public class ManagementTokenStorageTests
         await using var connection = new SqliteConnection($"Data Source={db.PathName};Pooling=False");
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
+            {TestDatabase.RecreateV14NodesSql}
             CREATE TABLE TelegramApprovals (TelegramUserId INTEGER PRIMARY KEY, UserId INTEGER NOT NULL);
             INSERT INTO TelegramApprovals VALUES (42, 1);
             DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;

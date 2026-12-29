@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Protocols.Shadowsocks;
 using ShadowsocksUriGenerator.Storage;
+using System.Text;
 
 namespace ShadowsocksUriGenerator.Rescue.CLI;
 
@@ -58,16 +59,21 @@ internal static class NewDatabaseWriter
                                 ToInt64(membership.DataLimitInBytes, $"Users[\"{name}\"].Memberships[\"{groupName}\"].DataLimitInBytes")));
 
                 var userIdsByName = users.Users.ToDictionary(x => x.Key, x => x.Value.Id, StringComparer.Ordinal);
+                var usedUuids = new HashSet<Guid>();
+                // Match SQLite's BINARY ordering of UTF-8 names, including supplementary characters.
+                var binary = Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b));
+                int nextNodeId = 1;
                 foreach (var (groupName, group) in nodes.Groups)
                 {
                     int groupId = groupIdsByName[groupName];
-                    foreach (var (nodeName, node) in group.Nodes)
+                    foreach (var (nodeName, node) in group.Nodes.OrderBy(x => Encoding.UTF8.GetBytes(x.Key), binary))
                     {
-                        db.Nodes.Add(new NodeRecord
+                        var record = new NodeRecord
                         {
+                            Id = nextNodeId++,
                             GroupId = groupId,
                             Name = nodeName,
-                            Uuid = Guid.TryParse(node.Uuid, out var nodeId) && nodeId != Guid.Empty ? nodeId : Guid.CreateVersion7(),
+                            Uuid = NodeRecord.AllocateUuid(node.Uuid, usedUuids),
                             Host = node.Host,
                             Port = node.Port,
                             Plugin = node.Plugin,
@@ -76,11 +82,12 @@ internal static class NewDatabaseWriter
                             PluginArguments = node.PluginArguments,
                             Deactivated = node.Deactivated,
                             OwnerUserId = node.OwnerId,
-                        });
+                        };
                         for (int i = 0; i < node.Tags.Count; i++)
-                            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, Position = i, Value = node.Tags[i] });
+                            record.Values.Add(new NodeValueRecord { Position = i, Value = node.Tags[i] });
                         for (int i = 0; i < node.IdentityPSKs.Count; i++)
-                            db.NodeValues.Add(new NodeValueRecord { GroupId = groupId, NodeName = nodeName, IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
+                            record.Values.Add(new NodeValueRecord { IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
+                        db.Nodes.Add(record);
                     }
 
                     if (group.OutlineAccessKeys is { } keys)

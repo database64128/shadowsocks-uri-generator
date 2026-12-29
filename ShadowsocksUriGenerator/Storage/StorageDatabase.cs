@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 14;
+    public const int CurrentSchemaVersion = 15;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV14Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV15Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -153,15 +153,24 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 schemaVersion = 14;
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 14 WHERE Id = 1", cancellationToken);
             }
+            bool migrateNodes = schemaVersion == 14;
+            if (migrateNodes)
+            {
+                await UpgradeV14ToV15Async(db, cancellationToken);
+                schemaVersion = 15;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1", cancellationToken);
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
             // uppercase "D" format.
-            await NormalizeGuidStorageAsync(db, cancellationToken);
+            await NormalizeGroupServerIdsAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV14Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v14 layout.");
+            if (!await SchemaStructureMatchesV15Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v15 layout.");
+            if (!migrateNodes)
+                await NormalizeNodeUuidsAsync(db, cancellationToken);
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
             await writeTransaction.CommitAsync(cancellationToken);
         }
@@ -588,11 +597,76 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return result;
     }
 
-    private static async Task<bool> SchemaMatchesV14Async(StorageContext db, CancellationToken cancellationToken) =>
-        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV14Async(db, cancellationToken);
+    private static async Task UpgradeV14ToV15Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        var orphans = await ReadRowsAsync(db, """
+            SELECT 1 FROM "NodeValues" v
+            LEFT JOIN "Nodes" n ON n."GroupId" = v."GroupId" AND n."Name" = v."NodeName"
+            WHERE n."Name" IS NULL LIMIT 1
+            """, reader => reader.GetInt32(0), cancellationToken);
+        if (orphans.Count != 0)
+            throw new InvalidDataException("Cannot migrate NodeValues to v15: one or more rows reference a missing node.");
 
-    private static async Task<bool> SchemaStructureMatchesV14Async(StorageContext db, CancellationToken cancellationToken)
+        // SQLite assigns dense row IDs in the order of the SELECT. Keep the old tables until both copies succeed.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE "Nodes_v15" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Nodes" PRIMARY KEY,
+                "GroupId" INTEGER NOT NULL,
+                "Name" TEXT NOT NULL,
+                "Uuid" TEXT NOT NULL,
+                "Host" TEXT NOT NULL,
+                "Port" INTEGER NOT NULL,
+                "Plugin" TEXT NULL,
+                "PluginVersion" TEXT NULL,
+                "PluginOpts" TEXT NULL,
+                "PluginArguments" TEXT NULL,
+                "Deactivated" INTEGER NOT NULL,
+                "OwnerUserId" INTEGER NULL,
+                "EndpointVersion" INTEGER NOT NULL,
+                CONSTRAINT "CK_Nodes_EndpointVersion" CHECK (typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0),
+                CONSTRAINT "FK_Nodes_Groups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "Groups" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_Nodes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE SET NULL
+            );
+            INSERT INTO "Nodes_v15" ("GroupId", "Name", "Uuid", "Host", "Port", "Plugin", "PluginVersion",
+                "PluginOpts", "PluginArguments", "Deactivated", "OwnerUserId", "EndpointVersion")
+            SELECT "GroupId", "Name", COALESCE("Uuid", ''), "Host", "Port", "Plugin", "PluginVersion",
+                "PluginOpts", "PluginArguments", "Deactivated", "OwnerUserId", 0
+            FROM "Nodes" ORDER BY "GroupId", "Name" COLLATE BINARY;
+            CREATE UNIQUE INDEX "IX_Nodes_GroupId_Name" ON "Nodes_v15" ("GroupId", "Name");
+
+            CREATE TABLE "NodeValues_v15" (
+                "NodeId" INTEGER NOT NULL,
+                "IsIdentityPsk" INTEGER NOT NULL,
+                "Position" INTEGER NOT NULL,
+                "Value" TEXT NOT NULL,
+                CONSTRAINT "PK_NodeValues" PRIMARY KEY ("NodeId", "IsIdentityPsk", "Position"),
+                CONSTRAINT "FK_NodeValues_Nodes_NodeId" FOREIGN KEY ("NodeId") REFERENCES "Nodes_v15" ("Id") ON DELETE CASCADE
+            );
+            INSERT INTO "NodeValues_v15" ("NodeId", "IsIdentityPsk", "Position", "Value")
+            SELECT n."Id", v."IsIdentityPsk", v."Position", v."Value"
+            FROM "NodeValues" v LEFT JOIN "Nodes_v15" n ON n."GroupId" = v."GroupId" AND n."Name" = v."NodeName";
+            DROP TABLE "NodeValues";
+            DROP TABLE "Nodes";
+            ALTER TABLE "Nodes_v15" RENAME TO "Nodes";
+            ALTER TABLE "NodeValues_v15" RENAME TO "NodeValues";
+            CREATE INDEX "IX_Nodes_OwnerUserId" ON "Nodes" ("OwnerUserId");
+            """.ReplaceLineEndings(), cancellationToken);
+
+        await NormalizeNodeUuidsAsync(db, cancellationToken);
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX "IX_Nodes_Uuid" ON "Nodes" ("Uuid");""", cancellationToken);
+        foreach (string table in new[] { "Nodes", "NodeValues" })
+        {
+            var violations = await ReadRowsAsync(db, $"PRAGMA foreign_key_check(\"{table}\")", reader => reader.GetString(0), cancellationToken);
+            if (violations.Count != 0)
+                throw new InvalidDataException($"SQLite foreign key check failed during v15 migration on table \"{table}\".");
+        }
+    }
+
+    private static async Task<bool> SchemaMatchesV15Async(StorageContext db, CancellationToken cancellationToken) =>
+        !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
+        && await SchemaStructureMatchesV15Async(db, cancellationToken);
+
+    private static async Task<bool> SchemaStructureMatchesV15Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -629,7 +703,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         if (membershipsSql.Count != 1
             || !membershipsSql[0].Contains("CK_Memberships_NonNegative", StringComparison.Ordinal)
             || !membershipsSql[0].Contains("CK_Memberships_RemoteUserName", StringComparison.Ordinal)
-            || !await RemoteUserNameIndexMatchesAsync(db, cancellationToken))
+            || !await IndexMatchesAsync(db, "Memberships", "IX_Memberships_GroupId_RemoteUserName", true, ["GroupId", "RemoteUserName"], cancellationToken)
+            || !await NodeSchemaMatchesAsync(db, cancellationToken))
             return false;
         var sampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
         if (!sampleCols.Any(x => string.Equals(x.Name, "CollectedAt", StringComparison.Ordinal))
@@ -653,19 +728,54 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return bearerIndexes.Count != 0;
     }
 
-    /// <summary>
-    /// Checks that remote names are unique per group for every row and compared byte by byte: the index must be
-    /// unique, not partial, and cover exactly GroupId then RemoteUserName, both ascending with BINARY collation.
-    /// </summary>
-    private static async Task<bool> RemoteUserNameIndexMatchesAsync(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> NodeSchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken)
     {
-        const string indexName = "IX_Memberships_GroupId_RemoteUserName";
+        static (string, string, bool, int) Column(DbDataReader reader) =>
+            (reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(5));
+
+        var sql = await ReadRowsAsync(db, "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'Nodes'",
+            reader => reader.GetString(0), cancellationToken);
+        if (sql.Count != 1 || !sql[0].Contains("CK_Nodes_EndpointVersion", StringComparison.Ordinal)
+            || sql[0].Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var nodes = await ReadRowsAsync(db, """PRAGMA table_info("Nodes")""", Column, cancellationToken);
+        var values = await ReadRowsAsync(db, """PRAGMA table_info("NodeValues")""", Column, cancellationToken);
+        if (!nodes.SequenceEqual([
+            ("Id", "INTEGER", true, 1), ("GroupId", "INTEGER", true, 0), ("Name", "TEXT", true, 0),
+            ("Uuid", "TEXT", true, 0), ("Host", "TEXT", true, 0), ("Port", "INTEGER", true, 0),
+            ("Plugin", "TEXT", false, 0), ("PluginVersion", "TEXT", false, 0), ("PluginOpts", "TEXT", false, 0),
+            ("PluginArguments", "TEXT", false, 0), ("Deactivated", "INTEGER", true, 0),
+            ("OwnerUserId", "INTEGER", false, 0), ("EndpointVersion", "INTEGER", true, 0),
+        ]) || !values.SequenceEqual([
+            ("NodeId", "INTEGER", true, 1), ("IsIdentityPsk", "INTEGER", true, 2),
+            ("Position", "INTEGER", true, 3), ("Value", "TEXT", true, 0),
+        ]))
+            return false;
+
+        static (string, string, string, string) ForeignKey(DbDataReader reader) =>
+            (reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(6));
+
+        var parents = await ReadRowsAsync(db, """PRAGMA foreign_key_list("Nodes")""", ForeignKey, cancellationToken);
+        var children = await ReadRowsAsync(db, """PRAGMA foreign_key_list("NodeValues")""", ForeignKey, cancellationToken);
+        return parents.Count == 2 && parents.Contains(("Groups", "GroupId", "Id", "CASCADE"))
+            && parents.Contains(("Users", "OwnerUserId", "Id", "SET NULL"))
+            && children is [("Nodes", "NodeId", "Id", "CASCADE")]
+            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_GroupId_Name", true, ["GroupId", "Name"], cancellationToken)
+            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_Uuid", true, ["Uuid"], cancellationToken)
+            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
+            && await IndexMatchesAsync(db, "NodeValues", "sqlite_autoindex_NodeValues_1", true, ["NodeId", "IsIdentityPsk", "Position"], cancellationToken);
+    }
+
+    private static async Task<bool> IndexMatchesAsync(
+        StorageContext db, string table, string indexName, bool unique, string[] keys, CancellationToken cancellationToken)
+    {
         var indexes = await ReadRowsAsync(
             db,
-            "PRAGMA index_list(\"Memberships\")",
+            $"PRAGMA index_list(\"{table}\")",
             reader => (Name: reader.GetString(1), Unique: reader.GetInt32(2) != 0, Partial: reader.GetInt32(4) != 0),
             cancellationToken);
-        if (!indexes.Contains((indexName, true, false)))
+        if (!indexes.Contains((indexName, unique, false)))
             return false;
 
         // Rows whose last column is 0 are the row ID that SQLite appends, not key columns.
@@ -678,10 +788,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 Collation: reader.IsDBNull(4) ? "" : reader.GetString(4),
                 IsKey: reader.GetInt32(5) != 0),
             cancellationToken);
-        return columns.Where(x => x.IsKey).SequenceEqual([
-            ("GroupId", false, "BINARY", true),
-            ("RemoteUserName", false, "BINARY", true),
-        ]);
+        return columns.Where(x => x.IsKey).SequenceEqual(keys.Select(name => (name, false, "BINARY", true)));
     }
 
     private sealed record LegacyUser(string Name, string Secret, int Id);
@@ -1524,7 +1631,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return false;
     }
 
-    private static async Task NormalizeGuidStorageAsync(StorageContext db, CancellationToken cancellationToken)
+    private static async Task NormalizeGroupServerIdsAsync(StorageContext db, CancellationToken cancellationToken)
     {
         var groups = await ReadRowsAsync(
             db,
@@ -1547,22 +1654,26 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                     $"UPDATE Groups SET OutlineServerId = {canonical} WHERE Id = {groupId}",
                     cancellationToken);
         }
+    }
 
-        var nodes = await ReadRowsAsync(
-            db,
-            "SELECT GroupId, Name, Uuid FROM Nodes",
-            reader => (GroupId: reader.GetInt32(0), Name: reader.GetString(1), Uuid: reader.GetString(2)),
-            cancellationToken);
-        foreach (var (groupId, name, uuid) in nodes)
+    private static async Task NormalizeNodeUuidsAsync(StorageContext db, CancellationToken cancellationToken)
+    {
+        var nodes = await ReadRowsAsync(db, "SELECT Id, Uuid FROM Nodes ORDER BY GroupId, Name COLLATE BINARY",
+            reader => (Id: reader.GetInt32(0), Uuid: reader.GetString(1)), cancellationToken);
+        var used = new HashSet<Guid>();
+        var repairs = new List<(int Id, string Uuid)>();
+        foreach (var (id, uuid) in nodes)
         {
-            string canonical = Guid.TryParse(uuid, out var parsed) && parsed != Guid.Empty
-                ? ToStorageGuid(parsed)
-                : ToStorageGuid(Guid.CreateVersion7());
-            if (string.Equals(uuid, canonical, StringComparison.Ordinal))
-                continue;
-            await db.Database.ExecuteSqlAsync(
-                $"UPDATE Nodes SET Uuid = {canonical} WHERE GroupId = {groupId} AND Name = {name}",
-                cancellationToken);
+            string canonical = ToStorageGuid(NodeRecord.AllocateUuid(uuid, used));
+            if (uuid != canonical)
+                repairs.Add((id, canonical));
+        }
+
+        // On an existing v15 database, free later duplicates before canonicalizing the first occurrence.
+        for (int i = repairs.Count - 1; i >= 0; i--)
+        {
+            var (id, uuid) = repairs[i];
+            await db.Database.ExecuteSqlAsync($"UPDATE Nodes SET Uuid = {uuid} WHERE Id = {id}", cancellationToken);
         }
     }
 

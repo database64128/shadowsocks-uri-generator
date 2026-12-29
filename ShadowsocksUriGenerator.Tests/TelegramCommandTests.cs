@@ -225,9 +225,8 @@ public class TelegramCommandTests
         await Assert.That(node!.Host).IsEqualTo("example.com");
         await Assert.That(node.Port).IsEqualTo(8390);
         await Assert.That(node.Deactivated).IsTrue();
-        var myGroup = await store.FindGroupAsync("My group");
         var values = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
-            .Where(x => x.GroupId == myGroup!.Id && x.NodeName == "n2")
+            .Where(x => x.NodeId == node.Id)
             .ToArrayAsync());
         await Assert.That(values.Count(x => !x.IsIdentityPsk)).IsEqualTo(2);
         await Assert.That(values.Count(x => x.IsIdentityPsk)).IsEqualTo(1);

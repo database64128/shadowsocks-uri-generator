@@ -235,6 +235,8 @@ made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
 
+> **SQLite `v14 -> v15`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v15 database. The upgrade regenerates invalid or duplicate node UUIDs, keeping each valid UUID only on the first node ordered by group ID and then by name (binary order).
+
 > **Upgrading to SQLite `v14`**: stop all processes and back up `data.db` first, because older binaries cannot open an upgraded database. The upgrade stores each member's current `Users.Name` as their permanent name on the group's Outline or SSMv1 server. If you renamed a user, or removed a member from a private group, and have not deployed that group since, run `ss-uri-gen group deploy <group>` for each affected group before upgrading.
 
 > **Important pre-upgrade checklist (SQLite `v12 -> v13`)**:

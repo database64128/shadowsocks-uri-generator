@@ -210,8 +210,6 @@ internal sealed class LegacyNodesDocument
                     throw new InvalidDataException($"Nodes.json group \"{groupName}\" node \"{nodeName}\" has null IdentityPSKs.");
                 if (Version <= 1)
                 {
-                    if (string.IsNullOrEmpty(node.Uuid))
-                        node.Uuid = Guid.CreateVersion7().ToString();
                     if (string.IsNullOrEmpty(node.Plugin))
                         node.Plugin = null;
                     if (string.IsNullOrEmpty(node.PluginOpts))

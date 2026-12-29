@@ -74,7 +74,8 @@ public class PollingStartupTests
             {
                 await conn.OpenAsync();
                 await using var cmd = conn.CreateCommand();
-                cmd.CommandText = """
+                cmd.CommandText = $"""
+                    {TestDatabase.RecreateV14NodesSql}
                     DROP TABLE "Settings";
                     CREATE TABLE "Settings" (
                         "Id" INTEGER NOT NULL CONSTRAINT "PK_Settings" PRIMARY KEY,

@@ -104,7 +104,8 @@ public class TrafficDatabaseTests
             {
                 await connection.OpenAsync();
                 await using var command = connection.CreateCommand();
-                command.CommandText = """
+                command.CommandText = $"""
+                    {TestDatabase.RecreateV14NodesSql}
                     CREATE TABLE SsmStats (
                         GroupName TEXT NOT NULL,
                         Position INTEGER NOT NULL,
@@ -268,7 +269,8 @@ public class TrafficDatabaseTests
             {
                 await connection.OpenAsync();
                 await using var command = connection.CreateCommand();
-                command.CommandText = """
+                command.CommandText = $"""
+                    {TestDatabase.RecreateV14NodesSql}
                     DROP TRIGGER IF EXISTS TR_Users_PreserveTrafficUserName;
                     DROP TABLE SsmUserTrafficSamples;
                     DROP TABLE SsmTrafficSamples;

@@ -89,8 +89,8 @@ public class Pr305ReviewRegressionTests
             db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice-secret" });
             db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
             db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "secret" });
-            db.Nodes.Add(new NodeRecord { GroupId = 1, Name = "n1", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388 });
-            db.NodeValues.Add(new NodeValueRecord { GroupId = 1, NodeName = "n1", IsIdentityPsk = false, Position = 0, Value = "US-West" });
+            db.Nodes.Add(new NodeRecord { Id = 1, GroupId = 1, Name = "n1", Uuid = Guid.CreateVersion7(), Host = "example.com", Port = 8388 });
+            db.NodeValues.Add(new NodeValueRecord { NodeId = 1, IsIdentityPsk = false, Position = 0, Value = "US-West" });
             return Task.CompletedTask;
         });
 

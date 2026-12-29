@@ -134,28 +134,18 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
         if (groupIds.Length == 0)
             return [];
 
-        var nodeRows = await (from node in db.Nodes.AsNoTracking()
+        var nodeRows = await (from node in db.Nodes.AsNoTracking().Include(x => x.Values.OrderBy(v => v.Position))
                               join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
                               where groupIds.Contains(node.GroupId)
                               orderby g.Name, node.Name
                               select new { Node = node, GroupName = g.Name })
             .ToArrayAsync(cancellationToken);
-        var values = await db.NodeValues.AsNoTracking()
-            .Where(x => groupIds.Contains(x.GroupId))
-            .OrderBy(x => x.Position)
-            .Select(x => new { x.GroupId, x.NodeName, x.IsIdentityPsk, x.Value })
-            .ToArrayAsync(cancellationToken);
         var ownerNames = await GetUserNamesAsync(db, nodeRows.Select(x => x.Node.OwnerUserId), cancellationToken);
-        var valueMap = values
-            .GroupBy(x => (x.GroupId, x.NodeName))
-            .ToDictionary(x => x.Key, x => x.ToArray());
-
         return [.. nodeRows.Select(row =>
         {
             var node = row.Node;
-            valueMap.TryGetValue((node.GroupId, node.Name), out var nodeValues);
-            var tags = nodeValues?.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
-            var identityPsks = nodeValues?.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray() ?? [];
+            var tags = node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value).ToArray();
+            var identityPsks = node.Values.Where(x => x.IsIdentityPsk).Select(x => x.Value).ToArray();
             var ownerName = node.OwnerUserId is int ownerId && ownerNames.TryGetValue(ownerId, out var name) ? name : null;
             return new BotNode(row.GroupName, node.Name, ownerName, new OwnedNodeDetails(
                 node.Host,
