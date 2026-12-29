@@ -194,6 +194,10 @@ public class TelegramCommandTests
         Add(2, ChatType.Private, "/group_delete \"My group\"");
         Add(1, ChatType.Private, "/node_create \"My group\" n host=example.com port=8388 tags=tag1,tag2 ipsks=psk1");
         Add(1, ChatType.Private, "/node_update \"My group\" n port=8390 deactivated=true");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+        var originalNode = (await store.FindNodeAsync("My group", "n"))!;
+        updates = Channel.CreateUnbounded<Update>();
         Add(1, ChatType.Private, "/node_rename \"My group\" n n2");
         Add(1, ChatType.Private, "/ssmv1_set \"My group\" https://ssm.example.com/ method=2022-blake3-aes-256-gcm");
         Add(1, ChatType.Private, "/ssmv1_set \"My group\" method=2022-blake3-aes-128-gcm");
@@ -222,9 +226,12 @@ public class TelegramCommandTests
         await Assert.That(responses.Replies[11]).Contains("unlinked");
         await Assert.That(responses.Replies[12]).Contains("Link your Telegram account");
         var node = await store.FindNodeAsync("My group", "n2");
-        await Assert.That(node!.Host).IsEqualTo("example.com");
+        await Assert.That(node!.Id).IsEqualTo(originalNode.Id);
+        await Assert.That(node.Uuid).IsEqualTo(originalNode.Uuid);
+        await Assert.That(node.Host).IsEqualTo("example.com");
         await Assert.That(node.Port).IsEqualTo(8390);
         await Assert.That(node.Deactivated).IsTrue();
+        await Assert.That(node.EndpointVersion).IsEqualTo(1L);
         var values = await store.ReadAsync(db => db.NodeValues.AsNoTracking()
             .Where(x => x.NodeId == node.Id)
             .ToArrayAsync());

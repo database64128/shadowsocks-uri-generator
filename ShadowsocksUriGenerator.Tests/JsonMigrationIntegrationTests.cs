@@ -69,6 +69,44 @@ public class JsonMigrationIntegrationTests
     }
 
     [Test]
+    public async Task RescueKeepsTheFirstNodeUuidInGroupIdAndBinaryNameOrder()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            const string json = """
+                {"Version":2,"Groups":{
+                  "z":{"Nodes":{
+                    "a":{"Uuid":"00112233-4455-4677-8899-AABBCCDDEEFF","Host":"lower.example","Port":1002},
+                    "A":{"Uuid":"00112233-4455-4677-8899-aabbccddeeff","Host":"upper.example","Port":1001,
+                         "Tags":["one","two"],"IdentityPSKs":["first","second"]},
+                    "empty":{"Uuid":"","Host":"empty.example","Port":1003},
+                    "zero":{"Uuid":"00000000-0000-0000-0000-000000000000","Host":"zero.example","Port":1004}
+                  }},
+                  "a":{"Nodes":{"A":{"Uuid":"00112233445546778899aabbccddeeff","Host":"other.example","Port":2001}}}
+                }}
+                """;
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), json);
+            var (exitCode, _) = await RunMigration(directory, Path.Combine(directory, ApplicationDatabase.DefaultFileName));
+            await Assert.That(exitCode).IsEqualTo(0);
+            using var store = await ApplicationDatabase.OpenAsync(directory);
+            var nodes = await store.ReadAsync(db => db.Nodes.OrderBy(x => x.Id).ToArrayAsync());
+            await Assert.That(nodes.Select(x => x.Port).SequenceEqual([1001, 1002, 1003, 1004, 2001])).IsTrue();
+            await Assert.That(nodes[0].Uuid).IsEqualTo(Guid.Parse("00112233-4455-4677-8899-aabbccddeeff"));
+            await Assert.That(nodes.Skip(1).All(x => x.Uuid.Version == 7)).IsTrue();
+            await Assert.That(nodes.Select(x => x.Uuid).Distinct().Count()).IsEqualTo(5);
+            await Assert.That(nodes.All(x => x.EndpointVersion == 0)).IsTrue();
+            var node = await new NodeDatabase(store.Options).GetAsync("z", "A");
+            await Assert.That(node!.Tags.SequenceEqual(["one", "two"])).IsTrue();
+            await Assert.That(node.IdentityPsks.SequenceEqual(["first", "second"])).IsTrue();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task OwnerReferenceErrorIdentifiesTheMigrationStageAndResource()
     {
         var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");

@@ -302,7 +302,10 @@ public class CliSettingsTests
             await Assert.That((await Run(directory, ["group", "rename", "alpha", "beta"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "rename", "beta", "one", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That(await store.FindMembershipAsync("alice", "beta")).IsNotNull();
-            await Assert.That((await store.FindNodeAsync("beta", "two"))!.Uuid).IsEqualTo(createdNode.Uuid);
+            var renamed = (await store.FindNodeAsync("beta", "two"))!;
+            await Assert.That(renamed.Id).IsEqualTo(createdNode.Id);
+            await Assert.That(renamed.Uuid).IsEqualTo(createdNode.Uuid);
+            await Assert.That(renamed.EndpointVersion).IsEqualTo(0L);
             await Assert.That(await store.FindGroupAsync("alpha")).IsNull();
             await Assert.That((await Run(directory, ["node", "deactivate", "beta", "two"])).ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.Deactivated).IsTrue();
@@ -320,6 +323,7 @@ public class CliSettingsTests
                 .Select(x => x.Value)
                 .ToArrayAsync());
             await Assert.That(tags.Length).IsEqualTo(0);
+            await Assert.That((await store.FindNodeAsync("beta", "two"))!.EndpointVersion).IsEqualTo(2L);
             var alice = await store.FindUserAsync("alice");
             await Assert.That((await Run(directory, ["node", "set-owner", "alice", "--all-groups", "--all-nodes"])).ExitCode).IsEqualTo(0);
             await Assert.That((await store.FindNodeAsync("beta", "two"))!.OwnerUserId).IsEqualTo(alice!.Id);

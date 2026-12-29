@@ -40,11 +40,12 @@ public class DeliveryIntegrationTests
                     using var response = await client.GetAsync(route, timeout.Token);
                     await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 }
-                await store.WriteAsync(async db =>
-                {
-                    var node = await db.Nodes.SingleAsync(x => x.GroupId == 1 && x.Name == "node");
-                    node.Host = "after.example.com";
-                });
+                var edit = await new NodeDatabase(store.Options).EditAsync(
+                    "group", "node", "after.example.com", 0, null, null, null, null,
+                    unsetPlugin: false, owner: null, unsetOwner: false, clearTags: false,
+                    addTags: [], removeTags: [], identityPsks: [], clearIPSKs: false);
+                await Assert.That(edit.Status).IsEqualTo(NodeMutationStatus.Success);
+                await Assert.That((await store.FindNodeAsync("group", "node"))!.EndpointVersion).IsEqualTo(1L);
                 using var second = JsonDocument.Parse(await client.GetStringAsync("/sip008/alice-id", timeout.Token));
                 await Assert.That(second.RootElement.GetProperty("servers")[0].GetProperty("server").GetString()).IsEqualTo("after.example.com");
                 using var missing = await client.GetAsync("/sip008/missing", timeout.Token);

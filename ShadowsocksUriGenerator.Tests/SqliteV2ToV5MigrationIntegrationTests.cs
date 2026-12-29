@@ -33,6 +33,10 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
         var migratedNode = await store.FindNodeAsync("alpha", "node");
         await Assert.That(migratedNode!.OwnerUserId).IsEqualTo(2);
         await Assert.That(migratedNode.Uuid.Version).IsEqualTo(7);
+        await Assert.That(migratedNode.EndpointVersion).IsEqualTo(0L);
+        var tag = await store.ReadAsync(db => db.NodeValues.SingleAsync(v => v.NodeId == migratedNode.Id));
+        await Assert.That(tag.Value).IsEqualTo("legacy-tag");
+        await Assert.That(legacyDelivery.Tags.Single()).IsEqualTo("legacy-tag");
         await Assert.That((await store.FindNodeAsync("alpha", "empty-node"))!.Uuid.Version).IsEqualTo(7);
         var lowerNode = (await store.FindNodeAsync("alpha", "lower-node"))!;
         var lowerUuid = Guid.Parse("00112233-4455-4677-8899-aabbccddeeff");
@@ -435,6 +439,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
                     VALUES ('alpha', 'node', 'legacy-node-id', 'legacy.example.test', 8388, NULL, NULL, NULL, NULL, 0, $bobSecret),
                            ('alpha', 'empty-node', '', 'empty.example.test', 8389, NULL, NULL, NULL, NULL, 0, $bobSecret),
                            ('alpha', 'lower-node', '00112233-4455-4677-8899-aabbccddeeff', 'lower.example.test', 8390, NULL, NULL, NULL, NULL, 0, $bobSecret);
+                INSERT INTO NodeValues VALUES ('alpha', 'node', 0, 0, 'legacy-tag');
                 INSERT INTO Settings (Id, UserDataUsageDefaultSortBy, GroupDataUsageDefaultSortBy, OnlineConfigSortByName,
                     OnlineConfigDeliverByGroup, OnlineConfigCleanOnUserRemoval, OnlineConfigOutputDirectory,
                     OnlineConfigDeliveryRootUri, OutlineServerApplyDefaultUserOnAssociation,

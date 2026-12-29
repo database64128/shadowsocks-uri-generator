@@ -207,6 +207,8 @@ public class OwnedApiIntegrationTests
                     nodeId = json.RootElement.GetProperty("id").GetGuid();
                 }
                 await Assert.That(nodeId.Version).IsEqualTo(7);
+                var originalNode = await store.ReadAsync(db => db.Nodes.AsNoTracking().SingleAsync(x => x.Uuid == nodeId));
+                await Assert.That(originalNode.EndpointVersion).IsEqualTo(0L);
                 using (var forbidden = await Send(client, HttpMethod.Post, $"{alphaPath}/nodes", bobToken, true, new { name = "other", details }, timeout.Token))
                     await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
                 using (var forbidden = await Send(client, HttpMethod.Put, $"/manage/v1/nodes/{nodeId}", bobToken, true, details, timeout.Token))
@@ -310,6 +312,8 @@ public class OwnedApiIntegrationTests
                     using var json = JsonDocument.Parse(await nodes.Content.ReadAsStringAsync(timeout.Token));
                     await Assert.That(json.RootElement.GetArrayLength()).IsEqualTo(1);
                     await Assert.That(json.RootElement[0].GetProperty("id").GetGuid()).IsEqualTo(nodeId);
+                    await Assert.That(json.RootElement[0].TryGetProperty("endpointVersion", out _)).IsFalse();
+                    await Assert.That(json.RootElement[0].GetProperty("details").TryGetProperty("endpointVersion", out _)).IsFalse();
                     await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("host").GetString()).IsEqualTo("example.com");
                 }
                 using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", bobToken, true, null, timeout.Token))
@@ -325,7 +329,9 @@ public class OwnedApiIntegrationTests
                     await Assert.That(renamed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 var newNode = await store.FindNodeAsync("new-group", "new-node");
                 await Assert.That(newNode!.Port).IsEqualTo(443);
+                await Assert.That(newNode.Id).IsEqualTo(originalNode.Id);
                 await Assert.That(newNode.Uuid).IsEqualTo(nodeId);
+                await Assert.That(newNode.EndpointVersion).IsEqualTo(1L);
                 await Assert.That(newNode.OwnerUserId).IsEqualTo(1);
                 using (var deleted = await Send(client, HttpMethod.Delete, alphaPath, aliceToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
