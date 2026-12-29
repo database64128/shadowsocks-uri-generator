@@ -235,6 +235,8 @@ made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
 
+> **Upgrading to SQLite `v14`**: stop all processes and back up `data.db` first, because older binaries cannot open an upgraded database. The upgrade stores each member's current `Users.Name` as their permanent name on the group's Outline or SSMv1 server. If you renamed a user, or removed a member from a private group, and have not deployed that group since, run `ss-uri-gen group deploy <group>` for each affected group before upgrading.
+
 > **Important pre-upgrade checklist (SQLite `v12 -> v13`)**:
 > 1. Back up `data.db` (and any `-wal` / `-shm` files after stopping all writers). Older binaries **cannot** open a `v13` database once upgraded.
 > 2. Before upgrading, run `ss-uri-gen settings get` with your **existing** binary and record any non-default scheduled-task (`ServiceRunIntervalSecs`, `ServicePullFromServers`, `ServiceDeployToServers`) or Outline association (`OutlineServerGlobalDefaultUser`, `OutlineServerApplyDefaultUserOnAssociation`, `OutlineServerApplyDataLimitOnAssociation`) settings—the `v12 -> v13` upgrade drops those columns permanently.
@@ -391,7 +393,7 @@ and ReDoc):
   counters.
 - `PATCH /manage/v1/user` with `{ "name": "new-name" }` changes the authenticated
   user's username while preserving user IDs, delivery secrets, memberships,
-  ownership, and management tokens.
+  remote Outline/SSMv1 names, ownership, and management tokens.
 - `POST /manage/v1/bot-link` issues a single-use Telegram linking token.
 - `GET /manage/v1/delivery-secret` returns the authenticated user's current online config delivery secret.
 - `POST /manage/v1/delivery-secret/rotate` replaces the online config delivery secret.
