@@ -1,6 +1,6 @@
 # Reverse Proxy Guide
 
-The Shadowsocks URI Generator API server is required to be used with a reverse proxy.
+The Shadowsocks URI Generator API server requires HTTPS for registration and management. Usually, a reverse proxy on the same host handles TLS. Behind a CDN, the server can also [handle TLS itself](#direct-tls-behind-a-cdn).
 
 ## Trusted proxies
 
@@ -97,3 +97,68 @@ set_real_ip_from  2c0f:f248::/32;
 real_ip_header    X-Forwarded-For;
 real_ip_recursive on;
 ```
+
+## Direct TLS behind a CDN
+
+The server can accept connections from a CDN without a local reverse proxy. It then has to verify the CDN's TLS client certificate, or anyone who finds the server's address can bypass the CDN.
+
+This example uses Cloudflare's [Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/):
+
+1. In the Cloudflare dashboard, set the encryption mode to **Full (strict)**, and turn on **Always Use HTTPS** and **Authenticated Origin Pulls**.
+2. Save [Cloudflare's CA certificate](https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem) as `origin-pull-ca.pem` next to `appsettings.json`. This is not the Cloudflare Origin CA certificate.
+3. Add the CA and an HTTPS endpoint to `appsettings.json`, then restart the server:
+
+```json
+{
+  "ClientCertificates": {
+    "TrustedCAPath": "origin-pull-ca.pem"
+  },
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://*:443",
+        "Certificate": {
+          "Path": "origin.pem",
+          "KeyPath": "origin.key"
+        }
+      }
+    }
+  }
+}
+```
+
+The other options are [Kestrel's own](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints). `Kestrel:Endpoints` replaces `Urls`, so list every listener there, including one for [local probes](#local-probes).
+
+> [!WARNING]
+> **Cloudflare's CA certificate is shared by all of its customers.** It proves that a connection comes from Cloudflare, but not that it comes from your zone. Another customer can point their own zone at your server. To rule this out, use zone-level or per-hostname Authenticated Origin Pulls with a client certificate from your own CA, and set `TrustedCAPath` to the root certificate of that CA.
+
+### The CA file
+
+- The file may contain several CA certificates in PEM format. At least one must be a self-signed root certificate that is currently valid. The server does not start if the file contains a damaged certificate, a private key, or a certificate that is not a CA.
+- Only these CAs are trusted, not those of the operating system. The client certificate must be valid for client authentication or have no extended key usage.
+- The server reads the file only at startup. To replace a CA, add the new certificate next to the old one, starting on a new line, and restart the server. Remove the old one after the CDN has switched, and restart again.
+- The server does not check whether a certificate has been revoked.
+
+### Which connections are checked
+
+- When `TrustedCAPath` is set, every HTTPS endpoint requires a client certificate. To make an exception, set `ClientCertificateMode` for a single endpoint or SNI name, for example to `NoCertificate`. An exception for an SNI name applies to every client that sends that name. `Kestrel:EndpointDefaults:ClientCertificateMode` has no effect.
+- Plain HTTP and Unix domain socket listeners are not checked. Every listener serves the same routes, so a public listener without the check bypasses it for the whole API.
+- Everything that connects to a checked endpoint needs a certificate. Remote probes and the Telegram webhook therefore have to use the CDN's address.
+- Management, probe, and webhook tokens are still required.
+- Leave HTTP/3 off, which is the default, unless you need it. Cloudflare does not. The check also works with HTTP/3, but .NET may first try to download a missing issuer certificate from a URL that the client chose.
+
+### Differences from a local reverse proxy
+
+- The server only sees the connection from the CDN. It cannot tell whether the client used HTTPS to reach the CDN, so enforce HTTPS there.
+- The server does not remove a path prefix. Do not use one in `ApiServerBaseUrl` unless the CDN removes it.
+- Logs contain the address of the CDN instead of the client's. `Management:TrustedProxies` accepts only single IP addresses, not the CDN's address ranges.
+
+### Troubleshooting
+
+Rejected connections are not logged by default. To see them, temporarily add this to `Logging:LogLevel`:
+
+```json
+"Microsoft.AspNetCore.Server.Kestrel.Https": "Debug"
+```
+
+The log shows that a certificate was rejected, but not why. Do not lower the level of `Microsoft.AspNetCore` as a whole, because its logs can contain request paths with delivery secrets.

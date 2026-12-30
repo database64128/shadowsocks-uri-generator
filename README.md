@@ -94,6 +94,14 @@ The `Probing` section (or `Probing__*` environment variables) configures
 keeps them forever. Unfinished runs are always deleted after 24 hours. The cleanup
 runs every five minutes and does not depend on `ScheduledTasks:Enabled`.
 
+To accept HTTPS connections only from clients with a trusted TLS client certificate,
+such as a CDN, set `ClientCertificates:TrustedCAPath` (or
+`ClientCertificates__TrustedCAPath`) to a PEM file with one or more CA certificates.
+It is empty by default, which disables the check. A relative path resolves against the
+server content root. The server exits with code `1` if the file is missing or invalid.
+See [Direct TLS behind a CDN](docs/reverse-proxy-guide.md#direct-tls-behind-a-cdn) for
+a Cloudflare example and the limits of this check.
+
 To generate API URLs and tokens, set `ApiServerBaseUrl` (including any reverse-proxy
 secret path prefix, e.g., `https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`).
 Any path prefix in `ApiServerBaseUrl` is a **URL-generation setting**, not an access-control rule in the
@@ -349,6 +357,7 @@ Example `appsettings.json` for a reverse proxy:
 ```
 
 Registration and management require HTTPS. Direct TLS connections need no trusted proxy entry.
+A TLS client certificate never replaces a token.
 For TLS termination at a reverse proxy, list each proxy's actual socket IP (or `"unix"` for a Unix domain socket) in
 `Management:TrustedProxies`. IPv4 loopback and IPv6 loopback are distinct.
 The server ignores forwarded headers by default and accepts them only from
