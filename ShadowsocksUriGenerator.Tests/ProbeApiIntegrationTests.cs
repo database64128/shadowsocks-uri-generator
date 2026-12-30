@@ -237,6 +237,8 @@ public sealed class ProbeApiIntegrationTests
 
     [Test]
     [Arguments("--Probing:MaxProbesPerUser=0", "Probing:MaxProbesPerUser must be greater than zero.")]
+    [Arguments("--Probing:RetentionDays=-1", "Probing:RetentionDays must be between 0 and 36500.")]
+    [Arguments("--Probing:RetentionDays=36501", "Probing:RetentionDays must be between 0 and 36500.")]
     public async Task InvalidOptionsPreventStartup(string argument, string message)
     {
         var directory = Directory.CreateTempSubdirectory();

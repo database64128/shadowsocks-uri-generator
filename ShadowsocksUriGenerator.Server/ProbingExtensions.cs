@@ -12,6 +12,7 @@ internal static class ProbingExtensions
         builder.Configuration.GetSection(ProbingOptions.SectionName).Bind(options);
         options.Validate();
         builder.Services.AddSingleton(options);
+        builder.Services.AddHostedService<ProbeMaintenanceService>();
     }
 
     public static void MapProbing(this WebApplication app, ManagementCredentials managementCredentials)
