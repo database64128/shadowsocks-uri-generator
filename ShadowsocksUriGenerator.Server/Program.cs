@@ -25,6 +25,7 @@ bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 
 ManagementCredentials managementCredentials;
 WebhookAuthentication? webhookAuthentication;
+ClientCertificateAuthority? clientCertificateAuthority = null;
 StorageDatabase? sqliteStore = null;
 try
 {
@@ -34,6 +35,7 @@ try
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
     if (enableBotWebhook)
         _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
+    clientCertificateAuthority = ClientCertificateAuthority.Load(builder.Configuration, builder.Environment.ContentRootPath);
     sqliteStore = await ApplicationDatabase.OpenConnectionStringAsync(
         builder.Configuration.GetConnectionString(ApplicationDatabase.ConnectionStringName),
         builder.Environment.ContentRootPath,
@@ -42,11 +44,14 @@ try
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)
 {
     sqliteStore?.Dispose();
+    clientCertificateAuthority?.Dispose();
     Console.Error.WriteLine(ex.Message);
     Environment.ExitCode = 1;
     return;
 }
 
+if (clientCertificateAuthority is not null)
+    builder.WebHost.ConfigureKestrel(options => options.ConfigureHttpsDefaults(clientCertificateAuthority.Configure));
 builder.Services.AddHttpClient();
 builder.Services.Configure<JsonOptions>(options =>
 {
@@ -89,6 +94,8 @@ builder.Services.AddSingleton<Microsoft.AspNetCore.Mvc.Infrastructure.IActionDes
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(sqliteStore.Dispose);
+if (clientCertificateAuthority is not null)
+    app.Lifetime.ApplicationStopped.Register(clientCertificateAuthority.Dispose);
 
 managementCredentials.UseTrustedProxyForwarding(app);
 app.MapOpenApi();

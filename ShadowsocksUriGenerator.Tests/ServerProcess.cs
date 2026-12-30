@@ -11,7 +11,11 @@ internal sealed class ServerProcess : IAsyncDisposable
 
     private readonly Process _process;
     private readonly StringBuilder _output = new();
-    private readonly TaskCompletionSource<Uri> _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly List<string> _addresses = [];
+    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Gets the listening addresses. Kestrel binds configured endpoints in the alphabetical order of their names.</summary>
+    public IReadOnlyList<string> Addresses => _addresses;
 
     public HttpClient Client { get; } = new() { Timeout = TimeSpan.FromSeconds(60) };
 
@@ -20,7 +24,7 @@ internal sealed class ServerProcess : IAsyncDisposable
         _process = new Process { StartInfo = info, EnableRaisingEvents = true };
         _process.OutputDataReceived += (_, e) => Collect(e.Data);
         _process.ErrorDataReceived += (_, e) => Collect(e.Data);
-        _process.Exited += (_, _) => _listening.TrySetException(new InvalidOperationException("The API server exited before listening."));
+        _process.Exited += (_, _) => _started.TrySetException(new InvalidOperationException("The API server exited before listening."));
     }
 
     public static async Task<ServerProcess> StartAsync(string directory, params string[] arguments)
@@ -34,12 +38,14 @@ internal sealed class ServerProcess : IAsyncDisposable
             server._process.Start();
             server._process.BeginOutputReadLine();
             server._process.BeginErrorReadLine();
-            server.Client.BaseAddress = await server._listening.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            await server._started.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            server.Client.BaseAddress = new Uri(server.Addresses[0]);
             return server;
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Failed to start the API server: {await server.StopAsync()}", ex);
+            string output = await server.StopAsync();
+            throw new InvalidOperationException($"Failed to start the API server (exit code {server._process.ExitCode}): {output}", ex);
         }
     }
 
@@ -68,6 +74,8 @@ internal sealed class ServerProcess : IAsyncDisposable
             _output.AppendLine(line);
         int start = line.IndexOf(ListeningPrefix, StringComparison.Ordinal);
         if (start >= 0)
-            _listening.TrySetResult(new Uri(line[(start + ListeningPrefix.Length)..].Trim()));
+            _addresses.Add(line[(start + ListeningPrefix.Length)..].Trim());
+        else if (line.Contains("Application started.", StringComparison.Ordinal))
+            _started.TrySetResult();
     }
 }
