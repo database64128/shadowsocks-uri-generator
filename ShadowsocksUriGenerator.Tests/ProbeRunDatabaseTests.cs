@@ -312,4 +312,37 @@ public sealed class ProbeRunDatabaseTests
         await Assert.That(await fixture.ReportAsync(hash, pending, ProbeOutcome.Timeout, ProbeOutcome.Timeout)).IsEqualTo(0);
         await Assert.That((await fixture.GetConnectivityAsync()).ConsecutiveFailures).IsEqualTo(2);
     }
+
+    [Test]
+    [Arguments(90, 1201)]
+    [Arguments(0, 601)]
+    public async Task ExpiredRunsAreDeletedInBatchesWithoutTouchingStates(int retentionDays, int expected)
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await fixture.AddGroupAsync();
+        await fixture.AddNodeAsync();
+        var (id, hash) = await fixture.AddProbeAsync();
+        await fixture.ProbeAsync(hash, ProbeOutcome.Timeout, ProbeOutcome.Timeout);
+        var state = await fixture.GetConnectivityAsync();
+        await fixture.StartRunAsync(hash);
+        // 600 completed runs are 90 days and a second older than the clock, and 601 unfinished runs are 24 hours and a second older.
+        long now = fixture.Clock.Now.ToUnixTimeSeconds();
+        await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlAsync($"""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1201)
+            INSERT INTO ProbeRuns (Id, RunUuid, ProbeId, StartedAt, CompletedAt, IPv4, IPv6)
+            SELECT 1000 + i, 'run-' || i, {id}, CASE WHEN i <= 600 THEN {now - 90 * 86400 - 1} ELSE {now - 86400 - 1} END,
+                CASE WHEN i <= 600 THEN {now} END, 1, 1 FROM n
+            """));
+        await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("INSERT INTO ProbeResults SELECT Id, 1, 1, NULL, 1, NULL FROM ProbeRuns WHERE Id BETWEEN 1001 AND 1600"));
+        long revision = await fixture.Store.GetRevisionAsync();
+
+        await Assert.That(await fixture.Runs.DeleteExpiredAsync(retentionDays)).IsEqualTo(expected);
+
+        // Every batch commits on its own and advances the revision once.
+        await Assert.That(await fixture.Store.GetRevisionAsync()).IsEqualTo(revision + (expected + 499) / 500);
+        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeRuns.CountAsync())).IsEqualTo(1203 - expected);
+        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeResults.CountAsync())).IsEqualTo(retentionDays == 0 ? 601 : 1);
+        await Assert.That(await fixture.GetConnectivityAsync()).IsEqualTo(state);
+        await Assert.That(await fixture.Runs.DeleteExpiredAsync(retentionDays)).IsEqualTo(0);
+    }
 }

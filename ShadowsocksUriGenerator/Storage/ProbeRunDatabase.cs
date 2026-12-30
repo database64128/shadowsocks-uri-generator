@@ -40,6 +40,11 @@ public sealed record ProbeReport(
 /// <summary>Issues probe runs and records their results.</summary>
 public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, TimeProvider? timeProvider = null)
 {
+    /// <summary>The highest accepted number of days to keep completed runs.</summary>
+    public const int MaxRetentionDays = 36_500;
+
+    private const int DeleteBatchSize = 500;
+    private static readonly TimeSpan DeleteBatchPause = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan MinimumRunInterval = TimeSpan.FromSeconds(60);
 
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -125,5 +130,36 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
         await ProbeDatabase.SaveAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return (ProbeRunStatus.Success, discarded);
+    }
+
+    /// <summary>
+    /// Deletes completed runs older than <paramref name="retentionDays"/> days, or none of them if it is 0, and unfinished runs
+    /// older than 24 hours. Results are deleted with their run, while current node states are kept. Returns the number of deleted runs.
+    /// </summary>
+    public async Task<int> DeleteExpiredAsync(int retentionDays, CancellationToken cancellationToken = default)
+    {
+        var now = _clock.GetUtcNow();
+        var abandonedBefore = now.AddDays(-1);
+        DateTimeOffset? completedBefore = retentionDays == 0 ? null : now.AddDays(-retentionDays);
+        await using var db = new StorageContext(options);
+        for (int total = 0; ;)
+        {
+            await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+            {
+                int deleted = await db.ProbeRuns
+                    .Where(x => x.CompletedAt == null ? x.StartedAt < abandonedBefore : x.StartedAt < completedBefore)
+                    .OrderBy(x => x.StartedAt)
+                    .Take(DeleteBatchSize)
+                    .ExecuteDeleteAsync(cancellationToken);
+                if (deleted != 0)
+                    await ProbeDatabase.SaveAsync(db, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                total += deleted;
+                if (deleted < DeleteBatchSize)
+                    return total;
+            }
+            // Give waiting writers a chance to take the lock.
+            await Task.Delay(DeleteBatchPause, cancellationToken);
+        }
     }
 }
