@@ -214,7 +214,7 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
         return ProbeMutationStatus.Success;
     }
 
-    private static async Task SaveAsync(StorageContext db, CancellationToken cancellationToken)
+    internal static async Task SaveAsync(StorageContext db, CancellationToken cancellationToken)
     {
         await db.SaveChangesAsync(cancellationToken);
         await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(

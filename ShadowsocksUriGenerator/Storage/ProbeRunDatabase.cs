@@ -1,0 +1,129 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace ShadowsocksUriGenerator.Storage;
+
+/// <summary>Describes the outcome of a probe run operation.</summary>
+public enum ProbeRunStatus
+{
+    /// <summary>The operation succeeded.</summary>
+    Success,
+
+    /// <summary>The token does not belong to a probe.</summary>
+    InvalidToken,
+
+    /// <summary>The name sent by the probe differs from the name of the token's probe.</summary>
+    NameMismatch,
+
+    /// <summary>The probe started its previous run too recently.</summary>
+    RateLimited,
+
+    /// <summary>The run does not exist or belongs to another probe.</summary>
+    RunNotFound,
+
+    /// <summary>The probe has started a newer run.</summary>
+    Superseded,
+}
+
+/// <summary>Represents the outcome of starting a run. The targets contain credentials of the probe's owner.</summary>
+public sealed record ProbeRunStart(ProbeRunStatus Status, Guid RunId = default, IReadOnlyList<ProbeTarget>? Targets = null, TimeSpan RetryAfter = default);
+
+/// <summary>Represents a node's result as reported by a probe, together with the configuration that was tested.</summary>
+public sealed record ProbeReport(
+    Guid NodeId,
+    long EndpointVersion,
+    string CredentialHash,
+    ProbeOutcome TcpOutcome,
+    int? TcpLatencyMs,
+    ProbeOutcome UdpOutcome,
+    int? UdpLatencyMs);
+
+/// <summary>Issues probe runs and records their results.</summary>
+public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, TimeProvider? timeProvider = null)
+{
+    private static readonly TimeSpan MinimumRunInterval = TimeSpan.FromSeconds(60);
+
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+
+    /// <summary>Starts a run for the probe that the token hash belongs to.</summary>
+    public async Task<ProbeRunStart> StartAsync(string tokenHash, string name, bool ipv4, bool ipv6, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var probe = await db.Probes.AsNoTracking().SingleOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+        if (probe is null)
+            return new(ProbeRunStatus.InvalidToken);
+        if (probe.Name != name)
+            return new(ProbeRunStatus.NameMismatch);
+
+        var now = _clock.GetUtcNow();
+        var lastStartedAt = await db.ProbeRuns.Where(x => x.ProbeId == probe.Id)
+            .OrderByDescending(x => x.Id)
+            .Select(x => (DateTimeOffset?)x.StartedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        // If the clock was set back, the newest run lies in the future and must not lock the probe out.
+        if (now - lastStartedAt is { } elapsed && elapsed >= TimeSpan.Zero && elapsed < MinimumRunInterval)
+            return new(ProbeRunStatus.RateLimited, RetryAfter: MinimumRunInterval - elapsed);
+
+        var run = new ProbeRunRecord { RunUuid = Guid.CreateVersion7(now), ProbeId = probe.Id, StartedAt = now, IPv4 = ipv4, IPv6 = ipv6 };
+        db.ProbeRuns.Add(run);
+        var targets = await ProbeTargets.LoadAsync(db, probe.OwnerUserId, ipv4, ipv6, cancellationToken);
+        await ProbeDatabase.SaveAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(ProbeRunStatus.Success, run.RunUuid, targets);
+    }
+
+    /// <summary>
+    /// Records the results of a run once. Entries whose node or credential changed since the run started are discarded, and
+    /// repeating a completed run has no effect.
+    /// </summary>
+    public async Task<(ProbeRunStatus Status, int Discarded)> CompleteAsync(
+        string tokenHash, Guid runId, IReadOnlyCollection<ProbeReport> reports, CancellationToken cancellationToken = default)
+    {
+        await using var db = new StorageContext(options);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var probe = await db.Probes.AsNoTracking().SingleOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+        if (probe is null)
+            return (ProbeRunStatus.InvalidToken, 0);
+        var run = await db.ProbeRuns.SingleOrDefaultAsync(x => x.RunUuid == runId && x.ProbeId == probe.Id, cancellationToken);
+        if (run is null)
+            return (ProbeRunStatus.RunNotFound, 0);
+        if (run.CompletedAt is not null)
+            return (ProbeRunStatus.Success, 0);
+        if (await db.ProbeRuns.AnyAsync(x => x.ProbeId == probe.Id && x.Id > run.Id, cancellationToken))
+            return (ProbeRunStatus.Superseded, 0);
+
+        var now = _clock.GetUtcNow();
+        run.CompletedAt = now < run.StartedAt ? run.StartedAt : now;
+        var targets = (await ProbeTargets.LoadAsync(db, probe.OwnerUserId, run.IPv4, run.IPv6, cancellationToken)).ToDictionary(x => x.NodeUuid);
+        var states = await db.ProbeNodeStates.Where(x => x.ProbeId == probe.Id).ToDictionaryAsync(x => x.NodeId, cancellationToken);
+        int discarded = 0;
+        foreach (var report in reports)
+        {
+            if (!targets.TryGetValue(report.NodeId, out var target)
+                || target.EndpointVersion != report.EndpointVersion || target.CredentialHash != report.CredentialHash)
+            {
+                discarded++;
+                continue;
+            }
+
+            db.ProbeResults.Add(new ProbeResultRecord
+            {
+                RunId = run.Id,
+                NodeId = target.NodeId,
+                TcpOutcome = report.TcpOutcome,
+                TcpLatencyMs = report.TcpLatencyMs,
+                UdpOutcome = report.UdpOutcome,
+                UdpLatencyMs = report.UdpLatencyMs,
+            });
+            if (!states.TryGetValue(target.NodeId, out var state))
+            {
+                state = new ProbeNodeStateRecord { ProbeId = probe.Id, NodeId = target.NodeId };
+                db.ProbeNodeStates.Add(state);
+            }
+            state.Observe(report, run.CompletedAt.Value);
+        }
+        await ProbeDatabase.SaveAsync(db, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (ProbeRunStatus.Success, discarded);
+    }
+}

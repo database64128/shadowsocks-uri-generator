@@ -132,4 +132,37 @@ public sealed class ProbeNodeStateRecord
 
     /// <summary>Gets or sets the last UDP latency in milliseconds. Set only on success.</summary>
     public int? LastUdpLatencyMs { get; set; }
+
+    /// <summary>
+    /// Applies a result. A changed endpoint or credential first resets the whole state, even if the result is neutral.
+    /// <see cref="ProbeOutcome.LocalError"/> and <see cref="ProbeOutcome.Unsupported"/> say nothing about the node, so either of
+    /// them leaves the failure count alone. Otherwise, only success over both TCP and UDP counts as success.
+    /// </summary>
+    internal void Observe(ProbeReport report, DateTimeOffset observedAt)
+    {
+        if (EndpointVersion != report.EndpointVersion || CredentialHash != report.CredentialHash)
+        {
+            EndpointVersion = report.EndpointVersion;
+            CredentialHash = report.CredentialHash;
+            ConsecutiveFailures = 0;
+            LastSuccessAt = null;
+        }
+
+        LastObservedAt = observedAt;
+        LastTcpOutcome = report.TcpOutcome;
+        LastTcpLatencyMs = report.TcpLatencyMs;
+        LastUdpOutcome = report.UdpOutcome;
+        LastUdpLatencyMs = report.UdpLatencyMs;
+        if (IsNeutral(report.TcpOutcome) || IsNeutral(report.UdpOutcome))
+            return;
+        if (report is { TcpOutcome: ProbeOutcome.Success, UdpOutcome: ProbeOutcome.Success })
+        {
+            ConsecutiveFailures = 0;
+            LastSuccessAt = observedAt;
+        }
+        else if (ConsecutiveFailures < int.MaxValue)
+            ConsecutiveFailures++;
+    }
+
+    private static bool IsNeutral(ProbeOutcome outcome) => outcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported;
 }
