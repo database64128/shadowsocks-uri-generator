@@ -24,6 +24,21 @@ Set `X-Forwarded-For` to `$remote_addr` to discard any client-supplied address c
 
 When the proxy strips a path prefix, set `X-Forwarded-Prefix` to that public path without a trailing slash. Swagger UI and ReDoc use it to address the API. At the site root, use `proxy_set_header X-Forwarded-Prefix "";` to suppress any client-supplied prefix.
 
+## Local probes
+
+[Connectivity probes](../README.md#connectivity-probes) on the same host may use `/probe/v1` over plain HTTP when they connect directly over loopback or a Unix domain socket. A reverse proxy on that host connects the same way. The server can only tell them apart by the `Forwarded` and `X-Forwarded-*` headers.
+
+> [!WARNING]
+> **Always set `X-Forwarded-For` and `X-Forwarded-Proto` in the proxy, as in the example below.** Without any forwarding header, the server mistakes plain HTTP requests from the Internet for a local probe. It would then accept probe tokens and return node credentials without encryption. `proxy_pass` alone does not add these headers.
+
+With the headers in place, `/probe/v1` requires HTTPS through a trusted proxy, just like `/manage/v1`. `/manage/v1` never accepts plain HTTP from local clients.
+
+For stricter setups:
+
+- Give local probes their own Unix domain socket or port, and do not use it for the proxy. For example, set `Urls` to `http://[::1]:20477;http://unix:/run/ss-uri-gen/probe.sock`. The server applies the same rules to every listener, so the proxy still has to set the headers.
+- Restrict the socket and its parent directory to the accounts of the server and the probe, for example with directory mode `0750` and a shared group. Anyone who can open the socket can send plain HTTP requests to `/probe/v1`.
+- If all probes run on this host, block `/probe/` in the proxy.
+
 ## NGINX Example
 
 ```nginx

@@ -23,6 +23,7 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 - Support for [SIP003](https://shadowsocks.org/en/spec/Plugin.html) plugins.
 - Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), `shadowsocks-go` client configs, and `sing-box` outbound configs.
 - Run as a service to execute scheduled tasks.
+- Collect node connectivity results from probes in different networks.
 - Easy user interactions via [Telegram bots](https://core.telegram.org/bots).
 
 ## Build
@@ -85,6 +86,13 @@ logged and retried after 30 seconds without stopping the HTTP server.
 A database transaction cannot undo remote calls; in particular, SSMv1 statistics
 cleared remotely can be lost if a request or database commit fails. Monitor
 worker errors and maintain independent backups.
+
+The `Probing` section (or `Probing__*` environment variables) configures
+[connectivity probes](#connectivity-probes). `Probing:MaxProbesPerUser` (default
+`10`, must be `> 0`) limits how many probes each user can create through the API.
+`Probing:RetentionDays` (default `90`) sets how long completed runs are kept; `0`
+keeps them forever. Unfinished runs are always deleted after 24 hours. The cleanup
+runs every five minutes and does not depend on `ScheduledTasks:Enabled`.
 
 To generate API URLs and tokens, set `ApiServerBaseUrl` (including any reverse-proxy
 secret path prefix, e.g., `https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`).
@@ -181,6 +189,12 @@ $ ss-uri-gen group deploy MyGroupA
 $ # Generate data usage report and export as CSV to current directory.
 $ ss-uri-gen report --csv-outdir .
 
+$ # Create a connectivity probe that tests nodes with MyUserA's credentials. The token is shown once.
+$ ss-uri-gen probe add MyUserA MyProbe --down-consecutive-failures 3
+
+$ # Show how each probe currently sees each node in a group.
+$ ss-uri-gen probe status --groups MyGroupA
+
 ```
 
 ### SQLite migration
@@ -234,6 +248,8 @@ database. Keep the original JSON and independent backups for rollback; changes
 made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
+
+> **SQLite `v15 -> v16`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v16 database, so upgrade the server, CLI, and bot together. The upgrade adds four empty tables for connectivity probes and leaves existing data unchanged.
 
 > **SQLite `v14 -> v15`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v15 database. The upgrade regenerates invalid or duplicate node UUIDs, keeping each valid UUID only on the first node ordered by group ID and then by name (binary order).
 
@@ -423,6 +439,72 @@ changes before relying on per-user traffic accounting. Successful creates return
 unauthenticated requests 401, unauthorized ownership 403, missing resources 404,
 and conflicts 409. Keep older JSON-based writers stopped and maintain independent
 backups.
+
+### Connectivity probes
+
+A probe tests nodes from its own network and reports the results to the server. It
+acts for its owner: it receives every active node without a plugin in the groups
+where the owner has a credential, together with that credential. Treat a probe token
+like the owner's online config links.
+
+```console
+$ ss-uri-gen probe add MyUser MyProbe
+$ ss-uri-gen probe edit MyProbe --new-name NewName --down-consecutive-failures 5
+$ ss-uri-gen probe edit MyProbe --owner OtherUser
+$ ss-uri-gen probe rotate-token MyProbe
+$ ss-uri-gen probe list --owner MyUser
+$ ss-uri-gen probe status --groups MyGroupA MyGroupB
+$ ss-uri-gen probe prune --older-than-days 30
+$ ss-uri-gen probe remove MyProbe
+```
+
+The server stores only a hash of each token and shows the token once, when it is
+created or replaced. Moving a probe to another owner replaces its token, discards
+unfinished runs, and clears the probe's current view of all nodes.
+
+> **After renaming a probe on the server, change the name in the probe's own configuration too.**
+> Until the names match, the server rejects new runs with 409. A run that is already in progress can still finish.
+
+Users can manage their own probes with a management token:
+
+- `GET /manage/v1/probes` lists the user's probes with the times of their last run.
+- `POST /manage/v1/probes` with `{ "name": "MyProbe", "downConsecutiveFailures": 3 }`
+  creates a probe and returns its `id` and `token`. The threshold is optional (1-100).
+- `PATCH /manage/v1/probes/{probeId}` changes `name`, `downConsecutiveFailures`, or both.
+- `POST /manage/v1/probes/{probeId}/token/rotate` replaces the token.
+- `DELETE /manage/v1/probes/{probeId}` deletes the probe and its history.
+- `GET /manage/v1/connectivity?groupId=` returns how each probe currently sees each node.
+- `GET /manage/v1/nodes/{nodeId}/connectivity` returns past results, newest first. It
+  covers the last 24 hours unless `from` or `to` is given, and accepts `probeId`,
+  `limit` (default 200, maximum 1000), and `beforeRunId` for the next page.
+
+Everyone can read the connectivity of nodes in public groups. For a private group,
+only its members, its owner, and the owner of the node can. Responses never contain
+addresses, credentials, or user names, but they do contain probe names.
+
+A node is up when both TCP and UDP work, and one such result is enough to recover. It
+is down after `downConsecutiveFailures` failures in a row; a new threshold applies
+immediately. Results where the probe itself failed or does not support the node do
+not count. Without a current result, a node is `up` with a null `lastObservedAt`.
+Changing the node's connection settings or the owner's credential discards the
+current status, but not the history. A probe that stops reporting keeps its last
+status, so check `lastObservedAt`. A node that a probe cannot test has `probeable`
+set to `false` and no status.
+
+Probes use their own token with two endpoints:
+
+- `POST /probe/v1/runs` with `{ "name": "MyProbe", "ipv4": true, "ipv6": true }` starts a
+  run and returns its `runId` and the nodes to test. A probe with only one address
+  family gets only nodes whose host is an address of that family. A probe can start one
+  run every 60 seconds; an earlier request gets 429 with `Retry-After`.
+- `PUT /probe/v1/runs/{runId}/results` submits all results of the newest run at once.
+  Return `endpointVersion` and `credentialHash` unchanged: the server drops results for
+  nodes or credentials that changed in the meantime. Repeating the request is safe.
+
+Probe tokens and management tokens are not interchangeable. Probes need HTTPS like
+management clients, except when they connect directly over loopback or a Unix domain
+socket. If a reverse proxy runs on the same host, **it must set forwarding headers**;
+see the [reverse proxy guide](docs/reverse-proxy-guide.md#local-probes).
 
 ## Telegram Bot
 
