@@ -66,7 +66,7 @@ public sealed class ProbeMaintenanceServiceTests
         await store.WriteAsync(db =>
         {
             foreach (var (age, completed) in new[] { (TimeSpan.FromDays(8), true), (TimeSpan.FromDays(6), true), (TimeSpan.FromHours(25), false), (TimeSpan.FromHours(23), false) })
-                db.ProbeRuns.Add(new ProbeRunRecord { RunUuid = Guid.CreateVersion7(), ProbeId = id!.Value, StartedAt = now - age, CompletedAt = completed ? now : null, IPv4 = true });
+                db.ProbeRuns.Add(new ProbeRunRecord { ProbeId = id!.Value, StartedAt = now - age, CompletedAt = completed ? now : null, IPv4 = true });
             return Task.CompletedTask;
         });
     }

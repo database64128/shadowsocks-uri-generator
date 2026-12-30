@@ -138,8 +138,8 @@ public sealed class ProbeDatabaseTests
             foreach (int probeId in new[] { id, otherId })
             {
                 db.ProbeRuns.AddRange(
-                    new ProbeRunRecord { RunUuid = Guid.CreateVersion7(), ProbeId = probeId, StartedAt = fixture.Clock.Now, CompletedAt = fixture.Clock.Now, IPv4 = true },
-                    new ProbeRunRecord { RunUuid = Guid.CreateVersion7(), ProbeId = probeId, StartedAt = fixture.Clock.Now.AddMinutes(1), IPv4 = true });
+                    new ProbeRunRecord { ProbeId = probeId, StartedAt = fixture.Clock.Now, CompletedAt = fixture.Clock.Now, IPv4 = true },
+                    new ProbeRunRecord { ProbeId = probeId, StartedAt = fixture.Clock.Now.AddMinutes(1), IPv4 = true });
                 db.ProbeNodeStates.Add(new ProbeNodeStateRecord
                 {
                     ProbeId = probeId,

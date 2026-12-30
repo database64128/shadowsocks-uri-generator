@@ -28,7 +28,7 @@ public enum ProbeRunStatus
 }
 
 /// <summary>Represents the outcome of starting a run. The targets contain credentials of the probe's owner.</summary>
-public sealed record ProbeRunStart(ProbeRunStatus Status, Guid RunId = default, IReadOnlyList<ProbeTarget>? Targets = null, TimeSpan RetryAfter = default);
+public sealed record ProbeRunStart(ProbeRunStatus Status, long RunId = 0, IReadOnlyList<ProbeTarget>? Targets = null, TimeSpan RetryAfter = default);
 
 /// <summary>Represents a node's result as reported by a probe, together with the configuration that was tested.</summary>
 public sealed record ProbeReport(
@@ -79,14 +79,11 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
         if (targets.Length > MaxTargetsPerRun)
             return new(ProbeRunStatus.TooManyTargets);
 
-        // Deleting the new run later must not make an older one acceptable again.
-        await db.ProbeRuns.Where(x => x.ProbeId == probe.Id && x.CompletedAt == null && !x.Superseded)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Superseded, true), cancellationToken);
-        var run = new ProbeRunRecord { RunUuid = Guid.CreateVersion7(now), ProbeId = probe.Id, StartedAt = now, IPv4 = ipv4, IPv6 = ipv6 };
+        var run = new ProbeRunRecord { ProbeId = probe.Id, StartedAt = now, IPv4 = ipv4, IPv6 = ipv6 };
         db.ProbeRuns.Add(run);
         await ProbeDatabase.SaveAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(ProbeRunStatus.Success, run.RunUuid, targets);
+        return new(ProbeRunStatus.Success, run.Id, targets);
     }
 
     /// <summary>
@@ -94,19 +91,19 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
     /// repeating a completed run has no effect.
     /// </summary>
     public async Task<(ProbeRunStatus Status, int Discarded)> CompleteAsync(
-        string tokenHash, Guid runId, IReadOnlyCollection<ProbeReport> reports, CancellationToken cancellationToken = default)
+        string tokenHash, long runId, IReadOnlyCollection<ProbeReport> reports, CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var probe = await db.Probes.AsNoTracking().SingleOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
         if (probe is null)
             return (ProbeRunStatus.InvalidToken, 0);
-        var run = await db.ProbeRuns.SingleOrDefaultAsync(x => x.RunUuid == runId && x.ProbeId == probe.Id, cancellationToken);
+        var run = await db.ProbeRuns.SingleOrDefaultAsync(x => x.Id == runId && x.ProbeId == probe.Id, cancellationToken);
         if (run is null)
             return (ProbeRunStatus.RunNotFound, 0);
         if (run.CompletedAt is not null)
             return (ProbeRunStatus.Success, 0);
-        if (run.Superseded || await db.ProbeRuns.AnyAsync(x => x.ProbeId == probe.Id && x.Id > run.Id, cancellationToken))
+        if (await db.ProbeRuns.AnyAsync(x => x.ProbeId == probe.Id && x.Id > run.Id, cancellationToken))
             return (ProbeRunStatus.Superseded, 0);
 
         var now = _clock.GetUtcNow();

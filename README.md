@@ -503,7 +503,7 @@ the `ipv4` and `ipv6` values that the probe sends.
 Probes use their own token with two endpoints:
 
 - `POST /probe/v1/runs` with `{ "name": "MyProbe", "ipv4": true, "ipv6": true }` starts a
-  run and returns its `runId` and the nodes to test. A probe with only one address
+  run and returns its integer `runId` and the nodes to test. A probe with only one address
   family gets only nodes whose host is an address of that family. A probe can start one
   run every 60 seconds; an earlier request gets 429 with `Retry-After`. A run contains
   at most 10,000 nodes. If the probe can test more, the server rejects the run with 409

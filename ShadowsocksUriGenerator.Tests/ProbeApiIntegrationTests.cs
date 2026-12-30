@@ -134,7 +134,7 @@ public sealed class ProbeApiIntegrationTests
         await Assert.That(limited.Status).IsEqualTo(HttpStatusCode.TooManyRequests);
         await Assert.That(limited.RetryAfter!.Value.TotalSeconds is > 0 and <= 60).IsTrue();
 
-        string results = $"/probe/v1/runs/{run.Json.GetProperty("runId").GetString()}/results";
+        string results = $"/probe/v1/runs/{run.Json.GetProperty("runId").GetInt64()}/results";
         string Entry(int target, string outcomes, string version = "\"endpointVersion\":0") =>
             $$"""{"nodeId":"{{targets[target].GetProperty("nodeId").GetString()}}",{{version}},"credentialHash":"{{fingerprint}}",{{outcomes}}}""";
         const string timeout = "\"tcpOutcome\":1,\"udpOutcome\":1";
@@ -170,7 +170,9 @@ public sealed class ProbeApiIntegrationTests
         foreach (string body in new[] { "{}", """{"results":null}""" })
             await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, body, null)).Status).IsEqualTo(HttpStatusCode.BadRequest);
         string valid = $$"""{"results":[{{Entry(0, "\"tcpOutcome\":0,\"tcpLatencyMs\":0,\"udpOutcome\":0,\"udpLatencyMs\":12")}},{{Entry(1, timeout, "\"endpointVersion\":7")}}]}""";
-        await Assert.That((await context.SendAsync(HttpMethod.Put, $"/probe/v1/runs/{Guid.NewGuid()}/results", token, valid, null)).Status).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await context.SendAsync(HttpMethod.Put, $"/probe/v1/runs/{long.MaxValue}/results", token, valid, null)).Status).IsEqualTo(HttpStatusCode.NotFound);
+        foreach (string invalidId in new[] { "0", "-1", "9223372036854775808", "abc", Guid.NewGuid().ToString() })
+            await Assert.That((await context.SendAsync(HttpMethod.Put, $"/probe/v1/runs/{invalidId}/results", token, valid, null)).Status).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That((await context.SendAsync(HttpMethod.Put, results, context.Alice, valid, null)).Status).IsEqualTo(HttpStatusCode.Unauthorized);
 
 
@@ -194,17 +196,15 @@ public sealed class ProbeApiIntegrationTests
             await Assert.That(await context.Store.ReadAsync(async db => await db.ProbeResults.CountAsync() + await db.ProbeNodeStates.CountAsync())).IsEqualTo(0);
         }
 
-        // A newer run replaces the pending one for good, even if the newer run is deleted later.
+        // A newer run replaces the pending one.
         async Task<string> StartNewerRunAsync()
         {
             await context.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE ProbeRuns SET StartedAt = StartedAt - 60"));
             var newer = await context.StartRunAsync(token, "probe");
             await Assert.That(newer.Status).IsEqualTo(HttpStatusCode.Created);
-            return $"/probe/v1/runs/{newer.Json.GetProperty("runId").GetString()}/results";
+            return $"/probe/v1/runs/{newer.Json.GetProperty("runId").GetInt64()}/results";
         }
         await StartNewerRunAsync();
-        await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, valid, null)).Status).IsEqualTo(HttpStatusCode.Conflict);
-        await context.Store.ExecuteAsync(db => db.ProbeRuns.Where(x => !x.Superseded).ExecuteDeleteAsync());
         await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, valid, null)).Status).IsEqualTo(HttpStatusCode.Conflict);
 
         // Renaming the probe does not affect a run in progress.
@@ -240,11 +240,11 @@ public sealed class ProbeApiIntegrationTests
         await context.Store.WriteAsync(async db =>
         {
             var old = DateTimeOffset.UtcNow.AddHours(-25);
-            db.ProbeRuns.Add(new ProbeRunRecord { Id = 1000, RunUuid = Guid.CreateVersion7(), ProbeId = 1, StartedAt = old, CompletedAt = old, IPv4 = true });
+            db.ProbeRuns.Add(new ProbeRunRecord { Id = 1000, ProbeId = 1, StartedAt = old, CompletedAt = old, IPv4 = true });
             await db.SaveChangesAsync();
             db.ProbeResults.Add(new ProbeResultRecord { RunId = 1000, NodeId = 1, TcpOutcome = ProbeOutcome.ConnectFailed, UdpOutcome = ProbeOutcome.Timeout });
             var future = DateTimeOffset.UtcNow.AddHours(1);
-            db.ProbeRuns.Add(new ProbeRunRecord { Id = 999, RunUuid = Guid.CreateVersion7(), ProbeId = 1, StartedAt = future, CompletedAt = future, IPv4 = true });
+            db.ProbeRuns.Add(new ProbeRunRecord { Id = 999, ProbeId = 1, StartedAt = future, CompletedAt = future, IPv4 = true });
             await db.SaveChangesAsync();
             db.ProbeResults.Add(new ProbeResultRecord { RunId = 999, NodeId = 1, TcpOutcome = ProbeOutcome.ConnectFailed, UdpOutcome = ProbeOutcome.Timeout });
         });

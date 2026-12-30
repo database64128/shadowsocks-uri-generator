@@ -13,7 +13,7 @@ internal sealed record ProbeRunRequest
     public required bool Ipv6 { get; init; }
 }
 
-internal sealed record ProbeRunResponse(Guid RunId, IReadOnlyList<ProbeTargetResponse> Targets);
+internal sealed record ProbeRunResponse(long RunId, IReadOnlyList<ProbeTargetResponse> Targets);
 
 internal sealed record ProbeTargetResponse(
     Guid NodeId,

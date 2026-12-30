@@ -66,7 +66,7 @@ public sealed class ProbeCliTests
             await Assert.That(await probes.ResolveTokenAsync(hash)).IsNull();
             await store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("""
                 UPDATE ProbeRuns SET StartedAt = StartedAt - 864000, CompletedAt = CompletedAt - 864000;
-                INSERT INTO ProbeRuns (RunUuid, ProbeId, StartedAt, IPv4, IPv6) SELECT 'unfinished', ProbeId, unixepoch(), 1, 1 FROM ProbeRuns;
+                INSERT INTO ProbeRuns (ProbeId, StartedAt, IPv4, IPv6) SELECT ProbeId, unixepoch(), 1, 1 FROM ProbeRuns;
                 """));
             string transferredHash = HashToken(await RunAsync(0, "probe", "edit", "renamed", "--owner", "bob"));
             await Assert.That(await probes.ResolveTokenAsync(rotatedHash)).IsNull();

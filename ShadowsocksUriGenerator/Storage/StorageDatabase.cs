@@ -680,17 +680,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             );
             CREATE TABLE "ProbeRuns" (
                 "Id" INTEGER NOT NULL CONSTRAINT "PK_ProbeRuns" PRIMARY KEY,
-                "RunUuid" TEXT NOT NULL,
                 "ProbeId" INTEGER NOT NULL,
                 "StartedAt" INTEGER NOT NULL,
                 "CompletedAt" INTEGER NULL,
                 "IPv4" INTEGER NOT NULL,
                 "IPv6" INTEGER NOT NULL,
-                "Superseded" INTEGER NOT NULL DEFAULT 0,
                 CONSTRAINT "CK_ProbeRuns_AddressFamily" CHECK (IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)),
                 CONSTRAINT "CK_ProbeRuns_CompletedAt" CHECK (CompletedAt IS NULL OR (typeof(CompletedAt) = 'integer' AND CompletedAt BETWEEN 0 AND 253402300799 AND CompletedAt >= StartedAt)),
                 CONSTRAINT "CK_ProbeRuns_StartedAt" CHECK (typeof(StartedAt) = 'integer' AND StartedAt BETWEEN 0 AND 253402300799),
-                CONSTRAINT "CK_ProbeRuns_Superseded" CHECK (typeof(Superseded) = 'integer' AND Superseded IN (0, 1) AND NOT (CompletedAt IS NOT NULL AND Superseded = 1)),
                 CONSTRAINT "FK_ProbeRuns_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE CASCADE
             );
             CREATE TABLE "ProbeNodeStates" (
@@ -732,7 +729,6 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             CREATE UNIQUE INDEX "IX_Probes_Name" ON "Probes" ("Name");
             CREATE UNIQUE INDEX "IX_Probes_TokenHash" ON "Probes" ("TokenHash");
             CREATE INDEX "IX_Probes_OwnerUserId" ON "Probes" ("OwnerUserId");
-            CREATE UNIQUE INDEX "IX_ProbeRuns_RunUuid" ON "ProbeRuns" ("RunUuid");
             CREATE INDEX "IX_ProbeRuns_ProbeId_StartedAt" ON "ProbeRuns" ("ProbeId", "StartedAt");
             CREATE INDEX "IX_ProbeRuns_StartedAt" ON "ProbeRuns" ("StartedAt");
             CREATE INDEX "IX_ProbeNodeStates_NodeId" ON "ProbeNodeStates" ("NodeId");
@@ -850,11 +846,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             [("DownConsecutiveFailures", "3")], [("Users", "OwnerUserId", "Id", "CASCADE")], ProbeChecks.Probes, cancellationToken)
         && await TableMatchesAsync(db, "ProbeRuns",
             [
-                ("Id", "INTEGER", true, 1), ("RunUuid", "TEXT", true, 0), ("ProbeId", "INTEGER", true, 0),
+                ("Id", "INTEGER", true, 1), ("ProbeId", "INTEGER", true, 0),
                 ("StartedAt", "INTEGER", true, 0), ("CompletedAt", "INTEGER", false, 0),
-                ("IPv4", "INTEGER", true, 0), ("IPv6", "INTEGER", true, 0), ("Superseded", "INTEGER", true, 0),
+                ("IPv4", "INTEGER", true, 0), ("IPv6", "INTEGER", true, 0),
             ],
-            [("Superseded", "0")], [("Probes", "ProbeId", "Id", "CASCADE")], ProbeChecks.ProbeRuns, cancellationToken)
+            [], [("Probes", "ProbeId", "Id", "CASCADE")], ProbeChecks.ProbeRuns, cancellationToken)
         && await TableMatchesAsync(db, "ProbeNodeStates",
             [
                 ("ProbeId", "INTEGER", true, 1), ("NodeId", "INTEGER", true, 2), ("EndpointVersion", "INTEGER", true, 0),
@@ -874,7 +870,6 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_Name", true, ["Name"], cancellationToken)
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_TokenHash", true, ["TokenHash"], cancellationToken)
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
-        && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_RunUuid", true, ["RunUuid"], cancellationToken)
         && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_ProbeId_StartedAt", false, ["ProbeId", "StartedAt"], cancellationToken)
         && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_StartedAt", false, ["StartedAt"], cancellationToken)
         && await IndexMatchesAsync(db, "ProbeNodeStates", "sqlite_autoindex_ProbeNodeStates_1", true, ["ProbeId", "NodeId"], cancellationToken)

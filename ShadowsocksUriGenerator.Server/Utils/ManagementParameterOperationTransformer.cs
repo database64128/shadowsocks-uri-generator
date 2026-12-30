@@ -22,7 +22,7 @@ internal sealed class ManagementParameterOperationTransformer : IOpenApiOperatio
                 "nodeId" => "Node UUIDv7 returned by POST /manage/v1/groups/{groupId}/nodes or GET /manage/v1/nodes.",
                 "user" => "User name of the group member.",
                 "probeId" => "Numeric probe ID returned by POST /manage/v1/probes or GET /manage/v1/connectivity.",
-                "runId" => "Run UUID returned by POST /probe/v1/runs.",
+                "runId" => "Numeric run ID returned by POST /probe/v1/runs.",
                 "beforeRunId" => "Optional cursor. Only returns results older than this position; use nextBeforeRunId of the previous page.",
                 "limit" => "Optional maximum number of results from 1 to 1000. Defaults to 200.",
                 "from" when isConnectivity => "Optional start of the time range. Use yyyy-MM-dd for a whole UTC day or yyyy-MM-ddTHH:mm:ss for a second-precision instant. Omit to start 24 hours before the end.",

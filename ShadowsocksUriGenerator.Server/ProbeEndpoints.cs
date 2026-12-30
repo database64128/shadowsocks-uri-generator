@@ -39,10 +39,12 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
         }
     }
 
-    public async Task<IResult> CompleteRun(HttpContext context, Guid runId)
+    public async Task<IResult> CompleteRun(HttpContext context, long runId)
     {
         if (await credentials.AuthenticateAsync(context) is not var (probe, tokenHash))
             return Results.Unauthorized();
+        if (runId <= 0)
+            return Results.BadRequest("The run ID must be a positive integer.");
         if (await ReadBodyAsync<ProbeResultsRequest>(context, MaxResultsRequestBytes) is not { Results: { Count: <= ProbeRunDatabase.MaxTargetsPerRun } results }
             || !results.All(IsValid) || results.DistinctBy(x => x!.NodeId).Count() != results.Count)
             return Results.BadRequest("Each node needs exactly one entry with valid outcomes, and a latency exactly for each success.");

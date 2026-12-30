@@ -94,11 +94,11 @@ public sealed class ProbeRunDatabaseTests
         var (id, hash) = await fixture.AddProbeAsync();
         var (_, otherHash) = await fixture.AddProbeAsync(name: "other");
         var first = await fixture.StartRunAsync(hash);
-        Task<(ProbeRunStatus, int)> CompleteAsync(string tokenHash, Guid runId) => fixture.Runs.CompleteAsync(
+        Task<(ProbeRunStatus, int)> CompleteAsync(string tokenHash, long runId) => fixture.Runs.CompleteAsync(
             tokenHash, runId, [ProbeFixture.Report(first.Targets!.Single(), ProbeOutcome.Timeout, ProbeOutcome.Timeout)]);
 
         await Assert.That(await CompleteAsync(new string('0', 64), first.RunId)).IsEqualTo((ProbeRunStatus.InvalidToken, 0));
-        await Assert.That(await CompleteAsync(hash, Guid.CreateVersion7())).IsEqualTo((ProbeRunStatus.RunNotFound, 0));
+        await Assert.That(await CompleteAsync(hash, long.MaxValue)).IsEqualTo((ProbeRunStatus.RunNotFound, 0));
         await Assert.That(await CompleteAsync(otherHash, first.RunId)).IsEqualTo((ProbeRunStatus.RunNotFound, 0));
         // Renaming the probe must not invalidate a run in progress.
         await fixture.Probes.UpdateAsync(fixture.Alice, id, "renamed", null);
@@ -113,19 +113,6 @@ public sealed class ProbeRunDatabaseTests
         await Assert.That(await CompleteAsync(hash, third.RunId)).IsEqualTo((ProbeRunStatus.Success, 0));
         await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeNodeStates.Select(x => x.ConsecutiveFailures).SingleAsync())).IsEqualTo(2);
         await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeResults.CountAsync())).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task RunUuidIsNotReusedWithTheRowId()
-    {
-        await using var fixture = await ProbeFixture.CreateAsync();
-        var (_, hash) = await fixture.AddProbeAsync();
-        var deleted = await fixture.StartRunAsync(hash);
-        long deletedId = await fixture.Store.ReadAsync(db => db.ProbeRuns.Select(x => x.Id).SingleAsync());
-        await fixture.Store.ExecuteAsync(db => db.ProbeRuns.ExecuteDeleteAsync());
-        await fixture.StartRunAsync(hash);
-        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeRuns.Select(x => x.Id).SingleAsync())).IsEqualTo(deletedId);
-        await Assert.That((await fixture.Runs.CompleteAsync(hash, deleted.RunId, [])).Status).IsEqualTo(ProbeRunStatus.RunNotFound);
     }
 
     [Test]
@@ -189,37 +176,6 @@ public sealed class ProbeRunDatabaseTests
                 _reads.Add((command.CommandText, eventData.ReadCount - 1)); // The last read finds the end of the result.
             return new(result);
         }
-    }
-
-    [Test]
-    public async Task SupersededRunStaysRejectedAfterTheNewerRunIsDeleted()
-    {
-        await using var fixture = await ProbeFixture.CreateAsync();
-        await fixture.AddGroupAsync();
-        await fixture.AddNodeAsync();
-        var (_, hash) = await fixture.AddProbeAsync();
-        var (_, otherHash) = await fixture.AddProbeAsync(name: "other");
-        var completed = await fixture.StartRunAsync(hash);
-        await fixture.ReportAsync(hash, completed, ProbeOutcome.Success, ProbeOutcome.Success);
-        var other = await fixture.StartRunAsync(otherHash, "other");
-        var old = await fixture.StartRunAsync(hash);
-        var restored = fixture.Clock.Now;
-
-        // The clock is wrong while the newer run starts, so the cleanup considers that run abandoned once the clock is right again.
-        fixture.Clock.Now = restored.AddDays(-2);
-        await fixture.StartRunAsync(hash);
-        fixture.Clock.Now = restored.AddMinutes(1);
-        await Assert.That(await fixture.Runs.DeleteExpiredAsync(90)).IsEqualTo(1);
-        var runs = await fixture.Store.ReadAsync(db => db.ProbeRuns.OrderBy(x => x.Id).ToArrayAsync());
-        await Assert.That(runs.Select(x => (x.RunUuid, x.Superseded)).SequenceEqual([(completed.RunId, false), (other.RunId, false), (old.RunId, true)])).IsTrue();
-
-        var reports = new[] { ProbeFixture.Report(old.Targets!.Single(), ProbeOutcome.Timeout, ProbeOutcome.Timeout) };
-        await Assert.That(await fixture.Runs.CompleteAsync(hash, old.RunId, reports)).IsEqualTo((ProbeRunStatus.Superseded, 0));
-        await Assert.That(await fixture.Runs.CompleteAsync(hash, completed.RunId, reports)).IsEqualTo((ProbeRunStatus.Success, 0));
-        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeResults.CountAsync())).IsEqualTo(1);
-        fixture.Clock.Now = restored.AddDays(2);
-        await Assert.That(await fixture.Runs.DeleteExpiredAsync(90)).IsEqualTo(2);
-        await Assert.That((await fixture.Runs.CompleteAsync(hash, old.RunId, reports)).Status).IsEqualTo(ProbeRunStatus.RunNotFound);
     }
 
     [Test]
@@ -425,8 +381,8 @@ public sealed class ProbeRunDatabaseTests
         long now = fixture.Clock.Now.ToUnixTimeSeconds();
         await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlAsync($"""
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1201)
-            INSERT INTO ProbeRuns (Id, RunUuid, ProbeId, StartedAt, CompletedAt, IPv4, IPv6)
-            SELECT 1000 + i, 'run-' || i, {id}, CASE WHEN i <= 600 THEN {now - 90 * 86400 - 1} ELSE {now - 86400 - 1} END,
+            INSERT INTO ProbeRuns (Id, ProbeId, StartedAt, CompletedAt, IPv4, IPv6)
+            SELECT 1000 + i, {id}, CASE WHEN i <= 600 THEN {now - 90 * 86400 - 1} ELSE {now - 86400 - 1} END,
                 CASE WHEN i <= 600 THEN {now} END, 1, 1 FROM n
             """));
         await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("INSERT INTO ProbeResults SELECT Id, 1, 1, NULL, 1, NULL FROM ProbeRuns WHERE Id BETWEEN 1001 AND 1600"));

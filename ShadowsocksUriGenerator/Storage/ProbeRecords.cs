@@ -53,11 +53,9 @@ public sealed class ProbeRecord
 /// <summary>Represents one round of node tests started by a probe.</summary>
 public sealed class ProbeRunRecord
 {
-    /// <summary>Gets or sets the internal ID used for ordering and paging. SQLite may reuse the highest ID after its row is deleted.</summary>
+    /// <summary>Gets or sets the numeric primary key, which identifies the run in the probe API. Newer runs have higher IDs.</summary>
     public long Id { get; set; }
 
-    /// <summary>Gets or sets the UUID that identifies this run in the probe API.</summary>
-    public Guid RunUuid { get; set; }
 
     /// <summary>Gets or sets the numeric probe ID.</summary>
     public int ProbeId { get; set; }
@@ -74,8 +72,6 @@ public sealed class ProbeRunRecord
     /// <summary>Gets or sets whether the probe reported IPv6 availability.</summary>
     public bool IPv6 { get; set; }
 
-    /// <summary>Gets or sets whether a newer run replaced this unfinished one. This outlives the newer run.</summary>
-    public bool Superseded { get; set; }
 }
 
 /// <summary>Stores the result of testing one node in a run.</summary>

@@ -144,9 +144,6 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
 
         modelBuilder.Entity<ProbeRunRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ProbeRunRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
-        modelBuilder.Entity<ProbeRunRecord>().Property(x => x.RunUuid).HasConversion(x => x.ToString("D"), x => Guid.Parse(x));
-        modelBuilder.Entity<ProbeRunRecord>().Property(x => x.Superseded).HasDefaultValue(false);
-        modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.RunUuid).IsUnique();
         modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => new { x.ProbeId, x.StartedAt });
         modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.StartedAt);
         modelBuilder.Entity<ProbeRunRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
@@ -187,7 +184,6 @@ internal static class ProbeChecks
         ("CK_ProbeRuns_AddressFamily", "IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)"),
         ("CK_ProbeRuns_CompletedAt", $"CompletedAt IS NULL OR ({IsTime("CompletedAt")} AND CompletedAt >= StartedAt)"),
         ("CK_ProbeRuns_StartedAt", IsTime("StartedAt")),
-        ("CK_ProbeRuns_Superseded", "typeof(Superseded) = 'integer' AND Superseded IN (0, 1) AND NOT (CompletedAt IS NOT NULL AND Superseded = 1)"),
     ];
 
     public static readonly (string Name, string Sql)[] ProbeResults =

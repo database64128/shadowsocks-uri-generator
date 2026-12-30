@@ -137,7 +137,6 @@ public sealed class SqliteV16MigrationTests
     [Arguments("DROP INDEX IX_Probes_Name; CREATE INDEX IX_Probes_Name ON Probes (Name);")]
     [Arguments("DROP INDEX IX_Probes_Name; CREATE UNIQUE INDEX IX_Probes_Name ON Probes (Name COLLATE NOCASE);")]
     [Arguments("DROP INDEX IX_Probes_TokenHash;")]
-    [Arguments("DROP INDEX IX_ProbeRuns_RunUuid; CREATE UNIQUE INDEX IX_ProbeRuns_RunUuid ON ProbeRuns (RunUuid) WHERE CompletedAt IS NULL;")]
     [Arguments("DROP INDEX IX_ProbeRuns_ProbeId_StartedAt; CREATE INDEX IX_ProbeRuns_ProbeId_StartedAt ON ProbeRuns (StartedAt, ProbeId);")]
     [Arguments("DROP INDEX IX_ProbeResults_NodeId_RunId; CREATE INDEX IX_ProbeResults_NodeId_RunId ON ProbeResults (NodeId);")]
     [Arguments("ALTER TABLE ProbeNodeStates RENAME COLUMN LastSuccessAt TO LastUpAt;")]
@@ -177,7 +176,7 @@ public sealed class SqliteV16MigrationTests
         using var store = await CreateAsync(connection);
         await ExecuteAsync(connection, $"""
             INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
-            INSERT INTO ProbeRuns VALUES (1, 'run', 1, 100, NULL, 1, 0, 0);
+            INSERT INTO ProbeRuns VALUES (1, 1, 100, NULL, 1, 0);
             """);
         string[] inserts =
         [
@@ -202,14 +201,10 @@ public sealed class SqliteV16MigrationTests
     [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', '1' || substr('" + Hash + "', 2), 101, 0)")]
     [Arguments("INSERT INTO Probes VALUES (2, 1, 'probe', '1' || substr('" + Hash + "', 2), 3, 0)")]
     [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', '" + Hash + "', 3, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, 99, 1, 1, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 0, 0, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 2, 1, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 1, 2, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'run', 1, 100, NULL, 1, 1, 0)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, 100, 1, 1, 1)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 1, 1, 2)")]
-    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 1, 1, NULL)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 1, 100, 99, 1, 1)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 1, 100, NULL, 0, 0)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 1, 100, NULL, 2, 1)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 1, 100, NULL, 1, 2)")]
     [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, -1, '" + Hash + "', 0, 100, NULL, 1, NULL, 1, NULL)")]
     [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '" + Hash + "', -1, 100, NULL, 1, NULL, 1, NULL)")]
     [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '', 0, 100, NULL, 1, NULL, 1, NULL)")]
@@ -219,7 +214,7 @@ public sealed class SqliteV16MigrationTests
         using var store = await CreateAsync(connection);
         await ExecuteAsync(connection, $"""
             INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
-            INSERT INTO ProbeRuns VALUES (1, 'run', 1, 100, 100, 1, 0, 0);
+            INSERT INTO ProbeRuns VALUES (1, 1, 100, 100, 1, 0);
             """);
         var error = await Assert.That(() => ExecuteAsync(connection, sql)).Throws<SqliteException>();
         await Assert.That(error!.SqliteErrorCode).IsEqualTo(19);
@@ -230,7 +225,6 @@ public sealed class SqliteV16MigrationTests
     [Arguments("Probes", "CreatedAt")]
     [Arguments("ProbeRuns", "StartedAt")]
     [Arguments("ProbeRuns", "CompletedAt")]
-    [Arguments("ProbeRuns", "Superseded")]
     [Arguments("ProbeNodeStates", "EndpointVersion")]
     [Arguments("ProbeNodeStates", "ConsecutiveFailures")]
     [Arguments("ProbeNodeStates", "LastObservedAt")]
@@ -268,8 +262,8 @@ public sealed class SqliteV16MigrationTests
     [Test]
     [Arguments("ProbeResults", "TcpLatencyMs BETWEEN 0 AND 2147483647", "TcpLatencyMs >= 0")]
     [Arguments("ProbeResults", "CHECK (typeof(UdpOutcome)", "CHECK (1 OR typeof(UdpOutcome)")]
-    [Arguments("ProbeRuns", "AND NOT (CompletedAt IS NOT NULL AND Superseded = 1)", "")]
-    [Arguments("ProbeRuns", "Superseded\" INTEGER NOT NULL DEFAULT 0", "Superseded\" INTEGER NOT NULL DEFAULT 1")]
+    [Arguments("ProbeRuns", "AND (IPv4 = 1 OR IPv6 = 1)", "")]
+    [Arguments("ProbeRuns", "PRIMARY KEY", "PRIMARY KEY AUTOINCREMENT")]
     [Arguments("Probes", "AND length(CAST(TokenHash AS BLOB)) = 64", "")]
     [Arguments("Probes", "INTEGER NOT NULL DEFAULT 3", "INTEGER NOT NULL")]
     [Arguments("ProbeNodeStates", "CONSTRAINT \"CK_ProbeNodeStates_EndpointVersion\"", "CHECK (1), -- CONSTRAINT \"CK_ProbeNodeStates_EndpointVersion\"")]
@@ -290,7 +284,7 @@ public sealed class SqliteV16MigrationTests
 
     private static Task SeedProbeRowsAsync(SqliteConnection connection) => ExecuteAsync(connection, $"""
         INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
-        INSERT INTO ProbeRuns (Id, RunUuid, ProbeId, StartedAt, IPv4, IPv6) VALUES (1, 'run', 1, 100, 1, 0);
+        INSERT INTO ProbeRuns (Id, ProbeId, StartedAt, IPv4, IPv6) VALUES (1, 1, 100, 1, 0);
         INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '{Hash}', 0, 100, NULL, 1, NULL, 1, NULL);
         """);
 
@@ -310,15 +304,14 @@ public sealed class SqliteV16MigrationTests
     {
         await using var connection = new SqliteConnection(ConnectionString);
         using var store = await CreateAsync(connection);
-        var run = Guid.CreateVersion7();
         await store.WriteAsync(async db =>
         {
             db.Probes.AddRange(
                 new ProbeRecord { Id = 1, OwnerUserId = 1, Name = "one", TokenHash = Hash, CreatedAt = Time },
                 new ProbeRecord { Id = 2, OwnerUserId = 2, Name = "two", TokenHash = new string('a', 64), DownConsecutiveFailures = 5, CreatedAt = Time });
             db.ProbeRuns.AddRange(
-                new ProbeRunRecord { Id = 1, RunUuid = run, ProbeId = 1, StartedAt = Time, IPv4 = true },
-                new ProbeRunRecord { Id = 2, RunUuid = Guid.CreateVersion7(), ProbeId = 2, StartedAt = Time, IPv6 = true });
+                new ProbeRunRecord { Id = 1, ProbeId = 1, StartedAt = Time, IPv4 = true },
+                new ProbeRunRecord { Id = 2, ProbeId = 2, StartedAt = Time, IPv6 = true });
             await db.SaveChangesAsync();
             db.ProbeResults.AddRange(
                 new ProbeResultRecord { RunId = 1, NodeId = 1, TcpLatencyMs = 0, UdpLatencyMs = 1 },
@@ -328,7 +321,6 @@ public sealed class SqliteV16MigrationTests
                 new ProbeNodeStateRecord { ProbeId = 1, NodeId = 2, CredentialHash = Hash, LastObservedAt = Time, LastTcpLatencyMs = 0, LastUdpLatencyMs = 1 });
         });
         await Assert.That((await ReadAsync(connection, "SELECT json_array(DownConsecutiveFailures) FROM Probes ORDER BY Id")).SequenceEqual(["[3]", "[5]"])).IsTrue();
-        await Assert.That((await ReadAsync(connection, "SELECT RunUuid FROM ProbeRuns WHERE Id = 1")).Single()).IsEqualTo(run.ToString("D"));
 
         await ExecuteAsync(connection, sql);
 
