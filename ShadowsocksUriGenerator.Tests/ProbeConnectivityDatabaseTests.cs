@@ -25,18 +25,19 @@ public sealed class ProbeConnectivityDatabaseTests
 
         async Task ExpectAsync(string userName, params Guid[] visible)
         {
-            int userId = (await fixture.Store.FindUserAsync(userName))!.Id;
-            var all = await fixture.Connectivity.GetVisibleAsync(userId);
+            var actor = await fixture.SignInAsync(userName);
+            var (authorized, all) = await fixture.Connectivity.GetVisibleAsync(actor);
+            await Assert.That(authorized).IsTrue();
             await Assert.That(all!.Select(x => x.NodeId).SequenceEqual(visible)).IsTrue();
-            var inGroup = await fixture.Connectivity.GetVisibleAsync(userId, groupId);
+            var (_, inGroup) = await fixture.Connectivity.GetVisibleAsync(actor, groupId);
             await Assert.That(inGroup is null).IsEqualTo(visible.Length == 1);
             if (inGroup is not null)
                 await Assert.That(inGroup.Select(x => x.NodeId).SequenceEqual(visible[..^1])).IsTrue();
-            await Assert.That((await fixture.Connectivity.GetVisibleAsync(userId, publicId))!.Single().NodeId).IsEqualTo(open);
-            await Assert.That(await fixture.Connectivity.GetVisibleAsync(userId, 999)).IsNull();
+            await Assert.That((await fixture.Connectivity.GetVisibleAsync(actor, publicId)).Value!.Single().NodeId).IsEqualTo(open);
+            await Assert.That(await fixture.Connectivity.GetVisibleAsync(actor, 999)).IsEqualTo((true, null));
             foreach (var id in new[] { node, owned, open, Guid.CreateVersion7() })
             {
-                var history = await fixture.Connectivity.GetHistoryAsync(userId, id, TrafficRange.All, null, null, 1);
+                var (_, history) = await fixture.Connectivity.GetHistoryAsync(actor, id, TrafficRange.All, null, null, 1);
                 await Assert.That(history is not null).IsEqualTo(visible.Contains(id));
             }
         }
@@ -60,13 +61,13 @@ public sealed class ProbeConnectivityDatabaseTests
         await fixture.Groups.RemoveCredentialsAsync("alpha", ["bob"], allUsers: false);
         await ExpectAsync(ProbeNodeStatus.Down, ProbeNodeStatus.Unprobeable);
         await fixture.Groups.RemoveMembersAsync("alpha", ["bob"], allUsers: false);
-        await Assert.That(await fixture.Connectivity.GetVisibleAsync(ProbeFixture.BobId)).IsEmpty();
+        await Assert.That((await fixture.Connectivity.GetVisibleAsync(fixture.Bob)).Value!).IsEmpty();
 
         async Task ExpectAsync(ProbeNodeStatus alice, ProbeNodeStatus bob)
         {
-            foreach (int caller in new[] { ProbeFixture.AliceId, ProbeFixture.BobId })
+            foreach (var caller in new[] { fixture.Alice, fixture.Bob })
             {
-                var probes = (await fixture.Connectivity.GetVisibleAsync(caller))!.Single().Probes;
+                var probes = (await fixture.Connectivity.GetVisibleAsync(caller)).Value!.Single().Probes;
                 await Assert.That(probes.Select(x => (x.Probe, x.Status, x.LastObservedAt is null)).SequenceEqual(
                     [("a", alice, alice != ProbeNodeStatus.Down), ("b", bob, bob != ProbeNodeStatus.Down)])).IsTrue();
             }
@@ -102,7 +103,6 @@ public sealed class ProbeConnectivityDatabaseTests
         try
         {
             await using var fixture = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
-            await fixture.Store.ReadAsync(db => db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = WAL"));
             await fixture.AddGroupAsync("private");
             await fixture.AddGroupAsync("public", isPublic: true);
             var node = await fixture.AddNodeAsync("visible", group: "public");
@@ -119,11 +119,11 @@ public sealed class ProbeConnectivityDatabaseTests
             });
             var connectivity = new ProbeConnectivityDatabase(new DbContextOptionsBuilder<StorageContext>(fixture.Store.Options).AddInterceptors(replace).Options);
 
-            var history = await connectivity.GetHistoryAsync(ProbeFixture.BobId, node, TrafficRange.All, null, null, 10);
+            var (_, history) = await connectivity.GetHistoryAsync(fixture.Bob, node, TrafficRange.All, null, null, 10);
 
             await Assert.That(replace.Ran).IsTrue();
             await Assert.That(history!.Results.Single().TcpOutcome).IsEqualTo(ProbeOutcome.Success);
-            await Assert.That(await connectivity.GetHistoryAsync(ProbeFixture.BobId, node, TrafficRange.All, null, null, 10)).IsNull();
+            await Assert.That(await connectivity.GetHistoryAsync(fixture.Bob, node, TrafficRange.All, null, null, 10)).IsEqualTo((true, null));
         }
         finally
         {
@@ -160,8 +160,8 @@ public sealed class ProbeConnectivityDatabaseTests
             await fixture.ProbeAsync(hash, ProbeOutcome.Success, ProbeOutcome.Timeout);
         await fixture.ReportAsync(otherHash, await fixture.StartRunAsync(otherHash, "other"), ProbeOutcome.Success, ProbeOutcome.Success);
         await fixture.SetCredentialAsync("alice", password: "changed");
-        Task<NodeConnectivityHistory?> GetAsync(TrafficRange range, int? probeId, long? before, int limit) =>
-            fixture.Connectivity.GetHistoryAsync(ProbeFixture.AliceId, node, range, probeId, before, limit);
+        async Task<NodeConnectivityHistory?> GetAsync(TrafficRange range, int? probeId, long? before, int limit) =>
+            (await fixture.Connectivity.GetHistoryAsync(fixture.Alice, node, range, probeId, before, limit)).Value;
 
         var first = await GetAsync(TrafficRange.All, null, null, 2);
         await Assert.That(first!.Results.Select(x => (x.Probe, x.StartedAt)).SequenceEqual([("other", start.AddMinutes(5)), ("probe", start.AddMinutes(4))])).IsTrue();

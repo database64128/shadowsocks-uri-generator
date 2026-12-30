@@ -46,10 +46,14 @@ public sealed record ProbeInfo(
     DateTimeOffset? LastRunCompletedAt);
 
 /// <summary>
-/// Identifies the user behind a management request. Changes check the token again in their own transaction, because SQLite can
-/// give the ID of a user who was deleted after authentication to a new user.
+/// Identifies the user behind a management request. Reads and changes check the token again in their own transaction, because
+/// SQLite can give the ID of a user who was deleted after authentication to a new user.
 /// </summary>
-public sealed record ManagementActor(int UserId, string TokenHash);
+public sealed record ManagementActor(int UserId, string TokenHash)
+{
+    internal Task<bool> IsValidAsync(StorageContext db, CancellationToken cancellationToken) =>
+        db.ManagementTokens.AnyAsync(x => x.Hash == TokenHash && x.UserId == UserId, cancellationToken);
+}
 
 /// <summary>Identifies the probe and owner that a probe token belongs to.</summary>
 public sealed record ProbeIdentity(int Id, string Name, int OwnerUserId, string Owner);
@@ -59,10 +63,20 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
 {
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
-    /// <summary>Lists probes by name, optionally only those owned by one user.</summary>
-    public async Task<IReadOnlyList<ProbeInfo>> ListAsync(int? ownerUserId = null, CancellationToken cancellationToken = default)
+    /// <summary>Lists a user's probes by name. Returns <see langword="null"/> if the management token is no longer valid.</summary>
+    public Task<IReadOnlyList<ProbeInfo>?> ListAsync(ManagementActor actor, CancellationToken cancellationToken = default) =>
+        ProbeConnectivityDatabase.ReadSnapshotAsync(options, async db =>
+            await actor.IsValidAsync(db, cancellationToken) ? await ListAsync(db, actor.UserId, cancellationToken) : null, cancellationToken);
+
+    /// <summary>Lists all probes by name on behalf of the administrator.</summary>
+    public async Task<IReadOnlyList<ProbeInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
+        return await ListAsync(db, null, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<ProbeInfo>> ListAsync(StorageContext db, int? ownerUserId, CancellationToken cancellationToken)
+    {
         var rows = await (from probe in db.Probes.AsNoTracking()
                           join owner in db.Users.AsNoTracking() on probe.OwnerUserId equals owner.Id
                           where ownerUserId == null || probe.OwnerUserId == ownerUserId
@@ -156,7 +170,7 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await IsAuthorizedAsync(db, actor, cancellationToken))
+        if (actor is not null && !await actor.IsValidAsync(db, cancellationToken))
             return (ProbeMutationStatus.Unauthorized, null);
         var owner = await db.Users.AsNoTracking().SingleOrDefaultAsync(ownerFilter, cancellationToken);
         if (owner is null)
@@ -194,7 +208,7 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await IsAuthorizedAsync(db, actor, cancellationToken))
+        if (actor is not null && !await actor.IsValidAsync(db, cancellationToken))
             return ProbeMutationStatus.Unauthorized;
         var probe = await db.Probes.SingleOrDefaultAsync(filter, cancellationToken);
         if (probe is null)
@@ -208,9 +222,6 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
         await transaction.CommitAsync(cancellationToken);
         return status;
     }
-
-    private static async Task<bool> IsAuthorizedAsync(StorageContext db, ManagementActor? actor, CancellationToken cancellationToken) =>
-        actor is null || await db.ManagementTokens.AnyAsync(x => x.Hash == actor.TokenHash && x.UserId == actor.UserId, cancellationToken);
 
     private static async Task<ProbeMutationStatus> ApplyAsync(
         StorageContext db, ProbeRecord probe, string? name, int? threshold, CancellationToken cancellationToken)

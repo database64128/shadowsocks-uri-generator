@@ -28,10 +28,10 @@ public sealed class ProbeDatabaseTests
         await Assert.That((await probes.CreateAsync("alice", "c", 3, NewHash())).Status).IsEqualTo(ProbeMutationStatus.Success);
         await Assert.That(await fixture.Store.GetRevisionAsync()).IsEqualTo(revision + 3);
 
-        var list = await probes.ListAsync(ProbeFixture.AliceId);
+        var list = (await probes.ListAsync(fixture.Alice))!;
         await Assert.That(list.Select(x => (x.Name, x.DownConsecutiveFailures, x.CreatedAt)).SequenceEqual(
             [("a", 1, fixture.Clock.Now), ("b", 100, fixture.Clock.Now), ("c", 3, fixture.Clock.Now)])).IsTrue();
-        await Assert.That(await probes.ListAsync(ProbeFixture.BobId)).IsEmpty();
+        await Assert.That(await probes.ListAsync(fixture.Bob)).IsEmpty();
         await Assert.That((await probes.ListAsync()).Count).IsEqualTo(3);
     }
 
@@ -56,17 +56,17 @@ public sealed class ProbeDatabaseTests
 
         await Assert.That(await probes.UpdateAsync(fixture.Alice, id, "probe", 7)).IsEqualTo(ProbeMutationStatus.Success);
         await Assert.That(await probes.UpdateAsync(fixture.Alice, id, "renamed", null)).IsEqualTo(ProbeMutationStatus.Success);
-        var renamed = (await probes.ListAsync(ProbeFixture.AliceId)).Single();
+        var renamed = (await probes.ListAsync(fixture.Alice))!.Single();
         await Assert.That((renamed.Name, renamed.DownConsecutiveFailures)).IsEqualTo(("renamed", 7));
         // 3 is also the database default, which must not interfere with an explicit update.
         await Assert.That(await probes.UpdateAsync(fixture.Alice, id, null, 3)).IsEqualTo(ProbeMutationStatus.Success);
-        await Assert.That((await probes.ListAsync(ProbeFixture.AliceId)).Single().DownConsecutiveFailures).IsEqualTo(3);
+        await Assert.That((await probes.ListAsync(fixture.Alice))!.Single().DownConsecutiveFailures).IsEqualTo(3);
         await Assert.That(await probes.DeleteAsync(fixture.Alice, id)).IsEqualTo(ProbeMutationStatus.Success);
         await Assert.That(await probes.ResolveTokenAsync(hash)).IsNull();
     }
 
     [Test]
-    public async Task ChangesRequireTheManagementTokenThatWasAuthenticated()
+    public async Task ManagementRequiresTheTokenThatWasAuthenticated()
     {
         await using var fixture = await ProbeFixture.CreateAsync();
         var (bobProbe, bobHash) = await fixture.AddProbeAsync("bob");
@@ -83,6 +83,7 @@ public sealed class ProbeDatabaseTests
         await Assert.That(await fixture.Probes.UpdateAsync(fixture.Bob, carolProbe, "stolen", 1)).IsEqualTo(ProbeMutationStatus.Unauthorized);
         await Assert.That(await fixture.Probes.RotateTokenAsync(fixture.Bob, carolProbe, NewHash())).IsEqualTo(ProbeMutationStatus.Unauthorized);
         await Assert.That(await fixture.Probes.DeleteAsync(fixture.Bob, carolProbe)).IsEqualTo(ProbeMutationStatus.Unauthorized);
+        await Assert.That(await fixture.Probes.ListAsync(fixture.Bob)).IsNull();
         // A valid token of another user does not authorize the ID either.
         await Assert.That(await fixture.Probes.DeleteAsync(fixture.Alice with { UserId = ProbeFixture.BobId }, carolProbe)).IsEqualTo(ProbeMutationStatus.Unauthorized);
 
@@ -151,7 +152,7 @@ public sealed class ProbeDatabaseTests
             }
             await db.SaveChangesAsync();
         });
-        var before = (await fixture.Probes.ListAsync(ProbeFixture.AliceId)).Single();
+        var before = (await fixture.Probes.ListAsync(fixture.Alice))!.Single();
         await Assert.That((before.LastRunStartedAt, before.LastRunCompletedAt)).IsEqualTo((fixture.Clock.Now.AddMinutes(1), null));
 
         string newHash = NewHash();

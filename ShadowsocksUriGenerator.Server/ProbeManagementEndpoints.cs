@@ -15,16 +15,15 @@ internal sealed class ProbeManagementEndpoints(
 
     public async Task<IResult> ListProbes(HttpContext context)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateAsync(context) is not { } actor || await probes.ListAsync(actor, context.RequestAborted) is not { } list)
             return Results.Unauthorized();
-        var list = await probes.ListAsync(user.Id, context.RequestAborted);
         return Results.Ok(list.Select(x => new ProbeView(
             x.Id, x.Name, x.DownConsecutiveFailures, x.CreatedAt, x.LastRunStartedAt, x.LastRunCompletedAt)).ToArray());
     }
 
     public async Task<IResult> CreateProbe(HttpContext context, CreateProbeRequest request)
     {
-        if (await AuthenticateForChangeAsync(context) is not { } actor)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
         var (token, hash) = ManagementToken.Generate();
         var (status, id) = await probes.CreateAsync(actor, request.Name,
@@ -34,7 +33,7 @@ internal sealed class ProbeManagementEndpoints(
 
     public async Task<IResult> UpdateProbe(HttpContext context, int probeId, UpdateProbeRequest request)
     {
-        if (await AuthenticateForChangeAsync(context) is not { } actor)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
         if (request is { Name: null, DownConsecutiveFailures: null })
             return Results.BadRequest("Specify a name or a number of consecutive failures.");
@@ -44,7 +43,7 @@ internal sealed class ProbeManagementEndpoints(
 
     public async Task<IResult> RotateToken(HttpContext context, int probeId)
     {
-        if (await AuthenticateForChangeAsync(context) is not { } actor)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
         var (token, hash) = ManagementToken.Generate();
         var status = await probes.RotateTokenAsync(actor, probeId, hash, context.RequestAborted);
@@ -53,16 +52,18 @@ internal sealed class ProbeManagementEndpoints(
 
     public async Task<IResult> DeleteProbe(HttpContext context, int probeId)
     {
-        if (await AuthenticateForChangeAsync(context) is not { } actor)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
         return ToResult(await probes.DeleteAsync(actor, probeId, context.RequestAborted), Results.NoContent);
     }
 
     public async Task<IResult> GetConnectivity(HttpContext context, int? groupId)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
-        var nodes = await connectivity.GetVisibleAsync(user.Id, groupId, context.RequestAborted);
+        var (authorized, nodes) = await connectivity.GetVisibleAsync(actor, groupId, context.RequestAborted);
+        if (!authorized)
+            return Results.Unauthorized();
         if (nodes is null)
             return Results.NotFound();
         return Results.Ok(nodes.Select(node => new NodeConnectivityView(node.NodeId, node.Node, node.GroupId, node.Group,
@@ -77,14 +78,17 @@ internal sealed class ProbeManagementEndpoints(
     public async Task<IResult> GetNodeConnectivity(
         HttpContext context, Guid nodeId, string? from, string? to, int? probeId, long? beforeRunId, int? limit)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateAsync(context) is not { } actor)
             return Results.Unauthorized();
         if (!TrafficRange.TryParseRange(from, to, out var range))
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         if (limit is < 1 or > MaxHistoryLimit)
             return Results.BadRequest($"The limit must be between 1 and {MaxHistoryLimit}.");
 
-        var history = await connectivity.GetHistoryAsync(user.Id, nodeId, FillHistoryRange(range, DateTimeOffset.UtcNow), probeId, beforeRunId, limit ?? DefaultHistoryLimit, context.RequestAborted);
+        var (authorized, history) = await connectivity.GetHistoryAsync(actor, nodeId, FillHistoryRange(range, DateTimeOffset.UtcNow),
+            probeId, beforeRunId, limit ?? DefaultHistoryLimit, context.RequestAborted);
+        if (!authorized)
+            return Results.Unauthorized();
         if (history is null)
             return Results.NotFound();
         return Results.Ok(new NodeConnectivityHistoryView(history.NodeId, history.Node, history.GroupId, history.Group,
@@ -102,7 +106,7 @@ internal sealed class ProbeManagementEndpoints(
         return new(start, end);
     }
 
-    private async Task<ManagementActor?> AuthenticateForChangeAsync(HttpContext context) =>
+    private async Task<ManagementActor?> AuthenticateAsync(HttpContext context) =>
         await credentials.AuthenticateAsync(context, users) is { } user ? new(user.Id, credentials.GetTokenHash(context)!) : null;
 
     private IResult ToResult(ProbeMutationStatus status, Func<IResult> success) => status switch

@@ -43,6 +43,8 @@ internal sealed class ProbeFixture : IAsyncDisposable
         if (fixture._connection is not null)
             await fixture._connection.OpenAsync();
         await fixture.Store.InitializeAsync();
+        if (path is not null)
+            await fixture.Store.ReadAsync(db => db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = WAL"));
         await new AdminDatabase(fixture.Store.Options).AddUsersAsync(["alice", "bob"]);
         var tokens = new ManagementTokenStore(fixture.Store.Options);
         await tokens.CreateAsync("alice", "fixture", fixture.Alice.TokenHash);
@@ -101,6 +103,14 @@ internal sealed class ProbeFixture : IAsyncDisposable
     /// <summary>Gets what the only probe currently knows about the only node, as seen by the administrator.</summary>
     public async Task<ProbeConnectivity> GetConnectivityAsync() =>
         (await Connectivity.GetAllAsync([]))!.Single().Probes.Single();
+
+    /// <summary>Issues a management token for a user.</summary>
+    public async Task<ManagementActor> SignInAsync(string user)
+    {
+        string hash = ManagementToken.Generate().Hash;
+        await new ManagementTokenStore(Store.Options).CreateAsync(user, "sign-in", hash);
+        return new((await Store.FindUserAsync(user))!.Id, hash);
+    }
 
     public ValueTask DisposeAsync() => _connection?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

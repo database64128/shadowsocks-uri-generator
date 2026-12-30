@@ -6,6 +6,7 @@ using ShadowsocksUriGenerator.Storage;
 using System.Data.Common;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -37,11 +38,7 @@ public sealed class ProbeManagementEndpointsTests
                 await Assert.That(carolProbeId).IsEqualTo(probeId);
             });
             var options = new DbContextOptionsBuilder<StorageContext>(fixture.Store.Options).AddInterceptors(replaceUser).Options;
-            var endpoints = new ProbeManagementEndpoints(new ProbeDatabase(options), new ProbeConnectivityDatabase(options), new OwnedResourceDatabase(options),
-                new ManagementCredentials(new ConfigurationBuilder().Build().GetSection("Management")), new ProbingOptions());
-            var context = new DefaultHttpContext();
-            context.Request.Headers.Authorization = $"Bearer {token}";
-            context.Features.Set(new OriginalTransport(true, IPAddress.Loopback));
+            var (endpoints, context) = CreateRequest(options, token);
 
             var result = await (operation switch
             {
@@ -56,6 +53,64 @@ public sealed class ProbeManagementEndpointsTests
             var probe = (await fixture.Probes.ListAsync()).Single();
             await Assert.That((probe.Name, probe.Owner, probe.DownConsecutiveFailures)).IsEqualTo(("hers", "carol", 3));
             await Assert.That(await fixture.Probes.ResolveTokenAsync(carolHash)).IsNotNull();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    // The first command authenticates the request, and the second one checks the token again. The new user's data exists in the
+    // database for a replacement before the second command, but not in the snapshot for a later one.
+    [Arguments("probes", 2, StatusCodes.Status401Unauthorized)]
+    [Arguments("connectivity", 2, StatusCodes.Status401Unauthorized)]
+    [Arguments("history", 2, StatusCodes.Status401Unauthorized)]
+    [Arguments("probes", 3, StatusCodes.Status200OK)]
+    [Arguments("connectivity", 3, StatusCodes.Status200OK)]
+    [Arguments("history", 3, StatusCodes.Status404NotFound)]
+    public async Task ReadsNeverReturnDataOfTheUserWhoReplacedTheCaller(string operation, int command, int expectedStatus)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var fixture = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
+            var (token, hash) = ManagementToken.Generate();
+            await new ManagementTokenStore(fixture.Store.Options).CreateAsync("bob", "primary", hash);
+            await fixture.AddProbeAsync("bob", "his");
+            await fixture.AddGroupAsync("secret-group");
+            var node = await fixture.AddNodeAsync("secret-node", group: "secret-group");
+            var (_, probeHash) = await fixture.AddProbeAsync();
+            await fixture.ProbeAsync(probeHash, ProbeOutcome.Success, ProbeOutcome.Success);
+            var replaceUser = new BeforeCommand(command, async () =>
+            {
+                var admin = new AdminDatabase(fixture.Store.Options);
+                await admin.RemoveUsersAsync(["bob"]);
+                await admin.AddUsersAsync(["carol"]);
+                await Assert.That((await fixture.Store.FindUserAsync("carol"))!.Id).IsEqualTo(ProbeFixture.BobId);
+                await fixture.AddProbeAsync("carol", "secret-probe");
+                await fixture.SetCredentialAsync("carol", group: "secret-group");
+            });
+            var options = new DbContextOptionsBuilder<StorageContext>(fixture.Store.Options).AddInterceptors(replaceUser).Options;
+            var (endpoints, context) = CreateRequest(options, token);
+
+            var result = await (operation switch
+            {
+                "probes" => endpoints.ListProbes(context),
+                "connectivity" => endpoints.GetConnectivity(context, null),
+                _ => endpoints.GetNodeConnectivity(context, node, "2020-01-01", null, null, null, null),
+            });
+
+            await Assert.That(replaceUser.Ran).IsTrue();
+            await Assert.That(((IStatusCodeHttpResult)result).StatusCode).IsEqualTo(expectedStatus);
+            string body = JsonSerializer.Serialize((result as IValueHttpResult)?.Value);
+            await Assert.That(body).DoesNotContain("secret");
+            if (operation == "probes" && expectedStatus == StatusCodes.Status200OK)
+                await Assert.That(body).Contains("\"his\"");
+            // The same data is visible to the new user, so its absence above is due to the check.
+            var carol = await fixture.SignInAsync("carol");
+            await Assert.That((await fixture.Probes.ListAsync(carol))!.Single().Name).IsEqualTo("secret-probe");
+            await Assert.That((await fixture.Connectivity.GetHistoryAsync(carol, node, TrafficRange.All, null, null, 10)).Value!.Results.Count).IsEqualTo(1);
         }
         finally
         {
@@ -80,7 +135,31 @@ public sealed class ProbeManagementEndpointsTests
         await Assert.That((filled.From!.Value.Offset, filled.ToExclusive!.Value.Offset)).IsEqualTo((TimeSpan.Zero, TimeSpan.Zero));
     }
 
+    private static (ProbeManagementEndpoints Endpoints, HttpContext Context) CreateRequest(DbContextOptions<StorageContext> options, string token)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers.Authorization = $"Bearer {token}";
+        context.Features.Set(new OriginalTransport(true, IPAddress.Loopback));
+        return (new(new ProbeDatabase(options), new ProbeConnectivityDatabase(options), new OwnedResourceDatabase(options),
+            new ManagementCredentials(new ConfigurationBuilder().Build().GetSection("Management")), new ProbingOptions()), context);
+    }
+
     private static DateTimeOffset Parse(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
+
+    private sealed class BeforeCommand(int number, Func<Task> action) : DbCommandInterceptor
+    {
+        private int _count;
+
+        public bool Ran => _count >= number;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (++_count == number)
+                await action();
+            return result;
+        }
+    }
 
     private sealed class BeforeTransaction(Func<Task> action) : DbTransactionInterceptor
     {

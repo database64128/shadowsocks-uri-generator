@@ -39,11 +39,13 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
 {
     /// <summary>
     /// Gets the connectivity of the nodes visible to a user, optionally in one group.
-    /// Returns <see langword="null"/> if the group does not exist or is not visible to the user.
+    /// The value is <see langword="null"/> if the group does not exist or is not visible to the user.
     /// </summary>
-    public Task<IReadOnlyList<NodeConnectivity>?> GetVisibleAsync(int userId, int? groupId = null, CancellationToken cancellationToken = default) =>
-        ReadSnapshotAsync(async db =>
+    public Task<(bool Authorized, IReadOnlyList<NodeConnectivity>? Value)> GetVisibleAsync(
+        ManagementActor actor, int? groupId = null, CancellationToken cancellationToken = default) =>
+        ReadAsActorAsync(actor, async db =>
         {
+            int userId = actor.UserId;
             var nodes = VisibleNodes(db, userId);
             if (groupId is not null)
             {
@@ -62,7 +64,7 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
     /// Returns <see langword="null"/> if a group does not exist.
     /// </summary>
     public Task<IReadOnlyList<NodeConnectivity>?> GetAllAsync(IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
-        ReadSnapshotAsync(async db =>
+        ReadSnapshotAsync(options, async db =>
         {
             var nodes = db.Nodes.AsNoTracking();
             if (groups.Count != 0)
@@ -77,11 +79,11 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
 
     /// <summary>
     /// Gets past results of a node visible to a user, newest first.
-    /// Returns <see langword="null"/> if the node does not exist or is not visible to the user.
+    /// The value is <see langword="null"/> if the node does not exist or is not visible to the user.
     /// </summary>
-    public Task<NodeConnectivityHistory?> GetHistoryAsync(
-        int userId, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken = default) =>
-        ReadSnapshotAsync(db => GetHistoryAsync(db, userId, nodeId, range, probeId, beforeRunId, limit, cancellationToken), cancellationToken);
+    public Task<(bool Authorized, NodeConnectivityHistory? Value)> GetHistoryAsync(
+        ManagementActor actor, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken = default) =>
+        ReadAsActorAsync(actor, db => GetHistoryAsync(db, actor.UserId, nodeId, range, probeId, beforeRunId, limit, cancellationToken), cancellationToken);
 
     private static async Task<NodeConnectivityHistory?> GetHistoryAsync(
         StorageContext db, int userId, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken)
@@ -113,8 +115,14 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
             rows.Length > limit ? rows[limit - 1].Result.RunId : null);
     }
 
+    private Task<(bool Authorized, T? Value)> ReadAsActorAsync<T>(
+        ManagementActor actor, Func<StorageContext, Task<T?>> read, CancellationToken cancellationToken) where T : class =>
+        ReadSnapshotAsync(options, async db =>
+            await actor.IsValidAsync(db, cancellationToken) ? (true, await read(db)) : (false, null), cancellationToken);
+
     // All queries of one call see the same state, so a concurrent change cannot mix the data of different nodes or users.
-    private async Task<T> ReadSnapshotAsync<T>(Func<StorageContext, Task<T>> read, CancellationToken cancellationToken)
+    internal static async Task<T> ReadSnapshotAsync<T>(
+        DbContextOptions<StorageContext> options, Func<StorageContext, Task<T>> read, CancellationToken cancellationToken)
     {
         await using var db = new StorageContext(options);
         await db.Database.OpenConnectionAsync(cancellationToken);
