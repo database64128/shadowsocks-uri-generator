@@ -42,16 +42,19 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
     /// Returns <see langword="null"/> if the group does not exist or is not visible to the user.
     /// </summary>
     public Task<IReadOnlyList<NodeConnectivity>?> GetVisibleAsync(int userId, int? groupId = null, CancellationToken cancellationToken = default) =>
-        GetCurrentAsync(async db =>
+        ReadSnapshotAsync(async db =>
         {
             var nodes = VisibleNodes(db, userId);
-            if (groupId is null)
-                return nodes;
-            nodes = nodes.Where(x => x.GroupId == groupId);
-            bool visible = await db.Groups.AnyAsync(x => x.Id == groupId && (x.IsPublic || x.OwnerUserId == userId
-                || db.Memberships.Any(m => m.GroupId == x.Id && m.UserId == userId)), cancellationToken)
-                || await nodes.AnyAsync(cancellationToken);
-            return visible ? nodes : null;
+            if (groupId is not null)
+            {
+                nodes = nodes.Where(x => x.GroupId == groupId);
+                bool visible = await db.Groups.AnyAsync(x => x.Id == groupId && (x.IsPublic || x.OwnerUserId == userId
+                    || db.Memberships.Any(m => m.GroupId == x.Id && m.UserId == userId)), cancellationToken)
+                    || await nodes.AnyAsync(cancellationToken);
+                if (!visible)
+                    return null;
+            }
+            return await GetCurrentAsync(db, nodes, cancellationToken);
         }, cancellationToken);
 
     /// <summary>
@@ -59,23 +62,30 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
     /// Returns <see langword="null"/> if a group does not exist.
     /// </summary>
     public Task<IReadOnlyList<NodeConnectivity>?> GetAllAsync(IReadOnlyCollection<string> groups, CancellationToken cancellationToken = default) =>
-        GetCurrentAsync(async db =>
+        ReadSnapshotAsync(async db =>
         {
             var nodes = db.Nodes.AsNoTracking();
-            if (groups.Count == 0)
-                return nodes;
-            var groupIds = await db.Groups.Where(x => groups.Contains(x.Name)).Select(x => x.Id).ToArrayAsync(cancellationToken);
-            return groupIds.Length == groups.Distinct(StringComparer.Ordinal).Count() ? nodes.Where(x => groupIds.Contains(x.GroupId)) : null;
+            if (groups.Count != 0)
+            {
+                var groupIds = await db.Groups.Where(x => groups.Contains(x.Name)).Select(x => x.Id).ToArrayAsync(cancellationToken);
+                if (groupIds.Length != groups.Distinct(StringComparer.Ordinal).Count())
+                    return null;
+                nodes = nodes.Where(x => groupIds.Contains(x.GroupId));
+            }
+            return await GetCurrentAsync(db, nodes, cancellationToken);
         }, cancellationToken);
 
     /// <summary>
     /// Gets past results of a node visible to a user, newest first.
     /// Returns <see langword="null"/> if the node does not exist or is not visible to the user.
     /// </summary>
-    public async Task<NodeConnectivityHistory?> GetHistoryAsync(
-        int userId, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken = default)
+    public Task<NodeConnectivityHistory?> GetHistoryAsync(
+        int userId, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken = default) =>
+        ReadSnapshotAsync(db => GetHistoryAsync(db, userId, nodeId, range, probeId, beforeRunId, limit, cancellationToken), cancellationToken);
+
+    private static async Task<NodeConnectivityHistory?> GetHistoryAsync(
+        StorageContext db, int userId, Guid nodeId, TrafficRange range, int? probeId, long? beforeRunId, int limit, CancellationToken cancellationToken)
     {
-        await using var db = new StorageContext(options);
         var node = await (from visible in VisibleNodes(db, userId)
                           join g in db.Groups on visible.GroupId equals g.Id
                           where visible.Uuid == nodeId
@@ -103,8 +113,8 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
             rows.Length > limit ? rows[limit - 1].Result.RunId : null);
     }
 
-    private async Task<IReadOnlyList<NodeConnectivity>?> GetCurrentAsync(
-        Func<StorageContext, Task<IQueryable<NodeRecord>?>> selectNodes, CancellationToken cancellationToken)
+    // All queries of one call see the same state, so a concurrent change cannot mix the data of different nodes or users.
+    private async Task<T> ReadSnapshotAsync<T>(Func<StorageContext, Task<T>> read, CancellationToken cancellationToken)
     {
         await using var db = new StorageContext(options);
         await db.Database.OpenConnectionAsync(cancellationToken);
@@ -112,10 +122,14 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
         await using var readTransaction = connection.BeginTransaction(deferred: true);
         await using var transaction = await db.Database.UseTransactionAsync(readTransaction, cancellationToken)
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction.");
+        var result = await read(db);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
 
-        var query = await selectNodes(db);
-        if (query is null)
-            return null;
+    private static async Task<IReadOnlyList<NodeConnectivity>?> GetCurrentAsync(
+        StorageContext db, IQueryable<NodeRecord> query, CancellationToken cancellationToken)
+    {
         var nodes = await (from node in query
                            join g in db.Groups on node.GroupId equals g.Id
                            orderby g.Name, node.Name
@@ -126,7 +140,6 @@ public sealed class ProbeConnectivityDatabase(DbContextOptions<StorageContext> o
         var states = await db.ProbeNodeStates.AsNoTracking()
             .Where(x => query.Any(node => node.Id == x.NodeId))
             .ToDictionaryAsync(x => (x.ProbeId, x.NodeId), cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
 
         return [.. nodes.Select(x => new NodeConnectivity(x.Node.Uuid, x.Node.Name, x.Node.GroupId, x.Group, [.. probes.Select(probe =>
         {

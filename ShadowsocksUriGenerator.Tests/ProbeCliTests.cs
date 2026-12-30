@@ -98,7 +98,17 @@ public sealed class ProbeCliTests
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to start the CLI.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        catch (TimeoutException)
+        {
+            // The process would otherwise keep files in the test directory open.
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            throw;
+        }
         return (process.ExitCode, await stdout + await stderr);
     }
 }

@@ -18,6 +18,8 @@ internal sealed class ProbeFixture : IAsyncDisposable
     public ProbeConnectivityDatabase Connectivity { get; }
     public NodeDatabase Nodes { get; }
     public GroupDatabase Groups { get; }
+    public ManagementActor Alice { get; } = new(AliceId, ManagementToken.Generate().Hash);
+    public ManagementActor Bob { get; } = new(BobId, ManagementToken.Generate().Hash);
 
     private ProbeFixture(string? path)
     {
@@ -42,6 +44,9 @@ internal sealed class ProbeFixture : IAsyncDisposable
             await fixture._connection.OpenAsync();
         await fixture.Store.InitializeAsync();
         await new AdminDatabase(fixture.Store.Options).AddUsersAsync(["alice", "bob"]);
+        var tokens = new ManagementTokenStore(fixture.Store.Options);
+        await tokens.CreateAsync("alice", "fixture", fixture.Alice.TokenHash);
+        await tokens.CreateAsync("bob", "fixture", fixture.Bob.TokenHash);
         return fixture;
     }
 

@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using ShadowsocksUriGenerator.Storage;
+using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -99,7 +101,7 @@ public sealed class ProbeRunDatabaseTests
         await Assert.That(await CompleteAsync(hash, Guid.CreateVersion7())).IsEqualTo((ProbeRunStatus.RunNotFound, 0));
         await Assert.That(await CompleteAsync(otherHash, first.RunId)).IsEqualTo((ProbeRunStatus.RunNotFound, 0));
         // Renaming the probe must not invalidate a run in progress.
-        await fixture.Probes.UpdateAsync(ProbeFixture.AliceId, id, "renamed", null);
+        await fixture.Probes.UpdateAsync(fixture.Alice, id, "renamed", null);
         await Assert.That(await CompleteAsync(hash, first.RunId)).IsEqualTo((ProbeRunStatus.Success, 0));
         await Assert.That(await CompleteAsync(hash, first.RunId)).IsEqualTo((ProbeRunStatus.Success, 0));
         await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeNodeStates.Select(x => x.ConsecutiveFailures).SingleAsync())).IsEqualTo(1);
@@ -124,6 +126,69 @@ public sealed class ProbeRunDatabaseTests
         await fixture.StartRunAsync(hash);
         await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeRuns.Select(x => x.Id).SingleAsync())).IsEqualTo(deletedId);
         await Assert.That((await fixture.Runs.CompleteAsync(hash, deleted.RunId, [])).Status).IsEqualTo(ProbeRunStatus.RunNotFound);
+    }
+
+    [Test]
+    public async Task RunsAreLimitedToAsManyNodesAsOneReportMayContain()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        int groupId = await fixture.AddGroupAsync();
+        var (_, hash) = await fixture.AddProbeAsync();
+        await fixture.AddNodeAsync();
+        var pending = await fixture.StartRunAsync(hash);
+        await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlAsync($"""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ProbeRunDatabase.MaxTargetsPerRun})
+            INSERT INTO Nodes (GroupId, Name, Uuid, Host, Port, Deactivated, EndpointVersion)
+            SELECT {groupId}, 'node-' || i, printf('%08X-0000-7000-8000-000000000000', i), '192.0.2.1', 443, 0, 0 FROM n
+            """));
+
+        fixture.Clock.Now += TimeSpan.FromMinutes(1);
+        var rejected = await fixture.Runs.StartAsync(hash, "probe", ipv4: true, ipv6: true);
+        await Assert.That((rejected.Status, rejected.Targets)).IsEqualTo((ProbeRunStatus.TooManyTargets, null));
+        // The rejected request neither replaces the pending run nor counts as a run.
+        await Assert.That(await fixture.ReportAsync(hash, pending, ProbeOutcome.Success, ProbeOutcome.Success)).IsEqualTo(0);
+
+        await fixture.Nodes.RemoveAsync("alpha", ["node"]);
+        var largest = await fixture.StartRunAsync(hash);
+        await Assert.That(largest.Targets!.Count).IsEqualTo(ProbeRunDatabase.MaxTargetsPerRun);
+        await Assert.That(await fixture.ReportAsync(hash, largest, ProbeOutcome.Success, ProbeOutcome.Timeout)).IsEqualTo(0);
+        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeNodeStates.CountAsync(x => x.ConsecutiveFailures == 1))).IsEqualTo(ProbeRunDatabase.MaxTargetsPerRun);
+    }
+
+    [Test]
+    public async Task CompletingOnlyLoadsTheReportedNodes()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await fixture.AddGroupAsync();
+        await fixture.AddNodeAsync("one", psks: ["psk"]);
+        await fixture.AddNodeAsync("two", psks: ["psk"]);
+        var (_, hash) = await fixture.AddProbeAsync();
+        await fixture.ProbeAsync(hash, ProbeOutcome.Timeout, ProbeOutcome.Timeout);
+        var run = await fixture.StartRunAsync(hash);
+        var rows = new RowCounter();
+        var runs = new ProbeRunDatabase(new DbContextOptionsBuilder<StorageContext>(fixture.Store.Options).AddInterceptors(rows).Options, fixture.Clock);
+
+        await Assert.That(await runs.CompleteAsync(hash, run.RunId, [ProbeFixture.Report(run.Targets![1], ProbeOutcome.Timeout, ProbeOutcome.Timeout)]))
+            .IsEqualTo((ProbeRunStatus.Success, 0));
+
+        await Assert.That(rows.CountFrom("\"Nodes\"")).IsEqualTo(1);
+        await Assert.That(rows.CountFrom("\"ProbeNodeStates\"")).IsEqualTo(1);
+        await Assert.That(rows.CountFrom("\"NodeValues\"")).IsEqualTo(0);
+        await Assert.That((await fixture.Connectivity.GetAllAsync([]))!.Select(x => x.Probes.Single().ConsecutiveFailures).SequenceEqual([1, 2])).IsTrue();
+    }
+
+    private sealed class RowCounter : DbCommandInterceptor
+    {
+        private readonly List<(string Sql, int Rows)> _reads = [];
+
+        public int CountFrom(string table) => _reads.Where(x => x.Sql.Contains(table, StringComparison.Ordinal)).Sum(x => x.Rows);
+
+        public override ValueTask<InterceptionResult> DataReaderClosingAsync(DbCommand command, DataReaderClosingEventData eventData, InterceptionResult result)
+        {
+            if (command.CommandText.StartsWith("SELECT", StringComparison.Ordinal))
+                _reads.Add((command.CommandText, eventData.ReadCount - 1)); // The last read finds the end of the result.
+            return new(result);
+        }
     }
 
     [Test]
@@ -219,9 +284,9 @@ public sealed class ProbeRunDatabaseTests
         await ExpectAsync(ProbeOutcome.InvalidResponse, ProbeOutcome.InvalidResponse, 3, ProbeNodeStatus.Down);
 
         // The status follows the current threshold in both directions, and a silent probe keeps its last observation.
-        await fixture.Probes.UpdateAsync(ProbeFixture.AliceId, id, null, 4);
+        await fixture.Probes.UpdateAsync(fixture.Alice, id, null, 4);
         await Assert.That((await fixture.GetConnectivityAsync()).Status).IsEqualTo(ProbeNodeStatus.Up);
-        await fixture.Probes.UpdateAsync(ProbeFixture.AliceId, id, null, 3);
+        await fixture.Probes.UpdateAsync(fixture.Alice, id, null, 3);
         fixture.Clock.Now += TimeSpan.FromDays(365);
         await Assert.That((await fixture.GetConnectivityAsync()).Status).IsEqualTo(ProbeNodeStatus.Down);
 

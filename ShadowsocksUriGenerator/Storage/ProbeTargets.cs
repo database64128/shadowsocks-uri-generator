@@ -65,23 +65,27 @@ public static class ProbeTargets
                 x => new ProbeCredential(x.Method, x.Password, HashCredential(x.Method, x.Password)),
                 cancellationToken);
 
-    /// <summary>Loads the nodes that a user's probe can test. A single-stack probe only gets address literals of its family.</summary>
+    /// <summary>
+    /// Loads the nodes that a user's probe can test, or only those of the given nodes, without their identity PSKs.
+    /// A single-stack probe only gets address literals of its family.
+    /// </summary>
     internal static async Task<ProbeTarget[]> LoadAsync(
-        StorageContext db, int ownerUserId, bool ipv4, bool ipv6, CancellationToken cancellationToken)
+        StorageContext db, int ownerUserId, bool ipv4, bool ipv6, Guid[]? nodeUuids, CancellationToken cancellationToken)
     {
-        var credentials = await LoadCredentialsAsync(db, [ownerUserId], cancellationToken);
-        int[] groupIds = [.. credentials.Keys.Select(x => x.GroupId)];
-        var nodes = await db.Nodes.AsNoTracking()
-            .Include(x => x.Values.Where(v => v.IsIdentityPsk).OrderBy(v => v.Position))
-            .Where(x => groupIds.Contains(x.GroupId))
-            .OrderBy(x => x.Id)
+        var nodes = db.Nodes.AsNoTracking();
+        nodes = nodeUuids is null
+            ? nodes.Include(x => x.Values.Where(v => v.IsIdentityPsk).OrderBy(v => v.Position))
+            : nodes.Where(x => EF.Parameter(nodeUuids).Contains(x.Uuid));
+        var rows = await (from node in nodes
+                          join membership in db.Memberships on node.GroupId equals membership.GroupId
+                          where membership.UserId == ownerUserId && membership.Method != "" && membership.Password != ""
+                          orderby node.Id
+                          select new { Node = node, membership.Method, membership.Password })
             .ToArrayAsync(cancellationToken);
-        return [.. nodes.Where(x => IsProbeable(x) && MatchesAddressFamily(x.Host, ipv4, ipv6)).Select(x =>
-        {
-            var credential = credentials[(ownerUserId, x.GroupId)];
-            return new ProbeTarget(x.Id, x.Uuid, x.EndpointVersion, credential.Hash, x.Host, x.Port,
-                credential.Method, credential.Password, [.. x.Values.Select(v => v.Value)]);
-        })];
+        var hashes = rows.DistinctBy(x => x.Node.GroupId).ToDictionary(x => x.Node.GroupId, x => HashCredential(x.Method, x.Password));
+        return [.. rows.Where(x => IsProbeable(x.Node) && MatchesAddressFamily(x.Node.Host, ipv4, ipv6)).Select(x => new ProbeTarget(
+            x.Node.Id, x.Node.Uuid, x.Node.EndpointVersion, hashes[x.Node.GroupId], x.Node.Host, x.Node.Port,
+            x.Method, x.Password, [.. x.Node.Values.Select(v => v.Value)]))];
     }
 
     private static bool IsProbeable(NodeRecord node) => !node.Deactivated && string.IsNullOrEmpty(node.Plugin);

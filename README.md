@@ -450,12 +450,12 @@ like the owner's online config links.
 ```console
 $ ss-uri-gen probe add MyUser MyProbe
 $ ss-uri-gen probe edit MyProbe --new-name NewName --down-consecutive-failures 5
-$ ss-uri-gen probe edit MyProbe --owner OtherUser
-$ ss-uri-gen probe rotate-token MyProbe
-$ ss-uri-gen probe list --owner MyUser
+$ ss-uri-gen probe edit NewName --owner OtherUser
+$ ss-uri-gen probe rotate-token NewName
+$ ss-uri-gen probe list --owner OtherUser
 $ ss-uri-gen probe status --groups MyGroupA MyGroupB
 $ ss-uri-gen probe prune --older-than-days 30
-$ ss-uri-gen probe remove MyProbe
+$ ss-uri-gen probe remove NewName
 ```
 
 The server stores only a hash of each token and shows the token once, when it is
@@ -474,6 +474,8 @@ Users can manage their own probes with a management token:
 - `POST /manage/v1/probes/{probeId}/token/rotate` replaces the token.
 - `DELETE /manage/v1/probes/{probeId}` deletes the probe and its history.
 - `GET /manage/v1/connectivity?groupId=` returns how each probe currently sees each node.
+  It lists every pair of a visible node and a probe, so that nodes not tested yet can be
+  told from nodes that cannot be tested.
 - `GET /manage/v1/nodes/{nodeId}/connectivity` returns past results, newest first. It
   covers the last 24 hours unless `from` or `to` is given, and accepts `probeId`,
   `limit` (default 200, maximum 1000), and `beforeRunId` for the next page.
@@ -488,15 +490,24 @@ immediately. Results where the probe itself failed or does not support the node 
 not count. Without a current result, a node is `up` with a null `lastObservedAt`.
 Changing the node's connection settings or the owner's credential discards the
 current status, but not the history. A probe that stops reporting keeps its last
-status, so check `lastObservedAt`. A node that a probe cannot test has `probeable`
-set to `false` and no status.
+status, so check `lastObservedAt`.
+
+A credential is compared by its current value only. If it is changed and then changed
+back before the probe reports again, the earlier status and pending results still apply.
+
+`probeable` only describes the configuration: the node is active and has no plugin, and
+the probe's owner has a credential for it. Otherwise it is `false` and there is no
+status. It does not consider address families, which the server filters for each run by
+the `ipv4` and `ipv6` values that the probe sends.
 
 Probes use their own token with two endpoints:
 
 - `POST /probe/v1/runs` with `{ "name": "MyProbe", "ipv4": true, "ipv6": true }` starts a
   run and returns its `runId` and the nodes to test. A probe with only one address
   family gets only nodes whose host is an address of that family. A probe can start one
-  run every 60 seconds; an earlier request gets 429 with `Retry-After`.
+  run every 60 seconds; an earlier request gets 429 with `Retry-After`. A run contains
+  at most 10,000 nodes. If the probe can test more, the server rejects the run with 409
+  instead of leaving some nodes out.
 - `PUT /probe/v1/runs/{runId}/results` submits all results of the newest run at once.
   Return `endpointVersion` and `credentialHash` unchanged: the server drops results for
   nodes or credentials that changed in the meantime. Repeating the request is safe.

@@ -17,6 +17,9 @@ public enum ProbeRunStatus
     /// <summary>The probe started its previous run too recently.</summary>
     RateLimited,
 
+    /// <summary>The probe can test more nodes than one run may contain.</summary>
+    TooManyTargets,
+
     /// <summary>The run does not exist or belongs to another probe.</summary>
     RunNotFound,
 
@@ -40,6 +43,9 @@ public sealed record ProbeReport(
 /// <summary>Issues probe runs and records their results.</summary>
 public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, TimeProvider? timeProvider = null)
 {
+    /// <summary>The highest number of nodes in one run, both when it starts and when its results are submitted.</summary>
+    public const int MaxTargetsPerRun = 10_000;
+
     /// <summary>The highest accepted number of days to keep completed runs.</summary>
     public const int MaxRetentionDays = 36_500;
 
@@ -69,12 +75,15 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
         if (now - lastStartedAt is { } elapsed && elapsed >= TimeSpan.Zero && elapsed < MinimumRunInterval)
             return new(ProbeRunStatus.RateLimited, RetryAfter: MinimumRunInterval - elapsed);
 
+        var targets = await ProbeTargets.LoadAsync(db, probe.OwnerUserId, ipv4, ipv6, null, cancellationToken);
+        if (targets.Length > MaxTargetsPerRun)
+            return new(ProbeRunStatus.TooManyTargets);
+
         // Deleting the new run later must not make an older one acceptable again.
         await db.ProbeRuns.Where(x => x.ProbeId == probe.Id && x.CompletedAt == null && !x.Superseded)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Superseded, true), cancellationToken);
         var run = new ProbeRunRecord { RunUuid = Guid.CreateVersion7(now), ProbeId = probe.Id, StartedAt = now, IPv4 = ipv4, IPv6 = ipv6 };
         db.ProbeRuns.Add(run);
-        var targets = await ProbeTargets.LoadAsync(db, probe.OwnerUserId, ipv4, ipv6, cancellationToken);
         await ProbeDatabase.SaveAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(ProbeRunStatus.Success, run.RunUuid, targets);
@@ -102,8 +111,11 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
 
         var now = _clock.GetUtcNow();
         run.CompletedAt = now < run.StartedAt ? run.StartedAt : now;
-        var targets = (await ProbeTargets.LoadAsync(db, probe.OwnerUserId, run.IPv4, run.IPv6, cancellationToken)).ToDictionary(x => x.NodeUuid);
-        var states = await db.ProbeNodeStates.Where(x => x.ProbeId == probe.Id).ToDictionaryAsync(x => x.NodeId, cancellationToken);
+        Guid[] nodeUuids = [.. reports.Select(x => x.NodeId)];
+        var targets = (await ProbeTargets.LoadAsync(db, probe.OwnerUserId, run.IPv4, run.IPv6, nodeUuids, cancellationToken)).ToDictionary(x => x.NodeUuid);
+        int[] nodeIds = [.. targets.Values.Select(x => x.NodeId)];
+        var states = await db.ProbeNodeStates.Where(x => x.ProbeId == probe.Id && EF.Parameter(nodeIds).Contains(x.NodeId))
+            .ToDictionaryAsync(x => x.NodeId, cancellationToken);
         int discarded = 0;
         foreach (var report in reports)
         {

@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using ShadowsocksUriGenerator.Storage;
+using System.Data.Common;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -91,6 +93,58 @@ public sealed class ProbeConnectivityDatabaseTests
         await Assert.That(all!.All(x => x.Probes.Single() is { LastObservedAt: null, TcpOutcome: null, UdpOutcome: null })).IsTrue();
         await Assert.That((await fixture.Connectivity.GetAllAsync(["beta", "beta"]))!.Single().Node).IsEqualTo("d-no-credential");
         await Assert.That(await fixture.Connectivity.GetAllAsync(["alpha", "missing"])).IsNull();
+    }
+
+    [Test]
+    public async Task HistoryNeverSwitchesToAnotherNodeThatReusesTheRowId()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var fixture = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
+            await fixture.Store.ReadAsync(db => db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = WAL"));
+            await fixture.AddGroupAsync("private");
+            await fixture.AddGroupAsync("public", isPublic: true);
+            var node = await fixture.AddNodeAsync("visible", group: "public");
+            int nodeId = (await fixture.Store.FindNodeAsync("public", "visible"))!.Id;
+            var (_, hash) = await fixture.AddProbeAsync();
+            await fixture.ProbeAsync(hash, ProbeOutcome.Success, ProbeOutcome.Success);
+            // Between the visibility check and the query for results, replace the node by one that Bob cannot see.
+            var replace = new BeforeCommand("\"ProbeResults\"", async () =>
+            {
+                await fixture.Nodes.RemoveAsync("public", ["visible"]);
+                await fixture.AddNodeAsync("hidden", group: "private");
+                await Assert.That((await fixture.Store.FindNodeAsync("private", "hidden"))!.Id).IsEqualTo(nodeId);
+                await fixture.ProbeAsync(hash, ProbeOutcome.ConnectFailed, ProbeOutcome.ConnectFailed);
+            });
+            var connectivity = new ProbeConnectivityDatabase(new DbContextOptionsBuilder<StorageContext>(fixture.Store.Options).AddInterceptors(replace).Options);
+
+            var history = await connectivity.GetHistoryAsync(ProbeFixture.BobId, node, TrafficRange.All, null, null, 10);
+
+            await Assert.That(replace.Ran).IsTrue();
+            await Assert.That(history!.Results.Single().TcpOutcome).IsEqualTo(ProbeOutcome.Success);
+            await Assert.That(await connectivity.GetHistoryAsync(ProbeFixture.BobId, node, TrafficRange.All, null, null, 10)).IsNull();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    private sealed class BeforeCommand(string text, Func<Task> action) : DbCommandInterceptor
+    {
+        public bool Ran { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!Ran && command.CommandText.Contains(text, StringComparison.Ordinal))
+            {
+                Ran = true;
+                await action();
+            }
+            return result;
+        }
     }
 
     [Test]

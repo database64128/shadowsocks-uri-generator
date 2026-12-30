@@ -155,10 +155,15 @@ public sealed class ProbeApiIntegrationTests
             Entry(0, timeout, "\"endpointVersion\":-1"),
             Entry(0, timeout, "\"unknown\":0"),
             Entry(0, timeout).Replace(fingerprint, ""),
+            Entry(0, timeout).Replace(fingerprint, fingerprint[1..]),
+            Entry(0, timeout).Replace(fingerprint, fingerprint + "0"),
+            Entry(0, timeout).Replace(fingerprint, fingerprint.ToUpperInvariant()),
+            Entry(0, timeout).Replace(fingerprint, "g" + fingerprint[1..]),
+            Entry(0, timeout).Replace(targets[0].GetProperty("nodeId").GetString()!, Guid.Empty.ToString()),
             Entry(0, timeout).Replace($"\"{fingerprint}\"", "null"),
             Entry(0, timeout) + "," + Entry(0, timeout),
             Entry(0, timeout).Replace("\"nodeId\"", "\"id\""),
-            string.Join(',', Enumerable.Range(0, 10_001).Select(_ => $$"""{"nodeId":"{{Guid.NewGuid()}}","endpointVersion":0,"credentialHash":"a",{{timeout}}}""")),
+            string.Join(',', Enumerable.Range(0, 10_001).Select(_ => $$"""{"nodeId":"{{Guid.NewGuid()}}","endpointVersion":0,"credentialHash":"{{fingerprint}}",{{timeout}}}""")),
             Entry(0, timeout, $"\"padding\":\"{new string('a', 4 * 1024 * 1024)}\",\"endpointVersion\":0"),
         })
             await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, $$"""{"results":[{{entries}}]}""", null)).Status).IsEqualTo(HttpStatusCode.BadRequest);
@@ -167,6 +172,27 @@ public sealed class ProbeApiIntegrationTests
         string valid = $$"""{"results":[{{Entry(0, "\"tcpOutcome\":0,\"tcpLatencyMs\":0,\"udpOutcome\":0,\"udpLatencyMs\":12")}},{{Entry(1, timeout, "\"endpointVersion\":7")}}]}""";
         await Assert.That((await context.SendAsync(HttpMethod.Put, $"/probe/v1/runs/{Guid.NewGuid()}/results", token, valid, null)).Status).IsEqualTo(HttpStatusCode.NotFound);
         await Assert.That((await context.SendAsync(HttpMethod.Put, results, context.Alice, valid, null)).Status).IsEqualTo(HttpStatusCode.Unauthorized);
+
+
+        // Clients that send an oversized body right away may lose the connection before they read the response.
+        foreach (bool chunked in new[] { false, true })
+        {
+            string oversized = $$"""{"results":[{{Entry(0, timeout)}}],"padding":"{{new string('a', 4 * 1024 * 1024)}}"}""";
+            using var request = new HttpRequestMessage(HttpMethod.Put, results) { Content = new StringContent(oversized, Encoding.UTF8, "application/json") };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.ExpectContinue = false;
+            request.Headers.TransferEncodingChunked = chunked;
+            try
+            {
+                using var response = await context.Server.Client.SendAsync(request);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            }
+            catch (HttpRequestException)
+            {
+            }
+            await Assert.That(await context.Store.ReadAsync(db => db.ProbeRuns.Select(x => x.CompletedAt).SingleAsync())).IsNull();
+            await Assert.That(await context.Store.ReadAsync(async db => await db.ProbeResults.CountAsync() + await db.ProbeNodeStates.CountAsync())).IsEqualTo(0);
+        }
 
         // A newer run replaces the pending one for good, even if the newer run is deleted later.
         async Task<string> StartNewerRunAsync()
@@ -209,7 +235,7 @@ public sealed class ProbeApiIntegrationTests
         await Assert.That((await context.ManageAsync(HttpMethod.Get, $"/manage/v1/nodes/{hidden}/connectivity", context.Bob)).Status).IsEqualTo(HttpStatusCode.NotFound);
         await Assert.That((await context.ManageAsync(HttpMethod.Get, "/manage/v1/connectivity", token)).Status).IsEqualTo(HttpStatusCode.Unauthorized);
 
-        // Without a range, history only covers the last 24 hours.
+        // Without a range, history only covers the last 24 hours, and no runs from before the clock was set back.
         var history = $"/manage/v1/nodes/{hidden}/connectivity";
         await context.Store.WriteAsync(async db =>
         {
@@ -217,6 +243,10 @@ public sealed class ProbeApiIntegrationTests
             db.ProbeRuns.Add(new ProbeRunRecord { Id = 1000, RunUuid = Guid.CreateVersion7(), ProbeId = 1, StartedAt = old, CompletedAt = old, IPv4 = true });
             await db.SaveChangesAsync();
             db.ProbeResults.Add(new ProbeResultRecord { RunId = 1000, NodeId = 1, TcpOutcome = ProbeOutcome.ConnectFailed, UdpOutcome = ProbeOutcome.Timeout });
+            var future = DateTimeOffset.UtcNow.AddHours(1);
+            db.ProbeRuns.Add(new ProbeRunRecord { Id = 999, RunUuid = Guid.CreateVersion7(), ProbeId = 1, StartedAt = future, CompletedAt = future, IPv4 = true });
+            await db.SaveChangesAsync();
+            db.ProbeResults.Add(new ProbeResultRecord { RunId = 999, NodeId = 1, TcpOutcome = ProbeOutcome.ConnectFailed, UdpOutcome = ProbeOutcome.Timeout });
         });
         var recent = await context.ManageAsync(HttpMethod.Get, history, context.Alice);
         await Assert.That(recent.Json.GetProperty("results").GetArrayLength()).IsEqualTo(1);
@@ -229,7 +259,11 @@ public sealed class ProbeApiIntegrationTests
         await Assert.That(secondPage.Json.GetProperty("results")[0].GetProperty("tcpOutcome").GetInt32()).IsEqualTo(0);
         foreach (string query in new[] { "limit=0", "limit=1001", "from=yesterday", "from=2026-01-02&to=2026-01-01", "beforeRunId=x" })
             await Assert.That((await context.ManageAsync(HttpMethod.Get, $"{history}?{query}", context.Alice)).Status).IsEqualTo(HttpStatusCode.BadRequest);
-        await Assert.That((await context.ManageAsync(HttpMethod.Get, history + "?to=0001-01-01T00:00:00Z", context.Alice)).Json.GetProperty("results").GetArrayLength()).IsEqualTo(0);
+        foreach (string query in new[] { "to=0001-01-01T00:00:00Z", "to=0001-01-01T23:30:00-02:00", "to=0001-01-02T01:00:00%2B14:00", "from=9999-12-31T23:59:59%2B14:00" })
+        {
+            var extreme = await context.ManageAsync(HttpMethod.Get, $"{history}?{query}", context.Alice);
+            await Assert.That((extreme.Status, extreme.Json.GetProperty("results").GetArrayLength())).IsEqualTo((HttpStatusCode.OK, 0));
+        }
 
         string logs = await context.Server.StopAsync();
         await Assert.That(logs).Contains("Discarded 1 outdated or ineligible result(s) from probe ID 1.");

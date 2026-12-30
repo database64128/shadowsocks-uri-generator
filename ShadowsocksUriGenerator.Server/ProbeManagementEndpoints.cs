@@ -24,38 +24,38 @@ internal sealed class ProbeManagementEndpoints(
 
     public async Task<IResult> CreateProbe(HttpContext context, CreateProbeRequest request)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateForChangeAsync(context) is not { } actor)
             return Results.Unauthorized();
         var (token, hash) = ManagementToken.Generate();
-        var (status, id) = await probes.CreateAsync(user.Id, request.Name,
+        var (status, id) = await probes.CreateAsync(actor, request.Name,
             request.DownConsecutiveFailures ?? ProbeRecord.DefaultDownConsecutiveFailures, hash, options.MaxProbesPerUser, context.RequestAborted);
         return ToResult(status, () => Results.Created($"/manage/v1/probes/{id}", new CreatedProbeView(id!.Value, token)));
     }
 
     public async Task<IResult> UpdateProbe(HttpContext context, int probeId, UpdateProbeRequest request)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateForChangeAsync(context) is not { } actor)
             return Results.Unauthorized();
         if (request is { Name: null, DownConsecutiveFailures: null })
             return Results.BadRequest("Specify a name or a number of consecutive failures.");
-        var status = await probes.UpdateAsync(user.Id, probeId, request.Name, request.DownConsecutiveFailures, context.RequestAborted);
+        var status = await probes.UpdateAsync(actor, probeId, request.Name, request.DownConsecutiveFailures, context.RequestAborted);
         return ToResult(status, Results.NoContent);
     }
 
     public async Task<IResult> RotateToken(HttpContext context, int probeId)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateForChangeAsync(context) is not { } actor)
             return Results.Unauthorized();
         var (token, hash) = ManagementToken.Generate();
-        var status = await probes.RotateTokenAsync(user.Id, probeId, hash, context.RequestAborted);
+        var status = await probes.RotateTokenAsync(actor, probeId, hash, context.RequestAborted);
         return ToResult(status, () => Results.Ok(new ProbeTokenView(token)));
     }
 
     public async Task<IResult> DeleteProbe(HttpContext context, int probeId)
     {
-        if (await credentials.AuthenticateAsync(context, users) is not { } user)
+        if (await AuthenticateForChangeAsync(context) is not { } actor)
             return Results.Unauthorized();
-        return ToResult(await probes.DeleteAsync(user.Id, probeId, context.RequestAborted), Results.NoContent);
+        return ToResult(await probes.DeleteAsync(actor, probeId, context.RequestAborted), Results.NoContent);
     }
 
     public async Task<IResult> GetConnectivity(HttpContext context, int? groupId)
@@ -83,13 +83,8 @@ internal sealed class ProbeManagementEndpoints(
             return Results.BadRequest("Invalid time range. Use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss; the end instant is exclusive.");
         if (limit is < 1 or > MaxHistoryLimit)
             return Results.BadRequest($"The limit must be between 1 and {MaxHistoryLimit}.");
-        if (range.From is null)
-        {
-            var end = range.ToExclusive ?? DateTimeOffset.UtcNow;
-            range = range with { From = end.UtcTicks > TimeSpan.TicksPerDay ? end.AddDays(-1) : DateTimeOffset.MinValue };
-        }
 
-        var history = await connectivity.GetHistoryAsync(user.Id, nodeId, range, probeId, beforeRunId, limit ?? DefaultHistoryLimit, context.RequestAborted);
+        var history = await connectivity.GetHistoryAsync(user.Id, nodeId, FillHistoryRange(range, DateTimeOffset.UtcNow), probeId, beforeRunId, limit ?? DefaultHistoryLimit, context.RequestAborted);
         if (history is null)
             return Results.NotFound();
         return Results.Ok(new NodeConnectivityHistoryView(history.NodeId, history.Node, history.GroupId, history.Group,
@@ -98,13 +93,25 @@ internal sealed class ProbeManagementEndpoints(
             history.NextBeforeRunId));
     }
 
+    /// <summary>Ends an open range after the current second, which may still get results, and starts it 24 hours before its end.</summary>
+    internal static TrafficRange FillHistoryRange(TrafficRange range, DateTimeOffset now)
+    {
+        // An offset can keep a valid instant from being moved by a day, so calculate in UTC.
+        var end = range.ToExclusive?.ToUniversalTime() ?? DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds() + 1);
+        var start = range.From?.ToUniversalTime() ?? (end.Ticks > TimeSpan.TicksPerDay ? end.AddDays(-1) : DateTimeOffset.MinValue);
+        return new(start, end);
+    }
+
+    private async Task<ManagementActor?> AuthenticateForChangeAsync(HttpContext context) =>
+        await credentials.AuthenticateAsync(context, users) is { } user ? new(user.Id, credentials.GetTokenHash(context)!) : null;
+
     private IResult ToResult(ProbeMutationStatus status, Func<IResult> success) => status switch
     {
         ProbeMutationStatus.Success => success(),
         ProbeMutationStatus.InvalidName => Results.BadRequest("Invalid probe name."),
         ProbeMutationStatus.InvalidThreshold => Results.BadRequest(
             $"The number of consecutive failures must be between 1 and {ProbeRecord.MaxDownConsecutiveFailures}."),
-        ProbeMutationStatus.UserNotFound => Results.Unauthorized(),
+        ProbeMutationStatus.Unauthorized or ProbeMutationStatus.UserNotFound => Results.Unauthorized(),
         ProbeMutationStatus.ProbeNotFound => Results.NotFound(),
         ProbeMutationStatus.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
         ProbeMutationStatus.DuplicateName => Results.Conflict("A probe with that name already exists."),

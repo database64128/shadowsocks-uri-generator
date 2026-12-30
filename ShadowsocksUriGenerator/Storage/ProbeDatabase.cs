@@ -16,6 +16,9 @@ public enum ProbeMutationStatus
     /// <summary>The number of consecutive failures is out of range.</summary>
     InvalidThreshold,
 
+    /// <summary>The management token is no longer valid for the user.</summary>
+    Unauthorized,
+
     /// <summary>The probe owner does not exist.</summary>
     UserNotFound,
 
@@ -42,6 +45,12 @@ public sealed record ProbeInfo(
     DateTimeOffset? LastRunStartedAt,
     DateTimeOffset? LastRunCompletedAt);
 
+/// <summary>
+/// Identifies the user behind a management request. Changes check the token again in their own transaction, because SQLite can
+/// give the ID of a user who was deleted after authentication to a new user.
+/// </summary>
+public sealed record ManagementActor(int UserId, string TokenHash);
+
 /// <summary>Identifies the probe and owner that a probe token belongs to.</summary>
 public sealed record ProbeIdentity(int Id, string Name, int OwnerUserId, string Owner);
 
@@ -62,8 +71,7 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
                           {
                               Probe = probe,
                               Owner = owner.Name,
-                              LastRun = db.ProbeRuns.Where(x => x.ProbeId == probe.Id)
-                                  .OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).FirstOrDefault(),
+                              LastRun = db.ProbeRuns.Where(x => x.ProbeId == probe.Id).OrderByDescending(x => x.Id).FirstOrDefault(),
                           })
             .ToArrayAsync(cancellationToken);
         return [.. rows.Select(x => new ProbeInfo(x.Probe.Id, x.Probe.Name, x.Owner, x.Probe.DownConsecutiveFailures,
@@ -83,18 +91,18 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
 
     /// <summary>Creates a probe for a user who may own at most <paramref name="maxProbesPerUser"/> probes.</summary>
     public Task<(ProbeMutationStatus Status, int? ProbeId)> CreateAsync(
-        int ownerUserId, string? name, int threshold, string tokenHash, int maxProbesPerUser, CancellationToken cancellationToken = default) =>
-        CreateAsync(x => x.Id == ownerUserId, name, threshold, tokenHash, maxProbesPerUser, cancellationToken);
+        ManagementActor actor, string? name, int threshold, string tokenHash, int maxProbesPerUser, CancellationToken cancellationToken = default) =>
+        CreateAsync(actor, x => x.Id == actor.UserId, name, threshold, tokenHash, maxProbesPerUser, cancellationToken);
 
     /// <summary>Creates a probe for the named user on behalf of the administrator.</summary>
     public Task<(ProbeMutationStatus Status, int? ProbeId)> CreateAsync(
         string owner, string name, int threshold, string tokenHash, CancellationToken cancellationToken = default) =>
-        CreateAsync(x => x.Name == owner, name, threshold, tokenHash, int.MaxValue, cancellationToken);
+        CreateAsync(null, x => x.Name == owner, name, threshold, tokenHash, int.MaxValue, cancellationToken);
 
     /// <summary>Changes the name and failure threshold of a user's probe. Null keeps the current value.</summary>
     public Task<ProbeMutationStatus> UpdateAsync(
-        int userId, int probeId, string? newName, int? threshold, CancellationToken cancellationToken = default) =>
-        MutateAsync(x => x.Id == probeId, userId, (db, probe) => ApplyAsync(db, probe, newName, threshold, cancellationToken), cancellationToken);
+        ManagementActor actor, int probeId, string? newName, int? threshold, CancellationToken cancellationToken = default) =>
+        MutateAsync(actor, x => x.Id == probeId, (db, probe) => ApplyAsync(db, probe, newName, threshold, cancellationToken), cancellationToken);
 
     /// <summary>
     /// Edits a probe on behalf of the administrator. Null keeps the current value. A new owner's credentials differ, so a
@@ -104,7 +112,7 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
         string name, string? newName, int? threshold, string? newOwner, string tokenHash, CancellationToken cancellationToken = default)
     {
         bool transferred = false;
-        var status = await MutateAsync(x => x.Name == name, null, async (db, probe) =>
+        var status = await MutateAsync(null, x => x.Name == name, async (db, probe) =>
         {
             if (newOwner is not null)
             {
@@ -126,26 +134,30 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
     }
 
     /// <summary>Replaces the token of a user's probe. The old token stops working immediately.</summary>
-    public Task<ProbeMutationStatus> RotateTokenAsync(int userId, int probeId, string tokenHash, CancellationToken cancellationToken = default) =>
-        RotateTokenAsync(x => x.Id == probeId, userId, tokenHash, cancellationToken);
+    public Task<ProbeMutationStatus> RotateTokenAsync(ManagementActor actor, int probeId, string tokenHash, CancellationToken cancellationToken = default) =>
+        RotateTokenAsync(actor, x => x.Id == probeId, tokenHash, cancellationToken);
 
     /// <summary>Replaces the token of the named probe on behalf of the administrator.</summary>
     public Task<ProbeMutationStatus> RotateTokenAsync(string name, string tokenHash, CancellationToken cancellationToken = default) =>
-        RotateTokenAsync(x => x.Name == name, null, tokenHash, cancellationToken);
+        RotateTokenAsync(null, x => x.Name == name, tokenHash, cancellationToken);
 
     /// <summary>Deletes a user's probe with its runs, results, and node states.</summary>
-    public Task<ProbeMutationStatus> DeleteAsync(int userId, int probeId, CancellationToken cancellationToken = default) =>
-        DeleteAsync(x => x.Id == probeId, userId, cancellationToken);
+    public Task<ProbeMutationStatus> DeleteAsync(ManagementActor actor, int probeId, CancellationToken cancellationToken = default) =>
+        DeleteAsync(actor, x => x.Id == probeId, cancellationToken);
 
     /// <summary>Deletes the named probe on behalf of the administrator.</summary>
     public Task<ProbeMutationStatus> DeleteAsync(string name, CancellationToken cancellationToken = default) =>
-        DeleteAsync(x => x.Name == name, null, cancellationToken);
+        DeleteAsync(null, x => x.Name == name, cancellationToken);
 
+    // The administrator has no actor and may change every probe.
     private async Task<(ProbeMutationStatus Status, int? ProbeId)> CreateAsync(
-        Expression<Func<UserRecord, bool>> ownerFilter, string? name, int threshold, string tokenHash, int maxProbesPerUser, CancellationToken cancellationToken)
+        ManagementActor? actor, Expression<Func<UserRecord, bool>> ownerFilter, string? name, int threshold, string tokenHash, int maxProbesPerUser,
+        CancellationToken cancellationToken)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await IsAuthorizedAsync(db, actor, cancellationToken))
+            return (ProbeMutationStatus.Unauthorized, null);
         var owner = await db.Users.AsNoTracking().SingleOrDefaultAsync(ownerFilter, cancellationToken);
         if (owner is null)
             return (ProbeMutationStatus.UserNotFound, null);
@@ -162,29 +174,32 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
     }
 
     private Task<ProbeMutationStatus> RotateTokenAsync(
-        Expression<Func<ProbeRecord, bool>> filter, int? userId, string tokenHash, CancellationToken cancellationToken) =>
-        MutateAsync(filter, userId, (_, probe) =>
+        ManagementActor? actor, Expression<Func<ProbeRecord, bool>> filter, string tokenHash, CancellationToken cancellationToken) =>
+        MutateAsync(actor, filter, (_, probe) =>
         {
             probe.TokenHash = tokenHash;
             return Task.FromResult(ProbeMutationStatus.Success);
         }, cancellationToken);
 
-    private Task<ProbeMutationStatus> DeleteAsync(Expression<Func<ProbeRecord, bool>> filter, int? userId, CancellationToken cancellationToken) =>
-        MutateAsync(filter, userId, (db, probe) =>
+    private Task<ProbeMutationStatus> DeleteAsync(ManagementActor? actor, Expression<Func<ProbeRecord, bool>> filter, CancellationToken cancellationToken) =>
+        MutateAsync(actor, filter, (db, probe) =>
         {
             db.Probes.Remove(probe);
             return Task.FromResult(ProbeMutationStatus.Success);
         }, cancellationToken);
 
     private async Task<ProbeMutationStatus> MutateAsync(
-        Expression<Func<ProbeRecord, bool>> filter, int? userId, Func<StorageContext, ProbeRecord, Task<ProbeMutationStatus>> mutate, CancellationToken cancellationToken)
+        ManagementActor? actor, Expression<Func<ProbeRecord, bool>> filter, Func<StorageContext, ProbeRecord, Task<ProbeMutationStatus>> mutate,
+        CancellationToken cancellationToken)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await IsAuthorizedAsync(db, actor, cancellationToken))
+            return ProbeMutationStatus.Unauthorized;
         var probe = await db.Probes.SingleOrDefaultAsync(filter, cancellationToken);
         if (probe is null)
             return ProbeMutationStatus.ProbeNotFound;
-        if (userId is not null && probe.OwnerUserId != userId)
+        if (actor is not null && probe.OwnerUserId != actor.UserId)
             return ProbeMutationStatus.Forbidden;
         var status = await mutate(db, probe);
         if (status != ProbeMutationStatus.Success)
@@ -193,6 +208,9 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
         await transaction.CommitAsync(cancellationToken);
         return status;
     }
+
+    private static async Task<bool> IsAuthorizedAsync(StorageContext db, ManagementActor? actor, CancellationToken cancellationToken) =>
+        actor is null || await db.ManagementTokens.AnyAsync(x => x.Hash == actor.TokenHash && x.UserId == actor.UserId, cancellationToken);
 
     private static async Task<ProbeMutationStatus> ApplyAsync(
         StorageContext db, ProbeRecord probe, string? name, int? threshold, CancellationToken cancellationToken)

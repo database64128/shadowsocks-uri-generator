@@ -10,7 +10,6 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
 {
     private const int MaxRunRequestBytes = 4 * 1024;
     private const int MaxResultsRequestBytes = 4 * 1024 * 1024;
-    private const int MaxResults = 10_000;
 
     public async Task<IResult> StartRun(HttpContext context)
     {
@@ -30,6 +29,8 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
                 return Results.Unauthorized();
             case ProbeRunStatus.NameMismatch:
                 return Results.Conflict("The probe name does not match the token. If the probe was renamed on the server, update the probe's configuration.");
+            case ProbeRunStatus.TooManyTargets:
+                return Results.Conflict($"The probe can test more than {ProbeRunDatabase.MaxTargetsPerRun} nodes, which is the limit for one run.");
             case ProbeRunStatus.RateLimited:
                 context.Response.Headers.RetryAfter = Math.Ceiling(run.RetryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                 return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -42,7 +43,7 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
     {
         if (await credentials.AuthenticateAsync(context) is not var (probe, tokenHash))
             return Results.Unauthorized();
-        if (await ReadBodyAsync<ProbeResultsRequest>(context, MaxResultsRequestBytes) is not { Results: { Count: <= MaxResults } results }
+        if (await ReadBodyAsync<ProbeResultsRequest>(context, MaxResultsRequestBytes) is not { Results: { Count: <= ProbeRunDatabase.MaxTargetsPerRun } results }
             || !results.All(IsValid) || results.DistinctBy(x => x!.NodeId).Count() != results.Count)
             return Results.BadRequest("Each node needs exactly one entry with valid outcomes, and a latency exactly for each success.");
 
@@ -77,7 +78,8 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
     }
 
     private static bool IsValid(ProbeResultRequest? result) =>
-        result is { EndpointVersion: >= 0, CredentialHash.Length: > 0 }
+        result is { EndpointVersion: >= 0, CredentialHash: { Length: 64 } hash }
+        && result.NodeId != Guid.Empty && hash.All(char.IsAsciiHexDigitLower)
         && IsValid(result.TcpOutcome, result.TcpLatencyMs) && IsValid(result.UdpOutcome, result.UdpLatencyMs);
 
     private static bool IsValid(ProbeOutcome outcome, int? latencyMs) =>
