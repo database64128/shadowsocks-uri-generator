@@ -496,14 +496,8 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
 
     private async Task<(OwnedUser? User, IResult? Failure)> AuthenticateAsync(HttpContext context)
     {
-        var hash = credentials.GetTokenHash(context);
-        if (hash is null)
-            return (null, Results.Unauthorized());
-        var user = await _database.ResolveBearerAsync(hash, context.RequestAborted);
-        if (user is null)
-            return (null, Results.Unauthorized());
-        RequestLogContext.SetActor(context, user.Id, user.Name);
-        return (user, null);
+        var user = await credentials.AuthenticateAsync(context, _database);
+        return (user, user is null ? Results.Unauthorized() : null);
     }
 
     private void LogMutation(HttpContext context, OwnedUser? user, string result)

@@ -159,7 +159,7 @@ public class ServerSecurityAndEdgeCaseTests
         await Assert.That(context.Request.Host.Value).IsEqualTo("api.example");
         await Assert.That(context.Request.PathBase.Value).IsEqualTo("/nested/demo");
         await Assert.That(context.Connection.RemoteIpAddress).IsEqualTo(IPAddress.Parse(expectedIp));
-        await Assert.That(context.Features.Get<OriginalTransport>()).IsEqualTo(new OriginalTransport(false, peer));
+        await Assert.That(context.Features.Get<OriginalTransport>()).IsEqualTo(new OriginalTransport(false, IPAddress.Parse("192.0.2.10"), HasForwardingHeaders: true));
     }
 
     [Test]

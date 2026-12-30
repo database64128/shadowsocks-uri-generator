@@ -7,7 +7,14 @@ using System.Net.Sockets;
 
 namespace ShadowsocksUriGenerator.Server;
 
-internal sealed record OriginalTransport(bool IsHttps, IPAddress? RemoteAddress, bool IsUnixDomainSocket = false);
+/// <summary>Describes the socket peer before forwarded headers are applied. An IPv4-mapped IPv6 address is stored as IPv4.</summary>
+internal sealed record OriginalTransport(
+    bool IsHttps, IPAddress? RemoteAddress, bool IsUnixDomainSocket = false, bool HasForwardingHeaders = false)
+{
+    public IPAddress? RemoteAddress { get; } = RemoteAddress is null ? null : Normalize(RemoteAddress);
+
+    public static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+}
 
 internal sealed class ManagementCredentials
 {
@@ -21,7 +28,7 @@ internal sealed class ManagementCredentials
             if (string.Equals(proxy.Value, "unix", StringComparison.OrdinalIgnoreCase))
                 _trustUnixSockets = true;
             else if (IPAddress.TryParse(proxy.Value, out var address))
-                _trustedProxies.Add(Normalize(address));
+                _trustedProxies.Add(OriginalTransport.Normalize(address));
             else
                 throw new InvalidOperationException("Management trusted proxies must be IP addresses or 'unix'.");
         }
@@ -35,7 +42,9 @@ internal sealed class ManagementCredentials
         {
             var peer = context.Connection.RemoteIpAddress;
             var isUnixSocket = peer is null && context.Features.Get<IConnectionEndPointFeature>()?.LocalEndPoint is UnixDomainSocketEndPoint;
-            context.Features.Set(new OriginalTransport(context.Request.IsHttps, peer, isUnixSocket));
+            var hasForwardingHeaders = context.Request.Headers.Keys.Any(name => name.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
+            context.Features.Set(new OriginalTransport(context.Request.IsHttps, peer, isUnixSocket, hasForwardingHeaders));
             return next(context);
         });
         if (TrustedProxies.Count == 0 && !_trustUnixSockets)
@@ -71,10 +80,11 @@ internal sealed class ManagementCredentials
         return transport is not null && (IsTrustedProxy(transport) ? context.Request.IsHttps : transport.IsHttps);
     }
 
-    public string? GetBearerToken(HttpContext context)
+    public string? GetBearerToken(HttpContext context) => IsSecure(context) ? ReadBearerToken(context) : null;
+
+    /// <summary>Reads a well-formed bearer token without checking the transport, which is up to the caller.</summary>
+    public static string? ReadBearerToken(HttpContext context)
     {
-        if (!IsSecure(context))
-            return null;
         var authorization = context.Request.Headers.Authorization;
         if (authorization.Count != 1 || authorization[0] is not string header || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             return null;
@@ -88,9 +98,16 @@ internal sealed class ManagementCredentials
         return token is null ? null : ManagementToken.HashBearer(token);
     }
 
-    private bool IsTrustedProxy(OriginalTransport transport) => transport.RemoteAddress is { } address
-        ? _trustedProxies.Contains(Normalize(address))
-        : transport.IsUnixDomainSocket && _trustUnixSockets;
+    /// <summary>Resolves the user that the request's management token belongs to and records them for request logging.</summary>
+    public async Task<OwnedUser?> AuthenticateAsync(HttpContext context, OwnedResourceDatabase database)
+    {
+        if (GetTokenHash(context) is not { } hash || await database.ResolveBearerAsync(hash, context.RequestAborted) is not { } user)
+            return null;
+        RequestLogContext.SetActor(context, user.Id, user.Name);
+        return user;
+    }
 
-    private static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+    private bool IsTrustedProxy(OriginalTransport transport) => transport.RemoteAddress is { } address
+        ? _trustedProxies.Contains(address)
+        : transport.IsUnixDomainSocket && _trustUnixSockets;
 }

@@ -30,6 +30,7 @@ StorageDatabase? sqliteStore = null;
 try
 {
     scheduledTasksOptions.Validate();
+    builder.AddProbing();
     managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
     if (enableBotWebhook)
@@ -184,6 +185,8 @@ app.MapPost("/registration/v1/users", registration.Register).WithTags("Registrat
     management.MapPatch("/nodes/{nodeId}", owned.RenameNode).WithSummary("Rename an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
     management.MapDelete("/nodes/{nodeId}", owned.DeleteNode).WithSummary("Delete an owned node").Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409).Produces(503);
 }
+
+app.MapProbing(managementCredentials);
 
 if (webhookAuthentication is not null)
 {

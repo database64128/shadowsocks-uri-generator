@@ -3,7 +3,7 @@ using Microsoft.OpenApi;
 
 namespace ShadowsocksUriGenerator.Server.Utils;
 
-/// <summary>Documents the management bearer scheme and applies it to owner-management operations.</summary>
+/// <summary>Documents the management and probe bearer schemes and applies each to its own operations.</summary>
 internal sealed class ManagementSecurityDocumentTransformer : IOpenApiDocumentTransformer
 {
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
@@ -22,13 +22,21 @@ internal sealed class ManagementSecurityDocumentTransformer : IOpenApiDocumentTr
             Scheme = "bearer",
             Description = "Owner-management token; distinct from the user ID and delivery links.",
         };
+        document.Components.SecuritySchemes["ProbeBearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            Description = "Probe token; not interchangeable with owner-management tokens.",
+        };
 
         foreach (var (path, item) in document.Paths)
         {
-            if (!path.StartsWith("/manage/v1/", StringComparison.Ordinal) || item.Operations is null)
+            string? scheme = path.StartsWith("/manage/v1/", StringComparison.Ordinal) ? "ManagementBearer"
+                : path.StartsWith("/probe/v1/", StringComparison.Ordinal) ? "ProbeBearer" : null;
+            if (scheme is null || item.Operations is null)
                 continue;
             foreach (var operation in item.Operations.Values)
-                operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("ManagementBearer", document)] = [] }];
+                operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(scheme, document)] = [] }];
         }
         return Task.CompletedTask;
     }
