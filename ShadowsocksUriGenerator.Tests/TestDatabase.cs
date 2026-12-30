@@ -49,7 +49,9 @@ internal static class TestDatabase
         );
         """;
 
-    public const string RecreateV14NodesSql = "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
+    public const string DropProbeTablesSql = "DROP TABLE ProbeResults; DROP TABLE ProbeNodeStates; DROP TABLE ProbeRuns; DROP TABLE Probes; ";
+
+    public const string RecreateV14NodesSql = DropProbeTablesSql + "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
 
     public static async Task<TResult> ReadAsync<TResult>(this StorageDatabase store, Func<StorageContext, Task<TResult>> read, CancellationToken _ = default)
     {

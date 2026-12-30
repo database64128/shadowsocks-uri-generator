@@ -107,6 +107,36 @@ public class JsonMigrationIntegrationTests
     }
 
     [Test]
+    public async Task ImportCreatesEmptyProbeTablesThatTheServerAccepts()
+    {
+        var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"Nodes":{"node":{"Host":"example.com","Port":8388,"Tags":["one","two"]}}}}}""");
+            var (exitCode, _) = await RunMigration(directory, Path.Combine(directory, "data.db"));
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using (var server = await ServerProcess.StartAsync(directory))
+            using (var response = await server.Client.GetAsync("/openapi/v1.json"))
+                await Assert.That(response.IsSuccessStatusCode).IsTrue();
+
+            using var store = await ApplicationDatabase.OpenAsync(directory);
+            await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+            await Assert.That(await store.ReadAsync(async db => await db.Probes.CountAsync() + await db.ProbeRuns.CountAsync()
+                + await db.ProbeResults.CountAsync() + await db.ProbeNodeStates.CountAsync())).IsEqualTo(0);
+            var node = await new NodeDatabase(store.Options).GetAsync("alpha", "node");
+            await Assert.That(node!.Host).IsEqualTo("example.com");
+            await Assert.That(node.Tags.SequenceEqual(["one", "two"])).IsTrue();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task OwnerReferenceErrorIdentifiesTheMigrationStageAndResource()
     {
         var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");

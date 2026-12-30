@@ -33,6 +33,14 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     public DbSet<BotAssociationRecord> BotAssociations => Set<BotAssociationRecord>();
     /// <summary>Gets the management API tokens table.</summary>
     public DbSet<ManagementTokenRecord> ManagementTokens => Set<ManagementTokenRecord>();
+    /// <summary>Gets the connectivity probes table.</summary>
+    public DbSet<ProbeRecord> Probes => Set<ProbeRecord>();
+    /// <summary>Gets the probe runs table.</summary>
+    public DbSet<ProbeRunRecord> ProbeRuns => Set<ProbeRunRecord>();
+    /// <summary>Gets the per-node probe results table.</summary>
+    public DbSet<ProbeResultRecord> ProbeResults => Set<ProbeResultRecord>();
+    /// <summary>Gets the latest per-node probe states table.</summary>
+    public DbSet<ProbeNodeStateRecord> ProbeNodeStates => Set<ProbeNodeStateRecord>();
 
     /// <summary>Configures model-wide value conventions for the storage context.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -121,7 +129,61 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<ManagementTokenRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ManagementTokenRecord>().HasIndex(x => x.Hash).IsUnique();
         modelBuilder.Entity<ManagementTokenRecord>().ToTable(t => t.HasCheckConstraint("CK_ManagementTokens_Hash", "length(Hash) = 64 AND Hash NOT GLOB '*[^0-9a-f]*'"));
+
+        modelBuilder.Entity<ProbeRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ProbeRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        // The matching sentinel makes EF Core write every other value, including an invalid 0.
+        modelBuilder.Entity<ProbeRecord>().Property(x => x.DownConsecutiveFailures)
+            .HasDefaultValue(ProbeRecord.DefaultDownConsecutiveFailures).HasSentinel(ProbeRecord.DefaultDownConsecutiveFailures);
+        modelBuilder.Entity<ProbeRecord>().HasIndex(x => x.Name).IsUnique();
+        modelBuilder.Entity<ProbeRecord>().HasIndex(x => x.TokenHash).IsUnique();
+        modelBuilder.Entity<ProbeRecord>().HasIndex(x => x.OwnerUserId);
+        modelBuilder.Entity<ProbeRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_Probes_TokenHash", "length(TokenHash) = 64 AND TokenHash NOT GLOB '*[^0-9a-f]*'");
+            t.HasCheckConstraint("CK_Probes_DownConsecutiveFailures", "DownConsecutiveFailures BETWEEN 1 AND 100");
+        });
+
+        modelBuilder.Entity<ProbeRunRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ProbeRunRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<ProbeRunRecord>().Property(x => x.RunUuid).HasConversion(x => x.ToString("D"), x => Guid.Parse(x));
+        modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.RunUuid).IsUnique();
+        modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => new { x.ProbeId, x.StartedAt });
+        modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.StartedAt);
+        modelBuilder.Entity<ProbeRunRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeRunRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_ProbeRuns_CompletedAt", "CompletedAt IS NULL OR CompletedAt >= StartedAt");
+            t.HasCheckConstraint("CK_ProbeRuns_AddressFamily", "IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)");
+        });
+
+        modelBuilder.Entity<ProbeResultRecord>().HasKey(x => new { x.RunId, x.NodeId });
+        modelBuilder.Entity<ProbeResultRecord>().HasIndex(x => new { x.NodeId, x.RunId });
+        modelBuilder.Entity<ProbeResultRecord>().HasOne<ProbeRunRecord>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeResultRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeResultRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_ProbeResults_Tcp", LatencyOnlyOnSuccess("TcpOutcome", "TcpLatencyMs"));
+            t.HasCheckConstraint("CK_ProbeResults_Udp", LatencyOnlyOnSuccess("UdpOutcome", "UdpLatencyMs"));
+        });
+
+        modelBuilder.Entity<ProbeNodeStateRecord>().HasKey(x => new { x.ProbeId, x.NodeId });
+        modelBuilder.Entity<ProbeNodeStateRecord>().HasIndex(x => x.NodeId);
+        modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProbeNodeStateRecord>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_ProbeNodeStates_NonNegative", "EndpointVersion >= 0 AND ConsecutiveFailures >= 0");
+            t.HasCheckConstraint("CK_ProbeNodeStates_CredentialHash", "length(CredentialHash) = 64 AND CredentialHash NOT GLOB '*[^0-9a-f]*'");
+            t.HasCheckConstraint("CK_ProbeNodeStates_LastTcp", LatencyOnlyOnSuccess("LastTcpOutcome", "LastTcpLatencyMs"));
+            t.HasCheckConstraint("CK_ProbeNodeStates_LastUdp", LatencyOnlyOnSuccess("LastUdpOutcome", "LastUdpLatencyMs"));
+        });
     }
+
+    // SQLite accepts a CHECK that evaluates to NULL, so test the nullable latency explicitly.
+    private static string LatencyOnlyOnSuccess(string outcome, string latency) =>
+        $"({outcome} = 0 AND {latency} IS NOT NULL AND {latency} >= 0) OR ({outcome} IN (1, 2, 3, 4, 5) AND {latency} IS NULL)";
 }
 
 /// <summary>Converts <see cref="DateTimeOffset"/> values to and from Unix epoch seconds for SQLite INTEGER storage.</summary>

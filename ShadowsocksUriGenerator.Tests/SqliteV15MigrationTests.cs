@@ -69,7 +69,7 @@ public sealed class SqliteV15MigrationTests
         await store.UpgradeAsync();
 
         await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(fresh)).IsTrue();
-        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(15);
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         await Assert.That(await store.GetRevisionAsync()).IsEqualTo(42L);
         await Assert.That(await ReadAsync(connection, "PRAGMA foreign_key_check")).IsEmpty();
         await Assert.That(await ReadAsync(connection, "SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'")).IsEmpty();
@@ -203,7 +203,7 @@ public sealed class SqliteV15MigrationTests
             await Assert.That(snapshots.All(x => x.SequenceEqual(snapshots[0]))).IsTrue();
             using var reopened = await ApplicationDatabase.OpenAsync(directory.FullName);
             await Assert.That(await reopened.ReadAsync(db => db.NodeValues.CountAsync())).IsEqualTo(5);
-            await Assert.That(await reopened.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(15);
+            await Assert.That(await reopened.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         }
         finally
         {

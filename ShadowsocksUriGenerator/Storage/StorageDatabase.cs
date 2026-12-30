@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 15;
+    public const int CurrentSchemaVersion = 16;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV15Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV16Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -160,6 +160,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 schemaVersion = 15;
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1", cancellationToken);
             }
+            if (schemaVersion == 15)
+            {
+                await UpgradeV15ToV16Async(db, cancellationToken);
+                schemaVersion = 16;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1", cancellationToken);
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -167,8 +173,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGroupServerIdsAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV15Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v15 layout.");
+            if (!await SchemaStructureMatchesV16Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v16 layout.");
             if (!migrateNodes)
                 await NormalizeNodeUuidsAsync(db, cancellationToken);
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
@@ -654,19 +660,95 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
 
         await NormalizeNodeUuidsAsync(db, cancellationToken);
         await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX "IX_Nodes_Uuid" ON "Nodes" ("Uuid");""", cancellationToken);
-        foreach (string table in new[] { "Nodes", "NodeValues" })
+        await CheckForeignKeysAsync(db, 15, ["Nodes", "NodeValues"], cancellationToken);
+    }
+
+    private static async Task UpgradeV15ToV16Async(StorageContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE "Probes" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_Probes" PRIMARY KEY,
+                "OwnerUserId" INTEGER NOT NULL,
+                "Name" TEXT NOT NULL,
+                "TokenHash" TEXT NOT NULL,
+                "DownConsecutiveFailures" INTEGER NOT NULL DEFAULT 3,
+                "CreatedAt" INTEGER NOT NULL,
+                CONSTRAINT "CK_Probes_DownConsecutiveFailures" CHECK (DownConsecutiveFailures BETWEEN 1 AND 100),
+                CONSTRAINT "CK_Probes_TokenHash" CHECK (length(TokenHash) = 64 AND TokenHash NOT GLOB '*[^0-9a-f]*'),
+                CONSTRAINT "FK_Probes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+            );
+            CREATE TABLE "ProbeRuns" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_ProbeRuns" PRIMARY KEY,
+                "RunUuid" TEXT NOT NULL,
+                "ProbeId" INTEGER NOT NULL,
+                "StartedAt" INTEGER NOT NULL,
+                "CompletedAt" INTEGER NULL,
+                "IPv4" INTEGER NOT NULL,
+                "IPv6" INTEGER NOT NULL,
+                CONSTRAINT "CK_ProbeRuns_AddressFamily" CHECK (IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)),
+                CONSTRAINT "CK_ProbeRuns_CompletedAt" CHECK (CompletedAt IS NULL OR CompletedAt >= StartedAt),
+                CONSTRAINT "FK_ProbeRuns_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE CASCADE
+            );
+            CREATE TABLE "ProbeNodeStates" (
+                "ProbeId" INTEGER NOT NULL,
+                "NodeId" INTEGER NOT NULL,
+                "EndpointVersion" INTEGER NOT NULL,
+                "CredentialHash" TEXT NOT NULL,
+                "ConsecutiveFailures" INTEGER NOT NULL,
+                "LastObservedAt" INTEGER NOT NULL,
+                "LastSuccessAt" INTEGER NULL,
+                "LastTcpOutcome" INTEGER NOT NULL,
+                "LastTcpLatencyMs" INTEGER NULL,
+                "LastUdpOutcome" INTEGER NOT NULL,
+                "LastUdpLatencyMs" INTEGER NULL,
+                CONSTRAINT "PK_ProbeNodeStates" PRIMARY KEY ("ProbeId", "NodeId"),
+                CONSTRAINT "CK_ProbeNodeStates_CredentialHash" CHECK (length(CredentialHash) = 64 AND CredentialHash NOT GLOB '*[^0-9a-f]*'),
+                CONSTRAINT "CK_ProbeNodeStates_LastTcp" CHECK ((LastTcpOutcome = 0 AND LastTcpLatencyMs IS NOT NULL AND LastTcpLatencyMs >= 0) OR (LastTcpOutcome IN (1, 2, 3, 4, 5) AND LastTcpLatencyMs IS NULL)),
+                CONSTRAINT "CK_ProbeNodeStates_LastUdp" CHECK ((LastUdpOutcome = 0 AND LastUdpLatencyMs IS NOT NULL AND LastUdpLatencyMs >= 0) OR (LastUdpOutcome IN (1, 2, 3, 4, 5) AND LastUdpLatencyMs IS NULL)),
+                CONSTRAINT "CK_ProbeNodeStates_NonNegative" CHECK (EndpointVersion >= 0 AND ConsecutiveFailures >= 0),
+                CONSTRAINT "FK_ProbeNodeStates_Nodes_NodeId" FOREIGN KEY ("NodeId") REFERENCES "Nodes" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_ProbeNodeStates_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE CASCADE
+            );
+            CREATE TABLE "ProbeResults" (
+                "RunId" INTEGER NOT NULL,
+                "NodeId" INTEGER NOT NULL,
+                "TcpOutcome" INTEGER NOT NULL,
+                "TcpLatencyMs" INTEGER NULL,
+                "UdpOutcome" INTEGER NOT NULL,
+                "UdpLatencyMs" INTEGER NULL,
+                CONSTRAINT "PK_ProbeResults" PRIMARY KEY ("RunId", "NodeId"),
+                CONSTRAINT "CK_ProbeResults_Tcp" CHECK ((TcpOutcome = 0 AND TcpLatencyMs IS NOT NULL AND TcpLatencyMs >= 0) OR (TcpOutcome IN (1, 2, 3, 4, 5) AND TcpLatencyMs IS NULL)),
+                CONSTRAINT "CK_ProbeResults_Udp" CHECK ((UdpOutcome = 0 AND UdpLatencyMs IS NOT NULL AND UdpLatencyMs >= 0) OR (UdpOutcome IN (1, 2, 3, 4, 5) AND UdpLatencyMs IS NULL)),
+                CONSTRAINT "FK_ProbeResults_Nodes_NodeId" FOREIGN KEY ("NodeId") REFERENCES "Nodes" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_ProbeResults_ProbeRuns_RunId" FOREIGN KEY ("RunId") REFERENCES "ProbeRuns" ("Id") ON DELETE CASCADE
+            );
+            CREATE UNIQUE INDEX "IX_Probes_Name" ON "Probes" ("Name");
+            CREATE UNIQUE INDEX "IX_Probes_TokenHash" ON "Probes" ("TokenHash");
+            CREATE INDEX "IX_Probes_OwnerUserId" ON "Probes" ("OwnerUserId");
+            CREATE UNIQUE INDEX "IX_ProbeRuns_RunUuid" ON "ProbeRuns" ("RunUuid");
+            CREATE INDEX "IX_ProbeRuns_ProbeId_StartedAt" ON "ProbeRuns" ("ProbeId", "StartedAt");
+            CREATE INDEX "IX_ProbeRuns_StartedAt" ON "ProbeRuns" ("StartedAt");
+            CREATE INDEX "IX_ProbeNodeStates_NodeId" ON "ProbeNodeStates" ("NodeId");
+            CREATE INDEX "IX_ProbeResults_NodeId_RunId" ON "ProbeResults" ("NodeId", "RunId");
+            """.ReplaceLineEndings(), cancellationToken);
+        await CheckForeignKeysAsync(db, 16, ["Probes", "ProbeRuns", "ProbeNodeStates", "ProbeResults"], cancellationToken);
+    }
+
+    private static async Task CheckForeignKeysAsync(StorageContext db, int version, string[] tables, CancellationToken cancellationToken)
+    {
+        foreach (string table in tables)
         {
             var violations = await ReadRowsAsync(db, $"PRAGMA foreign_key_check(\"{table}\")", reader => reader.GetString(0), cancellationToken);
             if (violations.Count != 0)
-                throw new InvalidDataException($"SQLite foreign key check failed during v15 migration on table \"{table}\".");
+                throw new InvalidDataException($"SQLite foreign key check failed during v{version} migration on table \"{table}\".");
         }
     }
 
-    private static async Task<bool> SchemaMatchesV15Async(StorageContext db, CancellationToken cancellationToken) =>
+    private static async Task<bool> SchemaMatchesV16Async(StorageContext db, CancellationToken cancellationToken) =>
         !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV15Async(db, cancellationToken);
+        && await SchemaStructureMatchesV16Async(db, cancellationToken);
 
-    private static async Task<bool> SchemaStructureMatchesV15Async(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> SchemaStructureMatchesV16Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -704,7 +786,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             || !membershipsSql[0].Contains("CK_Memberships_NonNegative", StringComparison.Ordinal)
             || !membershipsSql[0].Contains("CK_Memberships_RemoteUserName", StringComparison.Ordinal)
             || !await IndexMatchesAsync(db, "Memberships", "IX_Memberships_GroupId_RemoteUserName", true, ["GroupId", "RemoteUserName"], cancellationToken)
-            || !await NodeSchemaMatchesAsync(db, cancellationToken))
+            || !await NodeSchemaMatchesAsync(db, cancellationToken)
+            || !await ProbeSchemaMatchesAsync(db, cancellationToken))
             return false;
         var sampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
         if (!sampleCols.Any(x => string.Equals(x.Name, "CollectedAt", StringComparison.Ordinal))
@@ -728,43 +811,94 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         return bearerIndexes.Count != 0;
     }
 
-    private static async Task<bool> NodeSchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken)
-    {
-        static (string, string, bool, int) Column(DbDataReader reader) =>
-            (reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(5));
+    private static async Task<bool> NodeSchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken) =>
+        await TableMatchesAsync(db, "Nodes",
+            [
+                ("Id", "INTEGER", true, 1), ("GroupId", "INTEGER", true, 0), ("Name", "TEXT", true, 0),
+                ("Uuid", "TEXT", true, 0), ("Host", "TEXT", true, 0), ("Port", "INTEGER", true, 0),
+                ("Plugin", "TEXT", false, 0), ("PluginVersion", "TEXT", false, 0), ("PluginOpts", "TEXT", false, 0),
+                ("PluginArguments", "TEXT", false, 0), ("Deactivated", "INTEGER", true, 0),
+                ("OwnerUserId", "INTEGER", false, 0), ("EndpointVersion", "INTEGER", true, 0),
+            ],
+            [("Groups", "GroupId", "Id", "CASCADE"), ("Users", "OwnerUserId", "Id", "SET NULL")],
+            ["CK_Nodes_EndpointVersion"], cancellationToken)
+        && await TableMatchesAsync(db, "NodeValues",
+            [
+                ("NodeId", "INTEGER", true, 1), ("IsIdentityPsk", "INTEGER", true, 2),
+                ("Position", "INTEGER", true, 3), ("Value", "TEXT", true, 0),
+            ],
+            [("Nodes", "NodeId", "Id", "CASCADE")], [], cancellationToken)
+        && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_GroupId_Name", true, ["GroupId", "Name"], cancellationToken)
+        && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_Uuid", true, ["Uuid"], cancellationToken)
+        && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
+        && await IndexMatchesAsync(db, "NodeValues", "sqlite_autoindex_NodeValues_1", true, ["NodeId", "IsIdentityPsk", "Position"], cancellationToken);
 
-        var sql = await ReadRowsAsync(db, "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'Nodes'",
+    private static async Task<bool> ProbeSchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken) =>
+        await TableMatchesAsync(db, "Probes",
+            [
+                ("Id", "INTEGER", true, 1), ("OwnerUserId", "INTEGER", true, 0), ("Name", "TEXT", true, 0),
+                ("TokenHash", "TEXT", true, 0), ("DownConsecutiveFailures", "INTEGER", true, 0), ("CreatedAt", "INTEGER", true, 0),
+            ],
+            [("Users", "OwnerUserId", "Id", "CASCADE")],
+            ["CK_Probes_DownConsecutiveFailures", "CK_Probes_TokenHash"], cancellationToken)
+        && await TableMatchesAsync(db, "ProbeRuns",
+            [
+                ("Id", "INTEGER", true, 1), ("RunUuid", "TEXT", true, 0), ("ProbeId", "INTEGER", true, 0),
+                ("StartedAt", "INTEGER", true, 0), ("CompletedAt", "INTEGER", false, 0),
+                ("IPv4", "INTEGER", true, 0), ("IPv6", "INTEGER", true, 0),
+            ],
+            [("Probes", "ProbeId", "Id", "CASCADE")],
+            ["CK_ProbeRuns_AddressFamily", "CK_ProbeRuns_CompletedAt"], cancellationToken)
+        && await TableMatchesAsync(db, "ProbeNodeStates",
+            [
+                ("ProbeId", "INTEGER", true, 1), ("NodeId", "INTEGER", true, 2), ("EndpointVersion", "INTEGER", true, 0),
+                ("CredentialHash", "TEXT", true, 0), ("ConsecutiveFailures", "INTEGER", true, 0),
+                ("LastObservedAt", "INTEGER", true, 0), ("LastSuccessAt", "INTEGER", false, 0),
+                ("LastTcpOutcome", "INTEGER", true, 0), ("LastTcpLatencyMs", "INTEGER", false, 0),
+                ("LastUdpOutcome", "INTEGER", true, 0), ("LastUdpLatencyMs", "INTEGER", false, 0),
+            ],
+            [("Nodes", "NodeId", "Id", "CASCADE"), ("Probes", "ProbeId", "Id", "CASCADE")],
+            ["CK_ProbeNodeStates_CredentialHash", "CK_ProbeNodeStates_LastTcp", "CK_ProbeNodeStates_LastUdp", "CK_ProbeNodeStates_NonNegative"],
+            cancellationToken)
+        && await TableMatchesAsync(db, "ProbeResults",
+            [
+                ("RunId", "INTEGER", true, 1), ("NodeId", "INTEGER", true, 2),
+                ("TcpOutcome", "INTEGER", true, 0), ("TcpLatencyMs", "INTEGER", false, 0),
+                ("UdpOutcome", "INTEGER", true, 0), ("UdpLatencyMs", "INTEGER", false, 0),
+            ],
+            [("Nodes", "NodeId", "Id", "CASCADE"), ("ProbeRuns", "RunId", "Id", "CASCADE")],
+            ["CK_ProbeResults_Tcp", "CK_ProbeResults_Udp"], cancellationToken)
+        && await IndexMatchesAsync(db, "Probes", "IX_Probes_Name", true, ["Name"], cancellationToken)
+        && await IndexMatchesAsync(db, "Probes", "IX_Probes_TokenHash", true, ["TokenHash"], cancellationToken)
+        && await IndexMatchesAsync(db, "Probes", "IX_Probes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_RunUuid", true, ["RunUuid"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_ProbeId_StartedAt", false, ["ProbeId", "StartedAt"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeRuns", "IX_ProbeRuns_StartedAt", false, ["StartedAt"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeNodeStates", "sqlite_autoindex_ProbeNodeStates_1", true, ["ProbeId", "NodeId"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeNodeStates", "IX_ProbeNodeStates_NodeId", false, ["NodeId"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeResults", "sqlite_autoindex_ProbeResults_1", true, ["RunId", "NodeId"], cancellationToken)
+        && await IndexMatchesAsync(db, "ProbeResults", "IX_ProbeResults_NodeId_RunId", false, ["NodeId", "RunId"], cancellationToken);
+
+    private static async Task<bool> TableMatchesAsync(
+        StorageContext db,
+        string table,
+        (string Name, string Type, bool NotNull, int PrimaryKey)[] columns,
+        (string Table, string From, string To, string OnDelete)[] foreignKeys,
+        string[] checks,
+        CancellationToken cancellationToken)
+    {
+        var sql = await ReadRowsAsync(db, $"SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = '{table}'",
             reader => reader.GetString(0), cancellationToken);
-        if (sql.Count != 1 || !sql[0].Contains("CK_Nodes_EndpointVersion", StringComparison.Ordinal)
+        if (sql.Count != 1 || checks.Any(check => !sql[0].Contains(check, StringComparison.Ordinal))
             || sql[0].Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var nodes = await ReadRowsAsync(db, """PRAGMA table_info("Nodes")""", Column, cancellationToken);
-        var values = await ReadRowsAsync(db, """PRAGMA table_info("NodeValues")""", Column, cancellationToken);
-        if (!nodes.SequenceEqual([
-            ("Id", "INTEGER", true, 1), ("GroupId", "INTEGER", true, 0), ("Name", "TEXT", true, 0),
-            ("Uuid", "TEXT", true, 0), ("Host", "TEXT", true, 0), ("Port", "INTEGER", true, 0),
-            ("Plugin", "TEXT", false, 0), ("PluginVersion", "TEXT", false, 0), ("PluginOpts", "TEXT", false, 0),
-            ("PluginArguments", "TEXT", false, 0), ("Deactivated", "INTEGER", true, 0),
-            ("OwnerUserId", "INTEGER", false, 0), ("EndpointVersion", "INTEGER", true, 0),
-        ]) || !values.SequenceEqual([
-            ("NodeId", "INTEGER", true, 1), ("IsIdentityPsk", "INTEGER", true, 2),
-            ("Position", "INTEGER", true, 3), ("Value", "TEXT", true, 0),
-        ]))
-            return false;
-
-        static (string, string, string, string) ForeignKey(DbDataReader reader) =>
-            (reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(6));
-
-        var parents = await ReadRowsAsync(db, """PRAGMA foreign_key_list("Nodes")""", ForeignKey, cancellationToken);
-        var children = await ReadRowsAsync(db, """PRAGMA foreign_key_list("NodeValues")""", ForeignKey, cancellationToken);
-        return parents.Count == 2 && parents.Contains(("Groups", "GroupId", "Id", "CASCADE"))
-            && parents.Contains(("Users", "OwnerUserId", "Id", "SET NULL"))
-            && children is [("Nodes", "NodeId", "Id", "CASCADE")]
-            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_GroupId_Name", true, ["GroupId", "Name"], cancellationToken)
-            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_Uuid", true, ["Uuid"], cancellationToken)
-            && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
-            && await IndexMatchesAsync(db, "NodeValues", "sqlite_autoindex_NodeValues_1", true, ["NodeId", "IsIdentityPsk", "Position"], cancellationToken);
+        var actualColumns = await ReadRowsAsync(db, $"PRAGMA table_info(\"{table}\")",
+            reader => (reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(5)), cancellationToken);
+        var actualForeignKeys = await ReadRowsAsync(db, $"PRAGMA foreign_key_list(\"{table}\")",
+            reader => (reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(6)), cancellationToken);
+        return actualColumns.SequenceEqual(columns)
+            && actualForeignKeys.Count == foreignKeys.Length && foreignKeys.All(actualForeignKeys.Contains);
     }
 
     private static async Task<bool> IndexMatchesAsync(
@@ -1669,7 +1803,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 repairs.Add((id, canonical));
         }
 
-        // On an existing v15 database, free later duplicates before canonicalizing the first occurrence.
+        // On a database that already has the unique index, free later duplicates before canonicalizing the first occurrence.
         for (int i = repairs.Count - 1; i >= 0; i--)
         {
             var (id, uuid) = repairs[i];

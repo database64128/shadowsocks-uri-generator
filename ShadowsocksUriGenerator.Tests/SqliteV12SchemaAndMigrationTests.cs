@@ -516,20 +516,20 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await Assert.That(() => ExecuteNonQueryAsync(afterConn, "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (3, 1, 'alice', '', '', 0);"))
                     .Throws<SqliteException>();
 
-                // Newer schema versions are rejected cleanly (matching how v14 binaries reject v15 databases).
-                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1;");
+                // Newer schema versions are rejected cleanly (matching how v15 binaries reject v16 databases).
+                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 17 WHERE Id = 1;");
             }
 
             upgradedStore.Dispose();
             var ex = await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
-            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 16; expected 15.");
+            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 17; expected 16.");
 
-            // Corrupted v15 database missing the unique RemoteUserName index is also rejected.
+            // Corrupted v16 database missing the unique RemoteUserName index is also rejected.
             await using (var repairConn = OpenRawConnection(dbPath))
             {
                 await repairConn.OpenAsync();
                 await ExecuteNonQueryAsync(repairConn, """
-                    UPDATE Revisions SET SchemaVersion = 15 WHERE Id = 1;
+                    UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1;
                     DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
                     """);
             }

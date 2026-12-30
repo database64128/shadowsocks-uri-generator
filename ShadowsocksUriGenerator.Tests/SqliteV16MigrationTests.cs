@@ -1,0 +1,275 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using ShadowsocksUriGenerator.Storage;
+using System.Data.Common;
+
+namespace ShadowsocksUriGenerator.Tests;
+
+public sealed class SqliteV16MigrationTests
+{
+    private const string ConnectionString = "Data Source=:memory:;Foreign Keys=True";
+    private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private const string SchemaSql = "SELECT json_array(type, name, tbl_name, sql) FROM sqlite_schema ORDER BY type, name";
+    private const string OldTablesSql = "SELECT json_array(type, name, rootpage, sql) FROM sqlite_schema WHERE tbl_name NOT LIKE 'Probe%' ORDER BY type, name";
+    private const string DataSql = """
+        SELECT json_array(Id, Name, DeliverySecret) FROM Users
+        UNION ALL SELECT json_array(UserId, GroupId, RemoteUserName, Method, Password) FROM Memberships
+        UNION ALL SELECT json_array(Id, GroupId, Name, Uuid, Host, Port, EndpointVersion) FROM Nodes
+        UNION ALL SELECT json_array(NodeId, IsIdentityPsk, Position, Value) FROM NodeValues
+        """;
+
+    private static async Task<StorageDatabase> CreateAsync(SqliteConnection connection, params IInterceptor[] interceptors)
+    {
+        await connection.OpenAsync();
+        var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection).AddInterceptors(interceptors).Options);
+        await store.InitializeAsync();
+        await store.WriteAsync(async db =>
+        {
+            db.Users.AddRange(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "a" }, new UserRecord { Id = 2, Name = "bob", DeliverySecret = "b" });
+            db.Groups.Add(new GroupRecord { Id = 1, Name = "alpha" });
+            db.Memberships.Add(new MembershipRecord { UserId = 1, GroupId = 1, RemoteUserName = "alice", Method = "aes-256-gcm", Password = "pw" });
+            db.Nodes.AddRange(
+                new NodeRecord { Id = 1, GroupId = 1, Name = "one", Uuid = Guid.CreateVersion7(), Host = "192.0.2.1", Port = 1, Values = { new NodeValueRecord { Value = "tag" } } },
+                new NodeRecord { Id = 2, GroupId = 1, Name = "two", Uuid = Guid.CreateVersion7(), Host = "192.0.2.2", Port = 2 });
+            await db.Revisions.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Revision, 42L));
+        });
+        return store;
+    }
+
+    private static Task RewindToV15Async(SqliteConnection connection, string extraSql = "") =>
+        ExecuteAsync(connection, TestDatabase.DropProbeTablesSql + "UPDATE Revisions SET SchemaVersion = 15;" + extraSql);
+
+    private static async Task ExecuteAsync(SqliteConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string[]> ReadAsync(SqliteConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+            rows.Add(reader.GetString(0));
+        return [.. rows];
+    }
+
+    private static Task<string[]> CountProbeRowsAsync(SqliteConnection connection) => ReadAsync(connection, """
+        SELECT json_array((SELECT COUNT(*) FROM Probes), (SELECT COUNT(*) FROM ProbeRuns),
+            (SELECT COUNT(*) FROM ProbeResults), (SELECT COUNT(*) FROM ProbeNodeStates))
+        """);
+
+    [Test]
+    public async Task UpgradeOnlyAddsEmptyProbeTablesAndMatchesFreshSchemaVerbatim()
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        var commands = new CommandRecorder();
+        using var store = await CreateAsync(connection, commands);
+        var fresh = await ReadAsync(connection, SchemaSql);
+        await RewindToV15Async(connection);
+        var oldTables = await ReadAsync(connection, OldTablesSql);
+        var data = await ReadAsync(connection, DataSql);
+        commands.Texts.Clear();
+
+        await store.UpgradeAsync();
+
+        await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(fresh)).IsTrue();
+        // Unchanged root pages prove that no existing table or index was rebuilt.
+        await Assert.That((await ReadAsync(connection, OldTablesSql)).SequenceEqual(oldTables)).IsTrue();
+        await Assert.That((await ReadAsync(connection, DataSql)).SequenceEqual(data)).IsTrue();
+        await Assert.That(commands.Texts.Any(x => x.Contains("VACUUM", StringComparison.OrdinalIgnoreCase))).IsFalse();
+        await Assert.That((await CountProbeRowsAsync(connection)).Single()).IsEqualTo("[0,0,0,0]");
+        await Assert.That(await ReadAsync(connection, "SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'")).IsEmpty();
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+        await Assert.That(await store.GetRevisionAsync()).IsEqualTo(42L);
+    }
+
+    [Test]
+    public async Task LateFailureLeavesV15SchemaAndDataIntact()
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await RewindToV15Async(connection, """
+            CREATE TRIGGER FailUpgrade BEFORE UPDATE OF SchemaVersion ON Revisions WHEN NEW.SchemaVersion = 16
+            BEGIN SELECT RAISE(ABORT, 'late migration failure'); END;
+            """);
+        var schema = await ReadAsync(connection, SchemaSql);
+        var data = await ReadAsync(connection, DataSql);
+
+        var error = await Assert.That(() => store.UpgradeAsync()).Throws<SqliteException>();
+
+        await Assert.That(error!.Message).Contains("late migration failure");
+        await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(schema)).IsTrue();
+        await Assert.That((await ReadAsync(connection, DataSql)).SequenceEqual(data)).IsTrue();
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(15);
+    }
+
+    [Test]
+    public async Task ConcurrentOpenersUpgradeV15Once()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, ApplicationDatabase.DefaultFileName);
+            await using (var connection = new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+            {
+                using var initial = await CreateAsync(connection);
+                await RewindToV15Async(connection);
+            }
+
+            var stores = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => ApplicationDatabase.OpenAsync(directory.FullName))));
+
+            foreach (var store in stores)
+                await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+            await Assert.That(await stores[0].ReadAsync(db => db.Nodes.CountAsync())).IsEqualTo(2);
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("DROP INDEX IX_Probes_Name; CREATE INDEX IX_Probes_Name ON Probes (Name);")]
+    [Arguments("DROP INDEX IX_Probes_Name; CREATE UNIQUE INDEX IX_Probes_Name ON Probes (Name COLLATE NOCASE);")]
+    [Arguments("DROP INDEX IX_Probes_TokenHash;")]
+    [Arguments("DROP INDEX IX_ProbeRuns_RunUuid; CREATE UNIQUE INDEX IX_ProbeRuns_RunUuid ON ProbeRuns (RunUuid) WHERE CompletedAt IS NULL;")]
+    [Arguments("DROP INDEX IX_ProbeRuns_ProbeId_StartedAt; CREATE INDEX IX_ProbeRuns_ProbeId_StartedAt ON ProbeRuns (StartedAt, ProbeId);")]
+    [Arguments("DROP INDEX IX_ProbeResults_NodeId_RunId; CREATE INDEX IX_ProbeResults_NodeId_RunId ON ProbeResults (NodeId);")]
+    [Arguments("ALTER TABLE ProbeNodeStates DROP COLUMN LastSuccessAt;")]
+    [Arguments("ALTER TABLE Probes ADD COLUMN ExpectedIntervalSeconds INTEGER NOT NULL DEFAULT 0;")]
+    [Arguments("DROP TABLE ProbeResults; CREATE TABLE ProbeResults (RunId INTEGER NOT NULL, NodeId INTEGER NOT NULL, TcpOutcome INTEGER NOT NULL, TcpLatencyMs INTEGER NULL, UdpOutcome INTEGER NOT NULL, UdpLatencyMs INTEGER NULL, PRIMARY KEY (RunId, NodeId)); CREATE INDEX IX_ProbeResults_NodeId_RunId ON ProbeResults (NodeId, RunId);")]
+    public async Task RejectsUnexpectedProbeSchema(string sql)
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await ExecuteAsync(connection, sql);
+        await Assert.That(() => store.UpgradeAsync()).Throws<InvalidDataException>();
+    }
+
+    [Test]
+    [Arguments("0, 0", true)]
+    [Arguments("0, 15", true)]
+    [Arguments("0, NULL", false)]
+    [Arguments("0, -1", false)]
+    [Arguments("1, NULL", true)]
+    [Arguments("5, NULL", true)]
+    [Arguments("1, 0", false)]
+    [Arguments("4, 20", false)]
+    [Arguments("6, NULL", false)]
+    [Arguments("-1, NULL", false)]
+    [Arguments("NULL, NULL", false)]
+    public async Task LatencyIsStoredExactlyWhenTheTestSucceeded(string values, bool valid)
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await ExecuteAsync(connection, $"""
+            INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
+            INSERT INTO ProbeRuns VALUES (1, 'run', 1, 100, NULL, 1, 0);
+            """);
+        string[] inserts =
+        [
+            $"INSERT INTO ProbeResults VALUES (1, 1, {values}, 1, NULL)",
+            $"INSERT INTO ProbeResults VALUES (1, 2, 1, NULL, {values})",
+            $"INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '{Hash}', 0, 100, NULL, {values}, 1, NULL)",
+            $"INSERT INTO ProbeNodeStates VALUES (1, 2, 0, '{Hash}', 0, 100, NULL, 1, NULL, {values})",
+        ];
+        foreach (string insert in inserts)
+        {
+            if (valid)
+                await ExecuteAsync(connection, insert);
+            else
+                await Assert.That(() => ExecuteAsync(connection, insert)).Throws<SqliteException>();
+        }
+    }
+
+    [Test]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', 'ABCDEF6789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 3, 0)")]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', 'abc', 3, 0)")]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', '1' || substr('" + Hash + "', 2), 0, 0)")]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', '1' || substr('" + Hash + "', 2), 101, 0)")]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'probe', '1' || substr('" + Hash + "', 2), 3, 0)")]
+    [Arguments("INSERT INTO Probes VALUES (2, 1, 'two', '" + Hash + "', 3, 0)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, 99, 1, 1)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 0, 0)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 2, 1)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'two', 1, 100, NULL, 1, 2)")]
+    [Arguments("INSERT INTO ProbeRuns VALUES (2, 'run', 1, 100, NULL, 1, 1)")]
+    [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, -1, '" + Hash + "', 0, 100, NULL, 1, NULL, 1, NULL)")]
+    [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '" + Hash + "', -1, 100, NULL, 1, NULL, 1, NULL)")]
+    [Arguments("INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '', 0, 100, NULL, 1, NULL, 1, NULL)")]
+    public async Task RejectsInvalidProbeRows(string sql)
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await ExecuteAsync(connection, $"""
+            INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
+            INSERT INTO ProbeRuns VALUES (1, 'run', 1, 100, 100, 1, 0);
+            """);
+        var error = await Assert.That(() => ExecuteAsync(connection, sql)).Throws<SqliteException>();
+        await Assert.That(error!.SqliteErrorCode).IsEqualTo(19);
+    }
+
+    [Test]
+    [Arguments("DELETE FROM ProbeRuns WHERE Id = 1", "[2,1,1,2]")]
+    [Arguments("DELETE FROM Nodes WHERE Id = 1", "[2,2,1,1]")]
+    [Arguments("DELETE FROM Probes WHERE Id = 1", "[1,1,1,0]")]
+    [Arguments("DELETE FROM Users WHERE Id = 1", "[1,1,1,0]")]
+    [Arguments("DELETE FROM Groups WHERE Id = 1", "[2,2,0,0]")]
+    public async Task DeletesCascadeToProbeData(string sql, string remaining)
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        var run = Guid.CreateVersion7();
+        await store.WriteAsync(async db =>
+        {
+            db.Probes.AddRange(
+                new ProbeRecord { Id = 1, OwnerUserId = 1, Name = "one", TokenHash = Hash },
+                new ProbeRecord { Id = 2, OwnerUserId = 2, Name = "two", TokenHash = new string('a', 64), DownConsecutiveFailures = 5 });
+            db.ProbeRuns.AddRange(
+                new ProbeRunRecord { Id = 1, RunUuid = run, ProbeId = 1, IPv4 = true },
+                new ProbeRunRecord { Id = 2, RunUuid = Guid.CreateVersion7(), ProbeId = 2, IPv6 = true });
+            await db.SaveChangesAsync();
+            db.ProbeResults.AddRange(
+                new ProbeResultRecord { RunId = 1, NodeId = 1, TcpLatencyMs = 0, UdpLatencyMs = 1 },
+                new ProbeResultRecord { RunId = 2, NodeId = 2, TcpLatencyMs = 0, UdpOutcome = ProbeOutcome.Timeout });
+            db.ProbeNodeStates.AddRange(
+                new ProbeNodeStateRecord { ProbeId = 1, NodeId = 1, CredentialHash = Hash, LastTcpLatencyMs = 0, LastUdpLatencyMs = 1 },
+                new ProbeNodeStateRecord { ProbeId = 1, NodeId = 2, CredentialHash = Hash, LastTcpLatencyMs = 0, LastUdpLatencyMs = 1 });
+        });
+        await Assert.That((await ReadAsync(connection, "SELECT json_array(DownConsecutiveFailures) FROM Probes ORDER BY Id")).SequenceEqual(["[3]", "[5]"])).IsTrue();
+        await Assert.That((await ReadAsync(connection, "SELECT RunUuid FROM ProbeRuns WHERE Id = 1")).Single()).IsEqualTo(run.ToString("D"));
+
+        await ExecuteAsync(connection, sql);
+
+        await Assert.That((await CountProbeRowsAsync(connection)).Single()).IsEqualTo(remaining);
+        await Assert.That(await ReadAsync(connection, "SELECT \"table\" FROM pragma_foreign_key_check")).IsEmpty();
+    }
+
+    [Test]
+    public async Task EfCoreDoesNotReplaceAnInvalidThresholdWithTheDefault()
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await Assert.That(() => store.WriteAsync(db =>
+        {
+            db.Probes.Add(new ProbeRecord { OwnerUserId = 1, Name = "probe", TokenHash = Hash, DownConsecutiveFailures = 0 });
+            return Task.CompletedTask;
+        })).Throws<DbUpdateException>();
+    }
+
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        public List<string> Texts { get; } = [];
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Texts.Add(command.CommandText);
+            return new(result);
+        }
+    }
+}
