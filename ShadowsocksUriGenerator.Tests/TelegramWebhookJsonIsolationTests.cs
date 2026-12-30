@@ -4,7 +4,6 @@ using Microsoft.Extensions.Options;
 using ShadowsocksUriGenerator.Server;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Telegram.Bot.Types;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -17,7 +16,6 @@ public class TelegramWebhookJsonIsolationTests
         var services = new ServiceCollection();
         services.Configure<JsonOptions>(options =>
         {
-            options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
             options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
             options.SerializerOptions.IgnoreReadOnlyProperties = true;
         });

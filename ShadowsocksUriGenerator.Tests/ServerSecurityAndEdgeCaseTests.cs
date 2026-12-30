@@ -14,7 +14,6 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -199,7 +198,6 @@ public class ServerSecurityAndEdgeCaseTests
         services.AddLogging();
         services.ConfigureHttpJsonOptions(options =>
         {
-            options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
         });

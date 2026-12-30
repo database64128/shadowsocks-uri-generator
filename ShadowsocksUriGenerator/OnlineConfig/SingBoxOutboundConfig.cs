@@ -5,6 +5,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 
 /// <summary>Represents an outbound entry in a sing-box configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class SingBoxOutboundConfig
 {
     /// <summary>Gets or sets the outbound type.</summary>

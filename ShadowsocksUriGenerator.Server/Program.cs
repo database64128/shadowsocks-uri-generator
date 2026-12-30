@@ -7,7 +7,6 @@ using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
-using System.Text.Json.Serialization;
 
 using var consoleEncodingScope = ConsoleHelper.ConfigureUtf8OutputEncoding();
 var builder = WebApplication.CreateBuilder(args);
@@ -51,10 +50,10 @@ catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundE
 builder.Services.AddHttpClient();
 builder.Services.Configure<JsonOptions>(options =>
 {
-    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault;
     options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
     options.SerializerOptions.IgnoreReadOnlyProperties = true;
-    // Generated metadata must precede ASP.NET Core's reflection fallback.
+    // Generated metadata must precede ASP.NET Core's reflection fallback. These options replace the contexts' own,
+    // so the online config models declare their naming policy and ignore condition themselves.
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigCamelCaseJsonSerializerContext.Default);
 });

@@ -1,9 +1,7 @@
 using ShadowsocksUriGenerator.Storage;
-using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Server;
 
-// The server omits default values from JSON, so members whose 0, false, or null is meaningful opt out of that.
 // Required members keep a request that omits them from being read as 0, which would mean success.
 
 internal sealed record ProbeRunRequest
@@ -17,7 +15,7 @@ internal sealed record ProbeRunResponse(long RunId, IReadOnlyList<ProbeTargetRes
 
 internal sealed record ProbeTargetResponse(
     Guid NodeId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] long EndpointVersion,
+    long EndpointVersion,
     string CredentialHash,
     string Host,
     int Port,
@@ -50,23 +48,23 @@ internal sealed record ProbeView(
     string Name,
     int DownConsecutiveFailures,
     DateTimeOffset CreatedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? LastRunStartedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? LastRunCompletedAt);
+    DateTimeOffset? LastRunStartedAt,
+    DateTimeOffset? LastRunCompletedAt);
 
 internal sealed record NodeConnectivityView(Guid NodeId, string Node, int GroupId, string Group, ProbeConnectivityView[] Probes);
 
 internal sealed record ProbeConnectivityView(
     int ProbeId,
     string Probe,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool Probeable,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Status,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int ConsecutiveFailures,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? LastObservedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? LastSuccessAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ProbeOutcome? TcpOutcome,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int? TcpLatencyMs,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ProbeOutcome? UdpOutcome,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int? UdpLatencyMs);
+    bool Probeable,
+    string? Status,
+    int ConsecutiveFailures,
+    DateTimeOffset? LastObservedAt,
+    DateTimeOffset? LastSuccessAt,
+    ProbeOutcome? TcpOutcome,
+    int? TcpLatencyMs,
+    ProbeOutcome? UdpOutcome,
+    int? UdpLatencyMs);
 
 internal sealed record NodeConnectivityHistoryView(
     Guid NodeId,
@@ -74,14 +72,14 @@ internal sealed record NodeConnectivityHistoryView(
     int GroupId,
     string Group,
     ProbeHistoryView[] Results,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] long? NextBeforeRunId);
+    long? NextBeforeRunId);
 
 internal sealed record ProbeHistoryView(
     int ProbeId,
     string Probe,
     DateTimeOffset StartedAt,
     DateTimeOffset CompletedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ProbeOutcome TcpOutcome,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int? TcpLatencyMs,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ProbeOutcome UdpOutcome,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int? UdpLatencyMs);
+    ProbeOutcome TcpOutcome,
+    int? TcpLatencyMs,
+    ProbeOutcome UdpOutcome,
+    int? UdpLatencyMs);

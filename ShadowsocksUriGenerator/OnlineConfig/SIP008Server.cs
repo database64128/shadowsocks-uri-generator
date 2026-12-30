@@ -5,6 +5,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 
 /// <summary>Represents a Shadowsocks server entry in a SIP008 configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class SIP008Server
 {
     /// <inheritdoc cref="ShadowsocksServerConfig.Id"/>

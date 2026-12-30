@@ -8,6 +8,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 /// Serialize and deserialize in camelCase.
 /// </summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class OOCv1ConfigBase
 {
     /// <summary>

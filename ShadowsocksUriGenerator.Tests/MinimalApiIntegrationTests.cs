@@ -228,6 +228,14 @@ public class MinimalApiIntegrationTests
             await Assert.That(outbound.GetProperty("reuse_addr").GetBoolean()).IsTrue();
             await Assert.That(outbound.GetProperty("tcp_fast_open").GetBoolean()).IsTrue();
             await Assert.That(outbound.GetProperty("udp_fragment").GetBoolean()).IsTrue();
+
+            // Unlike the other endpoints, online configs omit default values, which may not even apply to an entry.
+            var selector = defaultSing.RootElement.GetProperty("outbounds").EnumerateArray().Last();
+            await Assert.That(selector.EnumerateObject().Select(x => x.Name).SequenceEqual(["type", "tag", "outbounds", "default"])).IsTrue();
+            using var multiplexSing = JsonDocument.Parse(await client.GetStringAsync($"/sing-box/outbounds/{alice!.DeliverySecret}?multiplex=true", timeout.Token));
+            await Assert.That(multiplexSing.RootElement.GetProperty("outbounds")[0].GetProperty("multiplex").GetRawText()).IsEqualTo("{\"enabled\":true}");
+            foreach (var document in new[] { ooc, sip, go, configuredGo, defaultSing, multiplexSing })
+                await Assert.That(ContainsDefaultValue(document.RootElement)).IsFalse();
             foreach (var (route, parameters) in new[]
             {
                 ("shadowsocks-go/clients", new[] { "noDirect", "disableTCP", "disableTFO", "disableUDP", "dialerFwmark", "dialerTrafficClass", "mtu" }),
@@ -289,6 +297,14 @@ public class MinimalApiIntegrationTests
         await Assert.That(logs.Contains("secret-query-key", StringComparison.Ordinal)).IsFalse();
         await Assert.That(logs.Contains("No action descriptors found", StringComparison.Ordinal)).IsFalse();
     }
+
+    private static bool ContainsDefaultValue(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(x => ContainsDefaultValue(x.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(ContainsDefaultValue),
+        JsonValueKind.Number => element.GetDouble() == 0,
+        _ => element.ValueKind is JsonValueKind.Null or JsonValueKind.False,
+    };
 
     private static async Task CheckDocumentationAsync(HttpClient client, CancellationToken cancellationToken)
     {

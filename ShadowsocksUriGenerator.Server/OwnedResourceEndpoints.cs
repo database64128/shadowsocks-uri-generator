@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ShadowsocksUriGenerator.Storage;
-using System.Text.Json.Serialization;
 
 namespace ShadowsocksUriGenerator.Server;
 
@@ -33,9 +32,9 @@ internal sealed record GroupMembersRequest(string[]? Users);
 internal sealed record GroupMemberCredentialRequest(string? Method, string? Password);
 internal sealed record GroupMemberView(
     string UserName,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool HasCredential,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Method,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Password,
+    bool HasCredential,
+    string? Method,
+    string? Password,
     long DataLimitInBytes,
     long BytesUsed,
     long BytesRemaining);

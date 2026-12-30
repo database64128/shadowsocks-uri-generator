@@ -4,6 +4,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 
 /// <summary>Represents multiplex settings for a sing-box outbound.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class SingBoxMultiplexConfig
 {
     /// <summary>Gets or sets whether multiplexing is enabled.</summary>

@@ -99,6 +99,7 @@ public class OwnedApiIntegrationTests
                     using var json = JsonDocument.Parse(await groups.Content.ReadAsStringAsync(timeout.Token));
                     var alpha = json.RootElement.EnumerateArray().Single(group => group.GetProperty("name").GetString() == "alpha");
                     await Assert.That(alpha.GetProperty("id").GetInt32()).IsEqualTo(alphaId);
+                    await Assert.That(alpha.GetProperty("isPublic").GetBoolean()).IsFalse();
                 }
                 await Assert.That(await tokens.RevokeAsync("alice", "primary")).IsEqualTo(ManagementTokenStatus.Success);
                 using (var revoked = await Send(client, HttpMethod.Post, "/manage/v1/groups", aliceToken, true, new { name = "revoked" }, timeout.Token))
@@ -166,6 +167,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(bob.GetProperty("hasCredential").GetBoolean()).IsFalse();
                     await Assert.That(bob.GetProperty("method").ValueKind).IsEqualTo(JsonValueKind.Null);
                     await Assert.That(bob.GetProperty("password").ValueKind).IsEqualTo(JsonValueKind.Null);
+                    await Assert.That(bob.GetProperty("bytesUsed").GetInt64()).IsEqualTo(0);
                 }
                 using (var pull = await Send(client, HttpMethod.Post, "/manage/v1/pull", aliceToken, true, new { groups = new[] { alphaId } }, timeout.Token))
                 {
@@ -275,7 +277,8 @@ public class OwnedApiIntegrationTests
                 {
                     await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     using var json = JsonDocument.Parse(await traffic.Content.ReadAsStringAsync(timeout.Token));
-                    await Assert.That(json.RootElement.TryGetProperty("sampleCount", out _)).IsFalse();
+                    await Assert.That(json.RootElement.GetProperty("sampleCount").GetInt32()).IsEqualTo(0);
+                    await Assert.That(json.RootElement.GetProperty("totals").GetProperty("totalBytes").GetInt64()).IsEqualTo(0);
                 }
                 using (var traffic = await Send(client, HttpMethod.Get, $"{alphaPath}/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:01", aliceToken, true, null, timeout.Token))
                 {
@@ -290,11 +293,12 @@ public class OwnedApiIntegrationTests
                     await Assert.That(traffic.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
                 using (var deleted = await Send(client, HttpMethod.Delete, $"{alphaPath}/traffic?from=2026-01-01&to=2026-01-31", bobToken, true, null, timeout.Token))
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-                using (var deleted = await Send(client, HttpMethod.Delete, $"{alphaPath}/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:01", aliceToken, true, null, timeout.Token))
+                foreach (int removedSamples in new[] { 1, 0 })
                 {
+                    using var deleted = await Send(client, HttpMethod.Delete, $"{alphaPath}/traffic?from=2026-01-15T12:00:00&to=2026-01-15T12:00:01", aliceToken, true, null, timeout.Token);
                     await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.OK);
                     using var json = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync(timeout.Token));
-                    await Assert.That(json.RootElement.GetProperty("removedSamples").GetInt32()).IsEqualTo(1);
+                    await Assert.That(json.RootElement.GetProperty("removedSamples").GetInt32()).IsEqualTo(removedSamples);
                 }
                 Guid managedNodeId;
                 using (var managedNode = await Send(client, HttpMethod.Post, $"{alphaPath}/nodes", aliceToken, true, new { name = "managed-node", details }, timeout.Token))
@@ -315,6 +319,8 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement[0].TryGetProperty("endpointVersion", out _)).IsFalse();
                     await Assert.That(json.RootElement[0].GetProperty("details").TryGetProperty("endpointVersion", out _)).IsFalse();
                     await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("host").GetString()).IsEqualTo("example.com");
+                    await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("plugin").ValueKind).IsEqualTo(JsonValueKind.Null);
+                    await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("deactivated").GetBoolean()).IsFalse();
                 }
                 using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", bobToken, true, null, timeout.Token))
                 {

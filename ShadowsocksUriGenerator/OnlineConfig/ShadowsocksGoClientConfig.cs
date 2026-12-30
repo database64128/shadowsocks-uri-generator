@@ -5,6 +5,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 
 /// <summary>Represents a client entry in a shadowsocks-go configuration.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class ShadowsocksGoClientConfig
 {
     /// <summary>Gets or sets the client name.</summary>

@@ -4,6 +4,7 @@ namespace ShadowsocksUriGenerator.OnlineConfig;
 
 /// <summary>Represents an OOCv1 online configuration containing Shadowsocks servers.</summary>
 [JsonNamingPolicy(JsonKnownNamingPolicy.CamelCase)]
+[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 public class OOCv1ShadowsocksConfig : OOCv1ConfigBase
 {
     /// <summary>
