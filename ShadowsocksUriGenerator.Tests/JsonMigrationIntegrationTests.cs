@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ShadowsocksUriGenerator.Storage;
 using System.Diagnostics;
 
@@ -117,6 +118,19 @@ public class JsonMigrationIntegrationTests
             await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"Nodes":{"node":{"Host":"example.com","Port":8388,"Tags":["one","two"]}}}}}""");
             var (exitCode, _) = await RunMigration(directory, Path.Combine(directory, "data.db"));
             await Assert.That(exitCode).IsEqualTo(0);
+
+            // Inspect the imported file itself, before anything that could upgrade it opens the database.
+            await using (var connection = new SqliteConnection($"Data Source={Path.Combine(directory, "data.db")};Mode=ReadOnly;Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    SELECT json_array((SELECT SchemaVersion FROM Revisions),
+                        (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('Probes', 'ProbeRuns', 'ProbeResults', 'ProbeNodeStates')),
+                        (SELECT COUNT(*) FROM Probes), (SELECT COUNT(*) FROM ProbeRuns), (SELECT COUNT(*) FROM ProbeResults), (SELECT COUNT(*) FROM ProbeNodeStates))
+                    """;
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("[16,4,0,0,0,0]");
+            }
 
             await using (var server = await ServerProcess.StartAsync(directory))
             using (var response = await server.Client.GetAsync("/openapi/v1.json"))

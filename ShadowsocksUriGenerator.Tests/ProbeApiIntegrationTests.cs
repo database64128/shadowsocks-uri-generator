@@ -168,15 +168,22 @@ public sealed class ProbeApiIntegrationTests
         await Assert.That((await context.SendAsync(HttpMethod.Put, $"/probe/v1/runs/{Guid.NewGuid()}/results", token, valid, null)).Status).IsEqualTo(HttpStatusCode.NotFound);
         await Assert.That((await context.SendAsync(HttpMethod.Put, results, context.Alice, valid, null)).Status).IsEqualTo(HttpStatusCode.Unauthorized);
 
-        // Renaming the probe does not affect a run in progress, but a newer run replaces it.
-        await Assert.That((await context.ManageAsync(HttpMethod.Patch, "/manage/v1/probes/1", context.Alice, """{"name":"renamed"}""")).Status).IsEqualTo(HttpStatusCode.NoContent);
-        await context.Store.WriteAsync(db =>
+        // A newer run replaces the pending one for good, even if the newer run is deleted later.
+        async Task<string> StartNewerRunAsync()
         {
-            db.ProbeRuns.Add(new ProbeRunRecord { Id = 1000, RunUuid = Guid.CreateVersion7(), ProbeId = 1, StartedAt = DateTimeOffset.UtcNow, IPv4 = true });
-            return Task.CompletedTask;
-        });
+            await context.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE ProbeRuns SET StartedAt = StartedAt - 60"));
+            var newer = await context.StartRunAsync(token, "probe");
+            await Assert.That(newer.Status).IsEqualTo(HttpStatusCode.Created);
+            return $"/probe/v1/runs/{newer.Json.GetProperty("runId").GetString()}/results";
+        }
+        await StartNewerRunAsync();
         await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, valid, null)).Status).IsEqualTo(HttpStatusCode.Conflict);
-        await context.Store.ExecuteAsync(db => db.ProbeRuns.Where(x => x.Id == 1000).ExecuteDeleteAsync());
+        await context.Store.ExecuteAsync(db => db.ProbeRuns.Where(x => !x.Superseded).ExecuteDeleteAsync());
+        await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, valid, null)).Status).IsEqualTo(HttpStatusCode.Conflict);
+
+        // Renaming the probe does not affect a run in progress.
+        results = await StartNewerRunAsync();
+        await Assert.That((await context.ManageAsync(HttpMethod.Patch, "/manage/v1/probes/1", context.Alice, """{"name":"renamed"}""")).Status).IsEqualTo(HttpStatusCode.NoContent);
         for (int i = 0; i < 2; i++)
             await Assert.That((await context.SendAsync(HttpMethod.Put, results, token, valid, null)).Status).IsEqualTo(HttpStatusCode.NoContent);
 

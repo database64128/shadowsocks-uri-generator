@@ -73,6 +73,9 @@ public sealed class ProbeRunRecord
 
     /// <summary>Gets or sets whether the probe reported IPv6 availability.</summary>
     public bool IPv6 { get; set; }
+
+    /// <summary>Gets or sets whether a newer run replaced this unfinished one. This outlives the newer run.</summary>
+    public bool Superseded { get; set; }
 }
 
 /// <summary>Stores the result of testing one node in a run.</summary>

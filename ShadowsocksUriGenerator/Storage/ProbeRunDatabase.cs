@@ -69,6 +69,9 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
         if (now - lastStartedAt is { } elapsed && elapsed >= TimeSpan.Zero && elapsed < MinimumRunInterval)
             return new(ProbeRunStatus.RateLimited, RetryAfter: MinimumRunInterval - elapsed);
 
+        // Deleting the new run later must not make an older one acceptable again.
+        await db.ProbeRuns.Where(x => x.ProbeId == probe.Id && x.CompletedAt == null && !x.Superseded)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Superseded, true), cancellationToken);
         var run = new ProbeRunRecord { RunUuid = Guid.CreateVersion7(now), ProbeId = probe.Id, StartedAt = now, IPv4 = ipv4, IPv6 = ipv6 };
         db.ProbeRuns.Add(run);
         var targets = await ProbeTargets.LoadAsync(db, probe.OwnerUserId, ipv4, ipv6, cancellationToken);
@@ -94,7 +97,7 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
             return (ProbeRunStatus.RunNotFound, 0);
         if (run.CompletedAt is not null)
             return (ProbeRunStatus.Success, 0);
-        if (await db.ProbeRuns.AnyAsync(x => x.ProbeId == probe.Id && x.Id > run.Id, cancellationToken))
+        if (run.Superseded || await db.ProbeRuns.AnyAsync(x => x.ProbeId == probe.Id && x.Id > run.Id, cancellationToken))
             return (ProbeRunStatus.Superseded, 0);
 
         var now = _clock.GetUtcNow();

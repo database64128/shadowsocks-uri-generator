@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -139,51 +140,85 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<ProbeRecord>().HasIndex(x => x.TokenHash).IsUnique();
         modelBuilder.Entity<ProbeRecord>().HasIndex(x => x.OwnerUserId);
         modelBuilder.Entity<ProbeRecord>().HasOne<UserRecord>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<ProbeRecord>().ToTable(t =>
-        {
-            t.HasCheckConstraint("CK_Probes_TokenHash", "length(TokenHash) = 64 AND TokenHash NOT GLOB '*[^0-9a-f]*'");
-            t.HasCheckConstraint("CK_Probes_DownConsecutiveFailures", "DownConsecutiveFailures BETWEEN 1 AND 100");
-        });
+        modelBuilder.Entity<ProbeRecord>().ToTable(t => AddChecks(t, ProbeChecks.Probes));
 
         modelBuilder.Entity<ProbeRunRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ProbeRunRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
         modelBuilder.Entity<ProbeRunRecord>().Property(x => x.RunUuid).HasConversion(x => x.ToString("D"), x => Guid.Parse(x));
+        modelBuilder.Entity<ProbeRunRecord>().Property(x => x.Superseded).HasDefaultValue(false);
         modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.RunUuid).IsUnique();
         modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => new { x.ProbeId, x.StartedAt });
         modelBuilder.Entity<ProbeRunRecord>().HasIndex(x => x.StartedAt);
         modelBuilder.Entity<ProbeRunRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<ProbeRunRecord>().ToTable(t =>
-        {
-            t.HasCheckConstraint("CK_ProbeRuns_CompletedAt", "CompletedAt IS NULL OR CompletedAt >= StartedAt");
-            t.HasCheckConstraint("CK_ProbeRuns_AddressFamily", "IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)");
-        });
+        modelBuilder.Entity<ProbeRunRecord>().ToTable(t => AddChecks(t, ProbeChecks.ProbeRuns));
 
         modelBuilder.Entity<ProbeResultRecord>().HasKey(x => new { x.RunId, x.NodeId });
         modelBuilder.Entity<ProbeResultRecord>().HasIndex(x => new { x.NodeId, x.RunId });
         modelBuilder.Entity<ProbeResultRecord>().HasOne<ProbeRunRecord>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ProbeResultRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<ProbeResultRecord>().ToTable(t =>
-        {
-            t.HasCheckConstraint("CK_ProbeResults_Tcp", LatencyOnlyOnSuccess("TcpOutcome", "TcpLatencyMs"));
-            t.HasCheckConstraint("CK_ProbeResults_Udp", LatencyOnlyOnSuccess("UdpOutcome", "UdpLatencyMs"));
-        });
+        modelBuilder.Entity<ProbeResultRecord>().ToTable(t => AddChecks(t, ProbeChecks.ProbeResults));
 
         modelBuilder.Entity<ProbeNodeStateRecord>().HasKey(x => new { x.ProbeId, x.NodeId });
         modelBuilder.Entity<ProbeNodeStateRecord>().HasIndex(x => x.NodeId);
         modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
-        modelBuilder.Entity<ProbeNodeStateRecord>().ToTable(t =>
-        {
-            t.HasCheckConstraint("CK_ProbeNodeStates_NonNegative", "EndpointVersion >= 0 AND ConsecutiveFailures >= 0");
-            t.HasCheckConstraint("CK_ProbeNodeStates_CredentialHash", "length(CredentialHash) = 64 AND CredentialHash NOT GLOB '*[^0-9a-f]*'");
-            t.HasCheckConstraint("CK_ProbeNodeStates_LastTcp", LatencyOnlyOnSuccess("LastTcpOutcome", "LastTcpLatencyMs"));
-            t.HasCheckConstraint("CK_ProbeNodeStates_LastUdp", LatencyOnlyOnSuccess("LastUdpOutcome", "LastUdpLatencyMs"));
-        });
+        modelBuilder.Entity<ProbeNodeStateRecord>().ToTable(t => AddChecks(t, ProbeChecks.ProbeNodeStates));
     }
 
+    private static void AddChecks(TableBuilder table, (string Name, string Sql)[] checks)
+    {
+        foreach (var (name, sql) in checks)
+            table.HasCheckConstraint(name, sql);
+    }
+}
+
+/// <summary>Defines the CHECK constraints of the probe tables. Opening a database compares them with its stored schema.</summary>
+internal static class ProbeChecks
+{
+    public static readonly (string Name, string Sql)[] Probes =
+    [
+        ("CK_Probes_CreatedAt", IsTime("CreatedAt")),
+        ("CK_Probes_DownConsecutiveFailures", "typeof(DownConsecutiveFailures) = 'integer' AND DownConsecutiveFailures BETWEEN 1 AND 100"),
+        ("CK_Probes_TokenHash", IsHash("TokenHash")),
+    ];
+
+    public static readonly (string Name, string Sql)[] ProbeRuns =
+    [
+        ("CK_ProbeRuns_AddressFamily", "IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)"),
+        ("CK_ProbeRuns_CompletedAt", $"CompletedAt IS NULL OR ({IsTime("CompletedAt")} AND CompletedAt >= StartedAt)"),
+        ("CK_ProbeRuns_StartedAt", IsTime("StartedAt")),
+        ("CK_ProbeRuns_Superseded", "typeof(Superseded) = 'integer' AND Superseded IN (0, 1) AND NOT (CompletedAt IS NOT NULL AND Superseded = 1)"),
+    ];
+
+    public static readonly (string Name, string Sql)[] ProbeResults =
+    [
+        ("CK_ProbeResults_Tcp", HasLatencyOnlyOnSuccess("TcpOutcome", "TcpLatencyMs")),
+        ("CK_ProbeResults_Udp", HasLatencyOnlyOnSuccess("UdpOutcome", "UdpLatencyMs")),
+    ];
+
+    public static readonly (string Name, string Sql)[] ProbeNodeStates =
+    [
+        ("CK_ProbeNodeStates_ConsecutiveFailures", "typeof(ConsecutiveFailures) = 'integer' AND ConsecutiveFailures BETWEEN 0 AND 2147483647"),
+        ("CK_ProbeNodeStates_CredentialHash", IsHash("CredentialHash")),
+        ("CK_ProbeNodeStates_EndpointVersion", "typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0"),
+        ("CK_ProbeNodeStates_LastObservedAt", IsTime("LastObservedAt")),
+        ("CK_ProbeNodeStates_LastSuccessAt", $"LastSuccessAt IS NULL OR ({IsTime("LastSuccessAt")})"),
+        ("CK_ProbeNodeStates_LastTcp", HasLatencyOnlyOnSuccess("LastTcpOutcome", "LastTcpLatencyMs")),
+        ("CK_ProbeNodeStates_LastUdp", HasLatencyOnlyOnSuccess("LastUdpOutcome", "LastUdpLatencyMs")),
+    ];
+
+    // INTEGER columns also store text, real, and blob values, so check the storage class as well as the range.
+    // The upper bound is the last second that DateTimeOffset can represent.
+    private static string IsTime(string column) => $"typeof({column}) = 'integer' AND {column} BETWEEN 0 AND 253402300799";
+
+    // length() stops at the first NUL character of a text value, unlike the length of its bytes.
+    private static string IsHash(string column) =>
+        $"typeof({column}) = 'text' AND length({column}) = 64 AND length(CAST({column} AS BLOB)) = 64 AND {column} NOT GLOB '*[^0-9a-f]*'";
+
     // SQLite accepts a CHECK that evaluates to NULL, so test the nullable latency explicitly.
-    private static string LatencyOnlyOnSuccess(string outcome, string latency) =>
-        $"({outcome} = 0 AND {latency} IS NOT NULL AND {latency} >= 0) OR ({outcome} IN (1, 2, 3, 4, 5) AND {latency} IS NULL)";
+    private static string HasLatencyOnlyOnSuccess(string outcome, string latency) =>
+        $"typeof({outcome}) = 'integer' AND (({outcome} = 0 AND {latency} IS NOT NULL AND typeof({latency}) = 'integer' AND {latency} BETWEEN 0 AND 2147483647) "
+        + $"OR ({outcome} IN (1, 2, 3, 4, 5) AND {latency} IS NULL))";
 }
 
 /// <summary>Converts <see cref="DateTimeOffset"/> values to and from Unix epoch seconds for SQLite INTEGER storage.</summary>

@@ -105,6 +105,7 @@ public sealed class ProbeDatabaseTests
                     ProbeId = probeId,
                     NodeId = 1,
                     CredentialHash = oldHash,
+                    LastObservedAt = fixture.Clock.Now,
                     LastTcpOutcome = ProbeOutcome.Timeout,
                     LastUdpOutcome = ProbeOutcome.Timeout,
                 });

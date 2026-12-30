@@ -127,6 +127,37 @@ public sealed class ProbeRunDatabaseTests
     }
 
     [Test]
+    public async Task SupersededRunStaysRejectedAfterTheNewerRunIsDeleted()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await fixture.AddGroupAsync();
+        await fixture.AddNodeAsync();
+        var (_, hash) = await fixture.AddProbeAsync();
+        var (_, otherHash) = await fixture.AddProbeAsync(name: "other");
+        var completed = await fixture.StartRunAsync(hash);
+        await fixture.ReportAsync(hash, completed, ProbeOutcome.Success, ProbeOutcome.Success);
+        var other = await fixture.StartRunAsync(otherHash, "other");
+        var old = await fixture.StartRunAsync(hash);
+        var restored = fixture.Clock.Now;
+
+        // The clock is wrong while the newer run starts, so the cleanup considers that run abandoned once the clock is right again.
+        fixture.Clock.Now = restored.AddDays(-2);
+        await fixture.StartRunAsync(hash);
+        fixture.Clock.Now = restored.AddMinutes(1);
+        await Assert.That(await fixture.Runs.DeleteExpiredAsync(90)).IsEqualTo(1);
+        var runs = await fixture.Store.ReadAsync(db => db.ProbeRuns.OrderBy(x => x.Id).ToArrayAsync());
+        await Assert.That(runs.Select(x => (x.RunUuid, x.Superseded)).SequenceEqual([(completed.RunId, false), (other.RunId, false), (old.RunId, true)])).IsTrue();
+
+        var reports = new[] { ProbeFixture.Report(old.Targets!.Single(), ProbeOutcome.Timeout, ProbeOutcome.Timeout) };
+        await Assert.That(await fixture.Runs.CompleteAsync(hash, old.RunId, reports)).IsEqualTo((ProbeRunStatus.Superseded, 0));
+        await Assert.That(await fixture.Runs.CompleteAsync(hash, completed.RunId, reports)).IsEqualTo((ProbeRunStatus.Success, 0));
+        await Assert.That(await fixture.Store.ReadAsync(db => db.ProbeResults.CountAsync())).IsEqualTo(1);
+        fixture.Clock.Now = restored.AddDays(2);
+        await Assert.That(await fixture.Runs.DeleteExpiredAsync(90)).IsEqualTo(2);
+        await Assert.That((await fixture.Runs.CompleteAsync(hash, old.RunId, reports)).Status).IsEqualTo(ProbeRunStatus.RunNotFound);
+    }
+
+    [Test]
     public async Task CompletionTimeNeverPrecedesTheStart()
     {
         await using var fixture = await ProbeFixture.CreateAsync();

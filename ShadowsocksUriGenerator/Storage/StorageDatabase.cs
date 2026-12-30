@@ -673,8 +673,9 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 "TokenHash" TEXT NOT NULL,
                 "DownConsecutiveFailures" INTEGER NOT NULL DEFAULT 3,
                 "CreatedAt" INTEGER NOT NULL,
-                CONSTRAINT "CK_Probes_DownConsecutiveFailures" CHECK (DownConsecutiveFailures BETWEEN 1 AND 100),
-                CONSTRAINT "CK_Probes_TokenHash" CHECK (length(TokenHash) = 64 AND TokenHash NOT GLOB '*[^0-9a-f]*'),
+                CONSTRAINT "CK_Probes_CreatedAt" CHECK (typeof(CreatedAt) = 'integer' AND CreatedAt BETWEEN 0 AND 253402300799),
+                CONSTRAINT "CK_Probes_DownConsecutiveFailures" CHECK (typeof(DownConsecutiveFailures) = 'integer' AND DownConsecutiveFailures BETWEEN 1 AND 100),
+                CONSTRAINT "CK_Probes_TokenHash" CHECK (typeof(TokenHash) = 'text' AND length(TokenHash) = 64 AND length(CAST(TokenHash AS BLOB)) = 64 AND TokenHash NOT GLOB '*[^0-9a-f]*'),
                 CONSTRAINT "FK_Probes_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
             );
             CREATE TABLE "ProbeRuns" (
@@ -685,8 +686,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 "CompletedAt" INTEGER NULL,
                 "IPv4" INTEGER NOT NULL,
                 "IPv6" INTEGER NOT NULL,
+                "Superseded" INTEGER NOT NULL DEFAULT 0,
                 CONSTRAINT "CK_ProbeRuns_AddressFamily" CHECK (IPv4 IN (0, 1) AND IPv6 IN (0, 1) AND (IPv4 = 1 OR IPv6 = 1)),
-                CONSTRAINT "CK_ProbeRuns_CompletedAt" CHECK (CompletedAt IS NULL OR CompletedAt >= StartedAt),
+                CONSTRAINT "CK_ProbeRuns_CompletedAt" CHECK (CompletedAt IS NULL OR (typeof(CompletedAt) = 'integer' AND CompletedAt BETWEEN 0 AND 253402300799 AND CompletedAt >= StartedAt)),
+                CONSTRAINT "CK_ProbeRuns_StartedAt" CHECK (typeof(StartedAt) = 'integer' AND StartedAt BETWEEN 0 AND 253402300799),
+                CONSTRAINT "CK_ProbeRuns_Superseded" CHECK (typeof(Superseded) = 'integer' AND Superseded IN (0, 1) AND NOT (CompletedAt IS NOT NULL AND Superseded = 1)),
                 CONSTRAINT "FK_ProbeRuns_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE CASCADE
             );
             CREATE TABLE "ProbeNodeStates" (
@@ -702,10 +706,13 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 "LastUdpOutcome" INTEGER NOT NULL,
                 "LastUdpLatencyMs" INTEGER NULL,
                 CONSTRAINT "PK_ProbeNodeStates" PRIMARY KEY ("ProbeId", "NodeId"),
-                CONSTRAINT "CK_ProbeNodeStates_CredentialHash" CHECK (length(CredentialHash) = 64 AND CredentialHash NOT GLOB '*[^0-9a-f]*'),
-                CONSTRAINT "CK_ProbeNodeStates_LastTcp" CHECK ((LastTcpOutcome = 0 AND LastTcpLatencyMs IS NOT NULL AND LastTcpLatencyMs >= 0) OR (LastTcpOutcome IN (1, 2, 3, 4, 5) AND LastTcpLatencyMs IS NULL)),
-                CONSTRAINT "CK_ProbeNodeStates_LastUdp" CHECK ((LastUdpOutcome = 0 AND LastUdpLatencyMs IS NOT NULL AND LastUdpLatencyMs >= 0) OR (LastUdpOutcome IN (1, 2, 3, 4, 5) AND LastUdpLatencyMs IS NULL)),
-                CONSTRAINT "CK_ProbeNodeStates_NonNegative" CHECK (EndpointVersion >= 0 AND ConsecutiveFailures >= 0),
+                CONSTRAINT "CK_ProbeNodeStates_ConsecutiveFailures" CHECK (typeof(ConsecutiveFailures) = 'integer' AND ConsecutiveFailures BETWEEN 0 AND 2147483647),
+                CONSTRAINT "CK_ProbeNodeStates_CredentialHash" CHECK (typeof(CredentialHash) = 'text' AND length(CredentialHash) = 64 AND length(CAST(CredentialHash AS BLOB)) = 64 AND CredentialHash NOT GLOB '*[^0-9a-f]*'),
+                CONSTRAINT "CK_ProbeNodeStates_EndpointVersion" CHECK (typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0),
+                CONSTRAINT "CK_ProbeNodeStates_LastObservedAt" CHECK (typeof(LastObservedAt) = 'integer' AND LastObservedAt BETWEEN 0 AND 253402300799),
+                CONSTRAINT "CK_ProbeNodeStates_LastSuccessAt" CHECK (LastSuccessAt IS NULL OR (typeof(LastSuccessAt) = 'integer' AND LastSuccessAt BETWEEN 0 AND 253402300799)),
+                CONSTRAINT "CK_ProbeNodeStates_LastTcp" CHECK (typeof(LastTcpOutcome) = 'integer' AND ((LastTcpOutcome = 0 AND LastTcpLatencyMs IS NOT NULL AND typeof(LastTcpLatencyMs) = 'integer' AND LastTcpLatencyMs BETWEEN 0 AND 2147483647) OR (LastTcpOutcome IN (1, 2, 3, 4, 5) AND LastTcpLatencyMs IS NULL))),
+                CONSTRAINT "CK_ProbeNodeStates_LastUdp" CHECK (typeof(LastUdpOutcome) = 'integer' AND ((LastUdpOutcome = 0 AND LastUdpLatencyMs IS NOT NULL AND typeof(LastUdpLatencyMs) = 'integer' AND LastUdpLatencyMs BETWEEN 0 AND 2147483647) OR (LastUdpOutcome IN (1, 2, 3, 4, 5) AND LastUdpLatencyMs IS NULL))),
                 CONSTRAINT "FK_ProbeNodeStates_Nodes_NodeId" FOREIGN KEY ("NodeId") REFERENCES "Nodes" ("Id") ON DELETE CASCADE,
                 CONSTRAINT "FK_ProbeNodeStates_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE CASCADE
             );
@@ -717,8 +724,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 "UdpOutcome" INTEGER NOT NULL,
                 "UdpLatencyMs" INTEGER NULL,
                 CONSTRAINT "PK_ProbeResults" PRIMARY KEY ("RunId", "NodeId"),
-                CONSTRAINT "CK_ProbeResults_Tcp" CHECK ((TcpOutcome = 0 AND TcpLatencyMs IS NOT NULL AND TcpLatencyMs >= 0) OR (TcpOutcome IN (1, 2, 3, 4, 5) AND TcpLatencyMs IS NULL)),
-                CONSTRAINT "CK_ProbeResults_Udp" CHECK ((UdpOutcome = 0 AND UdpLatencyMs IS NOT NULL AND UdpLatencyMs >= 0) OR (UdpOutcome IN (1, 2, 3, 4, 5) AND UdpLatencyMs IS NULL)),
+                CONSTRAINT "CK_ProbeResults_Tcp" CHECK (typeof(TcpOutcome) = 'integer' AND ((TcpOutcome = 0 AND TcpLatencyMs IS NOT NULL AND typeof(TcpLatencyMs) = 'integer' AND TcpLatencyMs BETWEEN 0 AND 2147483647) OR (TcpOutcome IN (1, 2, 3, 4, 5) AND TcpLatencyMs IS NULL))),
+                CONSTRAINT "CK_ProbeResults_Udp" CHECK (typeof(UdpOutcome) = 'integer' AND ((UdpOutcome = 0 AND UdpLatencyMs IS NOT NULL AND typeof(UdpLatencyMs) = 'integer' AND UdpLatencyMs BETWEEN 0 AND 2147483647) OR (UdpOutcome IN (1, 2, 3, 4, 5) AND UdpLatencyMs IS NULL))),
                 CONSTRAINT "FK_ProbeResults_Nodes_NodeId" FOREIGN KEY ("NodeId") REFERENCES "Nodes" ("Id") ON DELETE CASCADE,
                 CONSTRAINT "FK_ProbeResults_ProbeRuns_RunId" FOREIGN KEY ("RunId") REFERENCES "ProbeRuns" ("Id") ON DELETE CASCADE
             );
@@ -820,14 +827,15 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 ("PluginArguments", "TEXT", false, 0), ("Deactivated", "INTEGER", true, 0),
                 ("OwnerUserId", "INTEGER", false, 0), ("EndpointVersion", "INTEGER", true, 0),
             ],
+            [],
             [("Groups", "GroupId", "Id", "CASCADE"), ("Users", "OwnerUserId", "Id", "SET NULL")],
-            ["CK_Nodes_EndpointVersion"], cancellationToken)
+            [("CK_Nodes_EndpointVersion", "typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0")], cancellationToken)
         && await TableMatchesAsync(db, "NodeValues",
             [
                 ("NodeId", "INTEGER", true, 1), ("IsIdentityPsk", "INTEGER", true, 2),
                 ("Position", "INTEGER", true, 3), ("Value", "TEXT", true, 0),
             ],
-            [("Nodes", "NodeId", "Id", "CASCADE")], [], cancellationToken)
+            [], [("Nodes", "NodeId", "Id", "CASCADE")], [], cancellationToken)
         && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_GroupId_Name", true, ["GroupId", "Name"], cancellationToken)
         && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_Uuid", true, ["Uuid"], cancellationToken)
         && await IndexMatchesAsync(db, "Nodes", "IX_Nodes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
@@ -839,16 +847,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 ("Id", "INTEGER", true, 1), ("OwnerUserId", "INTEGER", true, 0), ("Name", "TEXT", true, 0),
                 ("TokenHash", "TEXT", true, 0), ("DownConsecutiveFailures", "INTEGER", true, 0), ("CreatedAt", "INTEGER", true, 0),
             ],
-            [("Users", "OwnerUserId", "Id", "CASCADE")],
-            ["CK_Probes_DownConsecutiveFailures", "CK_Probes_TokenHash"], cancellationToken)
+            [("DownConsecutiveFailures", "3")], [("Users", "OwnerUserId", "Id", "CASCADE")], ProbeChecks.Probes, cancellationToken)
         && await TableMatchesAsync(db, "ProbeRuns",
             [
                 ("Id", "INTEGER", true, 1), ("RunUuid", "TEXT", true, 0), ("ProbeId", "INTEGER", true, 0),
                 ("StartedAt", "INTEGER", true, 0), ("CompletedAt", "INTEGER", false, 0),
-                ("IPv4", "INTEGER", true, 0), ("IPv6", "INTEGER", true, 0),
+                ("IPv4", "INTEGER", true, 0), ("IPv6", "INTEGER", true, 0), ("Superseded", "INTEGER", true, 0),
             ],
-            [("Probes", "ProbeId", "Id", "CASCADE")],
-            ["CK_ProbeRuns_AddressFamily", "CK_ProbeRuns_CompletedAt"], cancellationToken)
+            [("Superseded", "0")], [("Probes", "ProbeId", "Id", "CASCADE")], ProbeChecks.ProbeRuns, cancellationToken)
         && await TableMatchesAsync(db, "ProbeNodeStates",
             [
                 ("ProbeId", "INTEGER", true, 1), ("NodeId", "INTEGER", true, 2), ("EndpointVersion", "INTEGER", true, 0),
@@ -857,17 +863,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 ("LastTcpOutcome", "INTEGER", true, 0), ("LastTcpLatencyMs", "INTEGER", false, 0),
                 ("LastUdpOutcome", "INTEGER", true, 0), ("LastUdpLatencyMs", "INTEGER", false, 0),
             ],
-            [("Nodes", "NodeId", "Id", "CASCADE"), ("Probes", "ProbeId", "Id", "CASCADE")],
-            ["CK_ProbeNodeStates_CredentialHash", "CK_ProbeNodeStates_LastTcp", "CK_ProbeNodeStates_LastUdp", "CK_ProbeNodeStates_NonNegative"],
-            cancellationToken)
+            [], [("Nodes", "NodeId", "Id", "CASCADE"), ("Probes", "ProbeId", "Id", "CASCADE")], ProbeChecks.ProbeNodeStates, cancellationToken)
         && await TableMatchesAsync(db, "ProbeResults",
             [
                 ("RunId", "INTEGER", true, 1), ("NodeId", "INTEGER", true, 2),
                 ("TcpOutcome", "INTEGER", true, 0), ("TcpLatencyMs", "INTEGER", false, 0),
                 ("UdpOutcome", "INTEGER", true, 0), ("UdpLatencyMs", "INTEGER", false, 0),
             ],
-            [("Nodes", "NodeId", "Id", "CASCADE"), ("ProbeRuns", "RunId", "Id", "CASCADE")],
-            ["CK_ProbeResults_Tcp", "CK_ProbeResults_Udp"], cancellationToken)
+            [], [("Nodes", "NodeId", "Id", "CASCADE"), ("ProbeRuns", "RunId", "Id", "CASCADE")], ProbeChecks.ProbeResults, cancellationToken)
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_Name", true, ["Name"], cancellationToken)
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_TokenHash", true, ["TokenHash"], cancellationToken)
         && await IndexMatchesAsync(db, "Probes", "IX_Probes_OwnerUserId", false, ["OwnerUserId"], cancellationToken)
@@ -883,21 +886,29 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         StorageContext db,
         string table,
         (string Name, string Type, bool NotNull, int PrimaryKey)[] columns,
+        (string Column, string Value)[] defaults,
         (string Table, string From, string To, string OnDelete)[] foreignKeys,
-        string[] checks,
+        (string Name, string Sql)[] checks,
         CancellationToken cancellationToken)
     {
-        var sql = await ReadRowsAsync(db, $"SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = '{table}'",
+        var tables = await ReadRowsAsync(db, $"SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = '{table}'",
             reader => reader.GetString(0), cancellationToken);
-        if (sql.Count != 1 || checks.Any(check => !sql[0].Contains(check, StringComparison.Ordinal))
-            || sql[0].Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase))
+        if (tables.Count != 1)
+            return false;
+        // Compare whole constraints regardless of line breaks. A comment could hide a constraint that no longer applies.
+        string sql = string.Join(' ', tables[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (checks.Any(check => !sql.Contains($"CONSTRAINT \"{check.Name}\" CHECK ({check.Sql})", StringComparison.Ordinal))
+            || sql.Contains("--", StringComparison.Ordinal) || sql.Contains("/*", StringComparison.Ordinal)
+            || sql.Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase))
             return false;
 
         var actualColumns = await ReadRowsAsync(db, $"PRAGMA table_info(\"{table}\")",
-            reader => (reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(5)), cancellationToken);
+            reader => (Column: (reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(5)),
+                Default: reader.IsDBNull(4) ? null : reader.GetString(4)), cancellationToken);
         var actualForeignKeys = await ReadRowsAsync(db, $"PRAGMA foreign_key_list(\"{table}\")",
             reader => (reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(6)), cancellationToken);
-        return actualColumns.SequenceEqual(columns)
+        return actualColumns.Select(x => x.Column).SequenceEqual(columns)
+            && actualColumns.Where(x => x.Default is not null).Select(x => (x.Column.Item1, x.Default!)).SequenceEqual(defaults)
             && actualForeignKeys.Count == foreignKeys.Length && foreignKeys.All(actualForeignKeys.Contains);
     }
 
