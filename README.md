@@ -589,7 +589,8 @@ server and needs no database or SQLite library.
    with mode `0600` on Unix. Enable automatic clock synchronization on the probe
    and nodes. Shadowsocks 2022 allows only 30 seconds of clock skew.
 4. Run `ss-uri-gen-probe` from that directory, then check the results with
-   `ss-uri-gen probe status` on the management host.
+   `ss-uri-gen probe status` on the management host. Restart `ss-uri-gen-probe`
+   after changing its configuration.
 
 ```json
 {
@@ -615,32 +616,43 @@ Each entry needs a distinct name matching its token. Use HTTPS for remote
 servers. Direct local connections also accept `http://localhost:5000`,
 `http://127.0.0.1:5000`, `http://[::1]:5000` or a Unix socket specified as
 `http://unix:/run/server.sock`, `unix:/run/server.sock` or `unix:///run/server.sock`.
+Append an optional API path prefix after the socket path, for example
+`http://unix:/run/server.sock:/prefix`. On Windows, put a slash before the drive
+letter, as in `http://unix:/C:/path/server.sock` or `http://unix:/C:/path/server.sock:/prefix`.
 Local HTTP and socket requests bypass system proxies and send no forwarding headers.
 
 - Each entry runs independently. The first run waits a random time from zero
   to `Jitter` (default zero). Subsequent runs start `Interval` plus a fresh
   random delay apart. `Interval` must be at least one minute and `Jitter` at
   most one interval. Missed runs are skipped. Stopping the service discards
-  unfinished results.
+  unfinished results. Use the `TimeSpan` format `[d.]hh:mm:ss`. Write 24 hours
+  as `1.00:00:00`.
 - `Concurrency` limits simultaneous nodes per entry (1–256, default 32).
   Each node gets parallel TCP and UDP tests with independent `Timeout` values
   of 1–60 seconds. Enable at least one of `IPv4` and `IPv6`. These flags filter
-  targets on the server only. Resolving a node's address is outside the latency measurement.
+  targets on the server only. On an IPv4-only machine, set `IPv6` to `false`.
+  Resolving a node's address is outside the latency measurement. If the local
+  system has no route or lacks support for an address family, the probe can try
+  the next resolved address before connecting or sending data.
 - The node receives `DNSEndpoint` as a host and port, for example `dns.example.org:53`
   or `[2001:db8::53]:53`. The probe never resolves that name locally. A valid
   matching reply to a query for the root NS records proves connectivity even
   if the resolver returns an error. UDP retries every second with a fresh encrypted packet.
 - Each node gets **one TCP test**. If the node has TCP Fast Open enabled, the
   probe supplies the encrypted request at connect time. It never retries a failed
-  connection with ordinary TCP. If the OS refuses to enable Fast Open, the probe
-  warns once and uses ordinary TCP. A successful DNS exchange alone cannot prove
+  connection with ordinary TCP. The probe warns once and uses ordinary TCP only
+  when the OS explicitly rejects setting the Fast Open socket option. Linux and
+  macOS may silently fall back under kernel policy without triggering this warning.
+  A successful DNS exchange alone cannot prove
   that data traveled in the SYN, for example when the host has TFO disabled or
   has no cookie yet.
 - A 409 when starting a run means that the name and token disagree or the probe
   has more than 10,000 eligible nodes. Check the logged server message. The probe
   waits for the next cycle. It submits the entire run in one PUT and drops the
-  report on 404 or 409. For 429, 503 and transient failures, it honors
-  `Retry-After` and uses bounded retries.
+  report on 404 or 409. For 429, 503 and transient failures, the probe retries
+  with exponential backoff and jitter until the next scheduled run. Backoff
+  is capped at 60 seconds. A server's `Retry-After` can extend the wait up to
+  15 minutes. The probe logs any runs it skips during that cooldown.
 
 ### Running the probe with systemd
 
@@ -658,8 +670,10 @@ user its owner. Grant that account access to the socket if using one.
 
 `Fwmark` defaults to zero. A nonzero unsigned 32-bit value sets `SO_MARK` on
 Linux or `SO_USER_COOKIE` on FreeBSD for node TCP and UDP sockets only. API
-requests and system DNS lookups are unaffected. Other platforms reject a nonzero
-value. For Linux 5.17 or newer, use `systemctl edit ss-uri-gen-probe.service` to
+requests and system DNS lookups are unaffected. At startup the probe checks
+each nonzero mark on a temporary UDP socket and exits if it cannot set the mark.
+Other platforms reject a nonzero value.
+For Linux 5.17 or newer, use `systemctl edit ss-uri-gen-probe.service` to
 add the following drop-in and restart the service. On older kernels, replace
 `CAP_NET_RAW` with `CAP_NET_ADMIN` (see [socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)).
 

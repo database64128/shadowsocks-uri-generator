@@ -89,4 +89,75 @@ jobs:
           output=$("$exe" 2>&1) || status=$?
           echo "$output"
           [[ $status == 1 && "$output" == *"Configure at least one entry in Probes."* ]]
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" - "$exe" <<'PY'
+          import json
+          import os
+          import signal
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+
+          token = "A" * 43
+          requests = []
+
+          class Api(BaseHTTPRequestHandler):
+              def handle_probe(self):
+                  self.connection.settimeout(10)
+                  assert self.headers.get("Authorization") == "Bearer " + token
+                  body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                  requests.append((self.command, self.path, body))
+                  if self.command == "POST":
+                      data = b'{"runId":327,"targets":[]}'
+                      self.send_response(201)
+                      self.send_header("Content-Type", "application/json")
+                      self.send_header("Content-Length", str(len(data)))
+                      self.end_headers()
+                      self.wfile.write(data)
+                  else:
+                      self.send_response(204)
+                      self.end_headers()
+
+              do_POST = do_PUT = handle_probe
+
+          exe = Path(sys.argv[1]).resolve()
+          windows = os.name == "nt"
+          if windows:
+              # CTRL_BREAK must target only the child's process group, on a shared console.
+              import ctypes
+              if not ctypes.windll.kernel32.GetConsoleCP():
+                  assert ctypes.windll.kernel32.AllocConsole()
+
+          with HTTPServer(("127.0.0.1", 0), Api) as api, tempfile.TemporaryDirectory() as work:
+              api.timeout = 20
+              config = {"Name": "smoke", "APIToken": token, "APIBaseUrl": f"http://127.0.0.1:{api.server_port}",
+                        "Interval": "00:01:00", "Timeout": "00:00:01", "DNSEndpoint": "dns.invalid:53",
+                        "IPv4": True, "IPv6": False}
+              Path(work, "appsettings.json").write_text(json.dumps({"Probes": [config]}), encoding="utf-8")
+              log = Path(work, "probe.log")
+              with log.open("wb") as output:
+                  probe = subprocess.Popen([exe], cwd=work, stdout=output, stderr=subprocess.STDOUT,
+                                           creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
+                  try:
+                      api.handle_request()
+                      assert requests == [("POST", "/probe/v1/runs", {"name": "smoke", "ipv4": True, "ipv6": False})]
+                      api.handle_request()
+                      assert requests[1:] == [("PUT", "/probe/v1/runs/327/results", {"results": []})]
+                      until = time.monotonic() + 10
+                      while "completed run 327 with 0 results" not in log.read_text(encoding="utf-8"):
+                          assert probe.poll() is None and time.monotonic() < until, "No run completion"
+                          time.sleep(0.05)
+                      probe.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGTERM)
+                      assert probe.wait(timeout=10) == 0, "Probe did not shut down cleanly"
+                      print("Probe exited gracefully with code 0.")
+                  finally:
+                      if probe.poll() is None:
+                          probe.kill()
+                          probe.wait()
+                      print(log.read_text(encoding="utf-8"))
+          PY
           [[ ! -e extracted ]]
