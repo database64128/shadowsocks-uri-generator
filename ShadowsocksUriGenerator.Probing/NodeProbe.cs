@@ -12,9 +12,12 @@ using System.Security.Cryptography;
 namespace ShadowsocksUriGenerator.Probing;
 
 internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<string, IPAddress[]>? resolver = null,
-    Func<IPEndPoint, ProtocolType, Socket>? socketFactory = null)
+    Action<IPEndPoint, ProtocolType>? beforeConnect = null, Action<IPEndPoint, uint>? checkRoute = null)
 {
+    private readonly SemaphoreSlim _resolverSlots = new(options.Concurrency, options.Concurrency);
     private readonly ConcurrentDictionary<string, byte> _loggedErrors = new();
+
+    public void BeginRun() => _loggedErrors.Clear();
 
     public async Task<ProbeResult> TestAsync(ProbeTarget target, CancellationToken cancellationToken)
     {
@@ -32,9 +35,9 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
             if (addresses.Length == 0)
                 return Failure(ProbeOutcome.ConnectFailed);
 
-            var endpoints = Array.ConvertAll(addresses, address => new IPEndPoint(address, target.Port));
-            var tcp = MeasureAsync(client, endpoints, ProtocolType.Tcp, target.TcpFastOpen, cancellationToken);
-            var udp = MeasureAsync(client, endpoints, ProtocolType.Udp, false, cancellationToken);
+            var endpoint = SelectEndpoint(addresses, target.Port, cancellationToken);
+            var tcp = MeasureAsync(client, endpoint, ProtocolType.Tcp, target.TcpFastOpen, cancellationToken);
+            var udp = MeasureAsync(client, endpoint, ProtocolType.Udp, false, cancellationToken);
             await Task.WhenAll(tcp, udp);
             var (tcpOutcome, tcpLatency) = await tcp;
             var (udpOutcome, udpLatency) = await udp;
@@ -43,15 +46,61 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Failure(ReportError(ex));
+            return Failure(ReportError(ex, routeChecked: false));
         }
     }
 
     private async Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
     {
-        // A blocking system resolver may outlive the caller. Keep it off the pool serving other probes.
-        return await Task.Factory.StartNew(() => (resolver ?? Dns.GetHostAddresses)(host), CancellationToken.None,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(options.Timeout, cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(options.Timeout);
+        try
+        {
+            await _resolverSlots.WaitAsync(timeout.Token);
+            // A blocking system lookup can outlive its caller. Only the resolver can return its slot.
+            return await Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    return (resolver ?? Dns.GetHostAddresses)(host);
+                }
+                finally
+                {
+                    _resolverSlots.Release();
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(timeout.Token);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            ex is TimeoutException or OperationCanceledException or SocketException { SocketErrorCode: SocketError.TimedOut })
+        {
+            throw new SocketException((int)SocketError.TryAgain);
+        }
+    }
+
+    private IPEndPoint SelectEndpoint(IPAddress[] addresses, int port, CancellationToken cancellationToken)
+    {
+        for (int i = 0; ; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var endpoint = new IPEndPoint(addresses[i], port);
+            try
+            {
+                (checkRoute ?? CheckRoute)(endpoint, options.Fwmark);
+                return endpoint;
+            }
+            catch (SocketException ex) when (IsLocalRouteError(ex) && i + 1 < addresses.Length)
+            {
+                // Only a failed local route check permits trying the next address.
+            }
+        }
+    }
+
+    private static void CheckRoute(IPEndPoint endpoint, uint mark)
+    {
+        // UDP connect selects a local route without transmitting a packet.
+        using var socket = new Socket(endpoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        SocketMark.Apply(socket, mark);
+        socket.Connect(endpoint);
     }
 
     internal static ShadowsocksKey? CreateKey(ProbeTarget target)
@@ -72,54 +121,42 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
         }
     }
 
-    private async Task<(ProbeOutcome, int?)> MeasureAsync(ShadowsocksClient client, IPEndPoint[] endpoints,
+    private async Task<(ProbeOutcome, int?)> MeasureAsync(ShadowsocksClient client, IPEndPoint endpoint,
         ProtocolType protocol, bool fastOpen, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(options.Timeout);
         try
         {
-            for (int i = 0; ; i++)
+            timeout.Token.ThrowIfCancellationRequested();
+            using var socket = new Socket(endpoint.AddressFamily,
+                protocol == ProtocolType.Tcp ? SocketType.Stream : SocketType.Dgram, protocol);
+            SocketMark.Apply(socket, options.Fwmark);
+            beforeConnect?.Invoke(endpoint, protocol);
+            int latency;
+            if (protocol == ProtocolType.Tcp)
             {
-                timeout.Token.ThrowIfCancellationRequested();
-                var endpoint = endpoints[i];
-                ProbeStream? stream = null;
-                bool udpConnected = false;
-                try
-                {
-                    using var socket = socketFactory?.Invoke(endpoint, protocol) ?? new Socket(endpoint.AddressFamily,
-                        protocol == ProtocolType.Tcp ? SocketType.Stream : SocketType.Dgram, protocol);
-                    SocketMark.Apply(socket, options.Fwmark);
-                    int latency;
-                    if (protocol == ProtocolType.Tcp)
-                    {
-                        using (stream = new ProbeStream(socket, endpoint, fastOpen, logger))
-                            latency = await TcpAsync(client, stream, timeout.Token);
-                    }
-                    else
-                    {
-                        await socket.ConnectAsync(endpoint, timeout.Token);
-                        udpConnected = true;
-                        latency = await UdpAsync(client, socket, timeout.Token);
-                    }
-                    timeout.Token.ThrowIfCancellationRequested();
-                    return (ProbeOutcome.Success, latency);
-                }
-                catch (SocketException ex) when (IsLocalRouteError(ex) && i + 1 < endpoints.Length && !udpConnected && stream?.Committed != true)
-                {
-                    // Only a local failure before connecting or sending any data permits another address.
-                }
+                using var stream = new ProbeStream(socket, endpoint, fastOpen, logger);
+                latency = await TcpAsync(client, stream, timeout.Token);
             }
+            else
+            {
+                await socket.ConnectAsync(endpoint, timeout.Token);
+                latency = await UdpAsync(client, socket, timeout.Token);
+            }
+            timeout.Token.ThrowIfCancellationRequested();
+            return (ProbeOutcome.Success, latency);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            return (ReportError(ex), null);
+            return (ReportError(ex, routeChecked: true), null);
         }
     }
 
-    private ProbeOutcome ReportError(Exception error)
+    private ProbeOutcome ReportError(Exception error, bool routeChecked)
     {
-        var outcome = Classify(error);
+        var outcome = !routeChecked && error is SocketException route && IsLocalRouteError(route)
+            ? ProbeOutcome.LocalError : Classify(error);
         if (outcome == ProbeOutcome.LocalError)
         {
             var code = error.GetBaseException() is SocketException socket ? socket.SocketErrorCode.ToString() : error.GetType().Name;
@@ -139,7 +176,7 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
         SocketException
         {
             SocketErrorCode: SocketError.ConnectionRefused or SocketError.ConnectionReset or SocketError.ConnectionAborted
-                or SocketError.HostUnreachable or SocketError.HostDown or SocketError.HostNotFound
+                or SocketError.NetworkUnreachable or SocketError.HostUnreachable or SocketError.HostDown or SocketError.HostNotFound
                 or SocketError.NoData or SocketError.NetworkReset or SocketError.Shutdown
         } => ProbeOutcome.ConnectFailed,
         IOException { InnerException: { } cause } => Classify(cause),
@@ -187,7 +224,7 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
                         return (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
                 }
             }
-            catch (SocketException ex) when (IsLocalRouteError(ex) || Classify(ex) == ProbeOutcome.ConnectFailed)
+            catch (SocketException ex) when (ex.SocketErrorCode != SocketError.NetworkUnreachable && Classify(ex) == ProbeOutcome.ConnectFailed)
             {
                 // A connected UDP socket may surface ICMP errors on either send or receive.
                 lastError = ex;

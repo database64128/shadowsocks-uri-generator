@@ -75,6 +75,7 @@ internal sealed class ProbeRunner(ProbeOptions options, HttpClient client, ILogg
         if (run is null)
             return;
 
+        _probe.BeginRun();
         var results = new ProbeResult[run.Targets.Length];
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = options.Concurrency, CancellationToken = cancellationToken };
         await Parallel.ForAsync(0, results.Length, parallel, async (index, token) =>

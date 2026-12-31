@@ -134,7 +134,8 @@ public sealed class NodeProbeTests
         var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var options = Options with { Timeout = TimeSpan.FromSeconds(cancel ? 30 : 2) };
-        var probe = new NodeProbe(options, new TestProbeLogger(), host =>
+        var logger = new TestProbeLogger();
+        var probe = new NodeProbe(options, logger, host =>
         {
             started.SetResult(Thread.CurrentThread.IsThreadPoolThread);
             release.Task.GetAwaiter().GetResult();
@@ -157,7 +158,8 @@ public sealed class NodeProbeTests
             else
             {
                 var result = await stalled.WaitAsync(TimeSpan.FromSeconds(5));
-                await Assert.That((result.TcpOutcome, result.UdpOutcome)).IsEqualTo((ProbeOutcome.Timeout, ProbeOutcome.Timeout));
+                await Assert.That((result.TcpOutcome, result.UdpOutcome)).IsEqualTo((ProbeOutcome.LocalError, ProbeOutcome.LocalError));
+                await Assert.That(logger.Text).Contains("TryAgain");
                 await Assert.That(elapsed.Elapsed.TotalSeconds is >= 1.8 and < 6).IsTrue();
             }
             await Assert.That(onPool).IsFalse();
@@ -169,24 +171,96 @@ public sealed class NodeProbeTests
     }
 
     [Test]
+    public async Task BlockedResolversKeepTheirSlotsAcrossBatches()
+    {
+        using var node = new TestProbeNode();
+        var target = node.Target with { Host = "blocked.invalid" };
+        var options = Options with { Concurrency = 2, Timeout = TimeSpan.FromSeconds(1) };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var probe = new NodeProbe(options, new TestProbeLogger(), _ =>
+        {
+            Interlocked.Increment(ref calls);
+            release.Task.GetAwaiter().GetResult();
+            return [];
+        });
+        try
+        {
+            for (int batch = 0; batch < 2; batch++)
+            {
+                probe.BeginRun();
+                var results = await Task.WhenAll(probe.TestAsync(target, node.Token), probe.TestAsync(target, node.Token));
+                await Assert.That(results.All(r => r.TcpOutcome == ProbeOutcome.LocalError && r.UdpOutcome == ProbeOutcome.LocalError)).IsTrue();
+            }
+            await Assert.That(calls).IsEqualTo(options.Concurrency);
+
+            using var stop = new CancellationTokenSource();
+            var waiting = probe.TestAsync(target, stop.Token);
+            stop.Cancel();
+            await Assert.That(async () => await waiting).Throws<OperationCanceledException>();
+            await Assert.That(calls).IsEqualTo(options.Concurrency);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        await probe.TestAsync(target, node.Token);
+        await Assert.That(calls).IsEqualTo(options.Concurrency + 1);
+    }
+
+    [Test]
+    public async Task ResolverTimeoutIsLoggedOncePerRun()
+    {
+        using var node = new TestProbeNode();
+        var target = node.Target with { Host = "timeout.invalid" };
+        var logger = new TestProbeLogger();
+        var probe = new NodeProbe(Options, logger, _ => throw new TimeoutException());
+        for (int run = 1; run <= 2; run++)
+        {
+            probe.BeginRun();
+            var results = await Task.WhenAll(probe.TestAsync(target, node.Token), probe.TestAsync(target, node.Token));
+            await Assert.That(results.All(r => r.TcpOutcome == ProbeOutcome.LocalError && r.UdpOutcome == ProbeOutcome.LocalError)).IsTrue();
+            await Assert.That(logger.Text.Split("TryAgain").Length - 1).IsEqualTo(run);
+        }
+    }
+
+    [Test]
+    public async Task NetworkUnreachableDuringConnectDoesNotTryAnotherAddress()
+    {
+        using var node = new TestProbeNode();
+        int checks = 0, tcp = 0, udp = 0;
+        var probe = new NodeProbe(Options, new TestProbeLogger(), _ => [IPAddress.Loopback, IPAddress.IPv6Loopback], (_, protocol) =>
+        {
+            if (protocol == ProtocolType.Tcp)
+                Interlocked.Increment(ref tcp);
+            else
+                Interlocked.Increment(ref udp);
+            throw new SocketException((int)SocketError.NetworkUnreachable);
+        }, checkRoute: (_, _) => checks++);
+        var result = await probe.TestAsync(node.Target with { Host = "dual.invalid" }, node.Token);
+        await Assert.That(checks).IsEqualTo(1);
+        await Assert.That((result.TcpOutcome, result.UdpOutcome, tcp, udp)).IsEqualTo((ProbeOutcome.ConnectFailed, ProbeOutcome.ConnectFailed, 1, 1));
+    }
+
+    [Test]
     [Arguments(SocketError.NetworkUnreachable)]
     [Arguments(SocketError.AddressFamilyNotSupported)]
     public async Task OnlyLocalRouteErrorsTryAnotherAddress(SocketError error)
     {
         using var node = new TestProbeNode();
-        int attempts = 0;
-        var probe = new NodeProbe(Options, new TestProbeLogger(), _ => [IPAddress.IPv6Loopback, IPAddress.Loopback], (endpoint, protocol) =>
+        var checks = new List<IPAddress>();
+        var probe = new NodeProbe(Options, new TestProbeLogger(), _ => [IPAddress.IPv6Loopback, IPAddress.Loopback], checkRoute: (endpoint, _) =>
         {
-            Interlocked.Increment(ref attempts);
+            checks.Add(endpoint.Address);
             if (endpoint.AddressFamily == AddressFamily.InterNetworkV6)
                 throw new SocketException((int)error);
-            return OpenSocket(endpoint, protocol);
         });
         var replies = Task.WhenAll(node.TcpAsync(), node.UdpAsync());
         var result = await probe.TestAsync(node.Target with { Host = "dual.invalid", TcpFastOpen = true }, node.Token);
         await Assert.That((result.TcpOutcome, result.UdpOutcome)).IsEqualTo((ProbeOutcome.Success, ProbeOutcome.Success));
         await replies;
-        await Assert.That((attempts, node.Connections, node.Pending)).IsEqualTo((4, 1, false));
+        await Assert.That(checks.SequenceEqual([IPAddress.IPv6Loopback, IPAddress.Loopback])).IsTrue();
+        await Assert.That((node.Connections, node.Pending)).IsEqualTo((1, false));
     }
 
     [Test]
@@ -194,9 +268,17 @@ public sealed class NodeProbeTests
     {
         using var node = new TestProbeNode();
         var logger = new TestProbeLogger();
-        var probe = new NodeProbe(Options with { Name = "test-network" }, logger, _ => [IPAddress.IPv6Loopback, IPAddress.Loopback],
-            (_, _) => throw new SocketException((int)SocketError.NetworkUnreachable));
+        int attempts = 0;
+        var marks = new List<uint>();
+        var probe = new NodeProbe(Options with { Name = "test-network", Fwmark = 42 }, logger, _ => [IPAddress.IPv6Loopback, IPAddress.Loopback],
+            beforeConnect: (_, _) => Interlocked.Increment(ref attempts), checkRoute: (_, mark) =>
+            {
+                marks.Add(mark);
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+            });
         var result = await probe.TestAsync(node.Target with { Host = "dual.invalid" }, node.Token);
+        await Assert.That(marks.SequenceEqual([42u, 42u])).IsTrue();
+        await Assert.That(attempts).IsEqualTo(0);
         await Assert.That((result.TcpOutcome, result.UdpOutcome)).IsEqualTo((ProbeOutcome.LocalError, ProbeOutcome.LocalError));
         await Assert.That(logger.Text).Contains("test-network");
         await Assert.That(logger.Text).Contains("NetworkUnreachable");
@@ -216,7 +298,7 @@ public sealed class NodeProbeTests
         using var second = new TcpClient();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         var fill = second.ConnectAsync(endpoint, timeout.Token).AsTask();
-        using var socket = OpenSocket(endpoint, ProtocolType.Tcp);
+        using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         using var stream = new ProbeStream(socket, endpoint, fastOpen: true, new TestProbeLogger());
         var write = stream.WriteAsync(new byte[64], timeout.Token).AsTask();
         await Assert.That(async () => await write.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
@@ -229,20 +311,16 @@ public sealed class NodeProbeTests
         using var node = new TestProbeNode();
         node.CloseTcp();
         int attempts = 0;
-        var probe = new NodeProbe(Options, new TestProbeLogger(), _ => [IPAddress.Loopback, IPAddress.Loopback], (endpoint, protocol) =>
+        var probe = new NodeProbe(Options, new TestProbeLogger(), _ => [IPAddress.Loopback, IPAddress.Loopback], (_, protocol) =>
         {
             if (protocol == ProtocolType.Tcp)
                 Interlocked.Increment(ref attempts);
-            return OpenSocket(endpoint, protocol);
         });
         var reply = node.UdpAsync();
         var result = await probe.TestAsync(node.Target with { Host = "dual.invalid", TcpFastOpen = true }, node.Token);
         await reply;
         await Assert.That((attempts, result.TcpOutcome, result.UdpOutcome)).IsEqualTo((1, ProbeOutcome.ConnectFailed, ProbeOutcome.Success));
     }
-
-    private static Socket OpenSocket(IPEndPoint endpoint, ProtocolType protocol) =>
-        new(endpoint.AddressFamily, protocol == ProtocolType.Tcp ? SocketType.Stream : SocketType.Dgram, protocol);
 
     [Test]
     public async Task UdpRecoversAfterAnInitialPortRefusal()
@@ -278,7 +356,7 @@ public sealed class NodeProbeTests
         foreach (var error in new[] { SocketError.ConnectionRefused, SocketError.ConnectionReset, SocketError.HostUnreachable })
             await Assert.That(NodeProbe.Classify(new IOException("read", new SocketException((int)error)))).IsEqualTo(ProbeOutcome.ConnectFailed);
         await Assert.That(NodeProbe.Classify(new SocketException((int)SocketError.AccessDenied))).IsEqualTo(ProbeOutcome.LocalError);
-        await Assert.That(NodeProbe.Classify(new SocketException((int)SocketError.NetworkUnreachable))).IsEqualTo(ProbeOutcome.LocalError);
+        await Assert.That(NodeProbe.Classify(new SocketException((int)SocketError.NetworkUnreachable))).IsEqualTo(ProbeOutcome.ConnectFailed);
         await Assert.That(NodeProbe.Classify(new CryptographicException())).IsEqualTo(ProbeOutcome.InvalidResponse);
     }
 
