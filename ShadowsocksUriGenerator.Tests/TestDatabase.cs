@@ -49,7 +49,9 @@ internal static class TestDatabase
         );
         """;
 
-    public const string DropProbeTablesSql = "DROP TABLE ProbeResults; DROP TABLE ProbeNodeStates; DROP TABLE ProbeRuns; DROP TABLE Probes; ";
+    public const string DropRuleTablesSql = "DROP TABLE TagRuleConditions; DROP TABLE TagRules; ";
+
+    public const string DropProbeTablesSql = DropRuleTablesSql + "DROP TABLE ProbeResults; DROP TABLE ProbeNodeStates; DROP TABLE ProbeRuns; DROP TABLE Probes; ";
 
     public const string RecreateV14NodesSql = DropProbeTablesSql + "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
 

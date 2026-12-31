@@ -11,7 +11,7 @@ public sealed class SqliteV16MigrationTests
     private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     private static readonly DateTimeOffset Time = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private const string SchemaSql = "SELECT json_array(type, name, tbl_name, sql) FROM sqlite_schema ORDER BY type, name";
-    private const string OldTablesSql = "SELECT json_array(type, name, rootpage, CASE WHEN name != 'Nodes' THEN sql END) FROM sqlite_schema WHERE tbl_name NOT LIKE 'Probe%' ORDER BY type, name";
+    private const string OldTablesSql = "SELECT json_array(type, name, rootpage, CASE WHEN name != 'Nodes' THEN sql END) FROM sqlite_schema WHERE tbl_name NOT LIKE 'Probe%' AND tbl_name NOT LIKE 'TagRule%' ORDER BY type, name";
     private const string DataSql = """
         SELECT json_array(Id, Name, DeliverySecret) FROM Users
         UNION ALL SELECT json_array(UserId, GroupId, RemoteUserName, Method, Password) FROM Memberships
@@ -95,6 +95,8 @@ public sealed class SqliteV16MigrationTests
         using var store = await CreateAsync(connection);
         var fresh = await TestDatabase.ReadSchemaAsync(connection);
         await ExecuteAsync(connection, $"""
+            DROP TABLE TagRuleConditions;
+            DROP TABLE TagRules;
             ALTER TABLE Nodes DROP COLUMN TcpFastOpen;
             UPDATE Revisions SET SchemaVersion = 16;
             INSERT INTO NodeValues VALUES (1, 0, 1, 'tFo'), (1, 0, 2, 'other'), (1, 0, 3, 'TFO'),
@@ -110,7 +112,7 @@ public sealed class SqliteV16MigrationTests
 
         await Assert.That((await TestDatabase.ReadSchemaAsync(connection)).SequenceEqual(fresh)).IsTrue();
         await Assert.That((await ReadAsync(connection, OldTablesSql)).SequenceEqual(oldTables)).IsTrue();
-        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(17);
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         var nodes = await store.ReadAsync(db => db.Nodes.OrderBy(x => x.Id).ToArrayAsync());
         await Assert.That((nodes[0].TcpFastOpen, nodes[0].EndpointVersion)).IsEqualTo((true, 1L));
         await Assert.That((nodes[1].TcpFastOpen, nodes[1].EndpointVersion)).IsEqualTo((false, 0L));
@@ -130,6 +132,8 @@ public sealed class SqliteV16MigrationTests
         await using var connection = new SqliteConnection(ConnectionString);
         using var store = await CreateAsync(connection);
         await ExecuteAsync(connection, """
+            DROP TABLE TagRuleConditions;
+            DROP TABLE TagRules;
             ALTER TABLE Nodes DROP COLUMN TcpFastOpen;
             UPDATE Revisions SET SchemaVersion = 16;
             UPDATE NodeValues SET Value = 'tfo';

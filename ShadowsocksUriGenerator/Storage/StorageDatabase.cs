@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 17;
+    public const int CurrentSchemaVersion = 18;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV17Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV18Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -172,6 +172,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 schemaVersion = 17;
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 17 WHERE Id = 1", cancellationToken);
             }
+            if (schemaVersion == 17)
+            {
+                await UpgradeV17ToV18Async(db, cancellationToken);
+                schemaVersion = 18;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 18 WHERE Id = 1", cancellationToken);
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -179,8 +185,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGroupServerIdsAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV17Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v17 layout.");
+            if (!await SchemaStructureMatchesV18Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v18 layout.");
             if (!migrateNodes)
                 await NormalizeNodeUuidsAsync(db, cancellationToken);
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
@@ -751,6 +757,26 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             DELETE FROM "NodeValues" WHERE "IsIdentityPsk" = 0 AND "Value" = 'TFO' COLLATE NOCASE;
             """, cancellationToken);
 
+    private static Task UpgradeV17ToV18Async(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE "TagRules" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_TagRules" PRIMARY KEY,
+                "Tag" TEXT NOT NULL,
+                CONSTRAINT "CK_TagRules_Tag" CHECK (typeof(Tag) = 'text' AND length(Tag) BETWEEN 1 AND 512 AND instr(Tag, char(0)) = 0 AND trim(Tag) <> '')
+            );
+            CREATE TABLE "TagRuleConditions" (
+                "RuleId" INTEGER NOT NULL,
+                "Kind" INTEGER NOT NULL,
+                "ProbeId" INTEGER NOT NULL,
+                CONSTRAINT "PK_TagRuleConditions" PRIMARY KEY ("RuleId", "Kind", "ProbeId"),
+                CONSTRAINT "CK_TagRuleConditions_Kind" CHECK (typeof(Kind) = 'integer' AND Kind IN (0, 1, 2, 3)),
+                CONSTRAINT "FK_TagRuleConditions_Probes_ProbeId" FOREIGN KEY ("ProbeId") REFERENCES "Probes" ("Id") ON DELETE RESTRICT,
+                CONSTRAINT "FK_TagRuleConditions_TagRules_RuleId" FOREIGN KEY ("RuleId") REFERENCES "TagRules" ("Id") ON DELETE CASCADE
+            );
+            CREATE INDEX "IX_TagRules_Tag" ON "TagRules" ("Tag");
+            CREATE INDEX "IX_TagRuleConditions_ProbeId" ON "TagRuleConditions" ("ProbeId");
+            """, cancellationToken);
+
     private static async Task CheckForeignKeysAsync(StorageContext db, int version, string[] tables, CancellationToken cancellationToken)
     {
         foreach (string table in tables)
@@ -761,11 +787,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         }
     }
 
-    private static async Task<bool> SchemaMatchesV17Async(StorageContext db, CancellationToken cancellationToken) =>
+    private static async Task<bool> SchemaMatchesV18Async(StorageContext db, CancellationToken cancellationToken) =>
         !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV17Async(db, cancellationToken);
+        && await SchemaStructureMatchesV18Async(db, cancellationToken);
 
-    private static async Task<bool> SchemaStructureMatchesV17Async(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> SchemaStructureMatchesV18Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -804,7 +830,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             || !membershipsSql[0].Contains("CK_Memberships_RemoteUserName", StringComparison.Ordinal)
             || !await IndexMatchesAsync(db, "Memberships", "IX_Memberships_GroupId_RemoteUserName", true, ["GroupId", "RemoteUserName"], cancellationToken)
             || !await NodeSchemaMatchesAsync(db, cancellationToken)
-            || !await ProbeSchemaMatchesAsync(db, cancellationToken))
+            || !await ProbeSchemaMatchesAsync(db, cancellationToken)
+            || !await TagRuleSchemaMatchesAsync(db, cancellationToken))
             return false;
         var sampleCols = await ReadRowsAsync(db, "PRAGMA table_info(\"SsmTrafficSamples\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2)), cancellationToken);
         if (!sampleCols.Any(x => string.Equals(x.Name, "CollectedAt", StringComparison.Ordinal))
@@ -891,6 +918,17 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         && await IndexMatchesAsync(db, "ProbeNodeStates", "IX_ProbeNodeStates_NodeId", false, ["NodeId"], cancellationToken)
         && await IndexMatchesAsync(db, "ProbeResults", "sqlite_autoindex_ProbeResults_1", true, ["RunId", "NodeId"], cancellationToken)
         && await IndexMatchesAsync(db, "ProbeResults", "IX_ProbeResults_NodeId_RunId", false, ["NodeId", "RunId"], cancellationToken);
+
+    private static async Task<bool> TagRuleSchemaMatchesAsync(StorageContext db, CancellationToken cancellationToken) =>
+        await TableMatchesAsync(db, "TagRules",
+            [("Id", "INTEGER", true, 1), ("Tag", "TEXT", true, 0)],
+            [], [], ProbeChecks.TagRules, cancellationToken)
+        && await TableMatchesAsync(db, "TagRuleConditions",
+            [("RuleId", "INTEGER", true, 1), ("Kind", "INTEGER", true, 2), ("ProbeId", "INTEGER", true, 3)],
+            [], [("TagRules", "RuleId", "Id", "CASCADE"), ("Probes", "ProbeId", "Id", "RESTRICT")], ProbeChecks.TagRuleConditions, cancellationToken)
+        && await IndexMatchesAsync(db, "TagRules", "IX_TagRules_Tag", false, ["Tag"], cancellationToken)
+        && await IndexMatchesAsync(db, "TagRuleConditions", "sqlite_autoindex_TagRuleConditions_1", true, ["RuleId", "Kind", "ProbeId"], cancellationToken)
+        && await IndexMatchesAsync(db, "TagRuleConditions", "IX_TagRuleConditions_ProbeId", false, ["ProbeId"], cancellationToken);
 
     private static async Task<bool> TableMatchesAsync(
         StorageContext db,

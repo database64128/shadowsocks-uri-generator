@@ -109,14 +109,14 @@ public class JsonMigrationIntegrationTests
     }
 
     [Test]
-    public async Task ImportCreatesEmptyProbeTablesThatTheServerAccepts()
+    public async Task ImportCreatesEmptyProbeAndTagRuleTablesThatTheServerAccepts()
     {
         var directory = Path.Combine(Environment.CurrentDirectory, $"ss-uri-gen-migrate-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "Users.json"), """{"Version":4,"Users":{"alice":{"Uuid":"alice-id"}}}""");
-            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"Nodes":{"node":{"Host":"example.com","Port":8388,"Tags":["one","two"]}}}}}""");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), """{"Version":2,"Groups":{"alpha":{"Nodes":{"node":{"Host":"example.com","Port":8388,"Tags":["one","TFO","two"],"IdentityPSKs":["TFO","key"]}}}}}""");
             var (exitCode, _) = await RunMigration(directory, Path.Combine(directory, "data.db"));
             await Assert.That(exitCode).IsEqualTo(0);
 
@@ -127,10 +127,11 @@ public class JsonMigrationIntegrationTests
                 await using var command = connection.CreateCommand();
                 command.CommandText = """
                     SELECT json_array((SELECT SchemaVersion FROM Revisions),
-                        (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('Probes', 'ProbeRuns', 'ProbeResults', 'ProbeNodeStates')),
-                        (SELECT COUNT(*) FROM Probes), (SELECT COUNT(*) FROM ProbeRuns), (SELECT COUNT(*) FROM ProbeResults), (SELECT COUNT(*) FROM ProbeNodeStates))
+                        (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('Probes', 'ProbeRuns', 'ProbeResults', 'ProbeNodeStates', 'TagRules', 'TagRuleConditions')),
+                        (SELECT COUNT(*) FROM Probes), (SELECT COUNT(*) FROM ProbeRuns), (SELECT COUNT(*) FROM ProbeResults), (SELECT COUNT(*) FROM ProbeNodeStates),
+                        (SELECT COUNT(*) FROM TagRules), (SELECT COUNT(*) FROM TagRuleConditions), (SELECT TcpFastOpen FROM Nodes))
                     """;
-                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo($"[{StorageDatabase.CurrentSchemaVersion},4,0,0,0,0]");
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("[18,6,0,0,0,0,0,0,1]");
             }
 
             await using (var server = await ServerProcess.StartAsync(directory))
@@ -144,6 +145,8 @@ public class JsonMigrationIntegrationTests
             var node = await new NodeDatabase(store.Options).GetAsync("alpha", "node");
             await Assert.That(node!.Host).IsEqualTo("example.com");
             await Assert.That(node.Tags.SequenceEqual(["one", "two"])).IsTrue();
+            await Assert.That(node.IdentityPsks.SequenceEqual(["TFO", "key"])).IsTrue();
+            await Assert.That(node.TcpFastOpen).IsTrue();
         }
         finally
         {

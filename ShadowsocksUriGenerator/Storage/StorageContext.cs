@@ -43,6 +43,11 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
     /// <summary>Gets the latest per-node probe states table.</summary>
     public DbSet<ProbeNodeStateRecord> ProbeNodeStates => Set<ProbeNodeStateRecord>();
 
+    /// <summary>Gets the automatic tag rules.</summary>
+    public DbSet<TagRuleRecord> TagRules => Set<TagRuleRecord>();
+    /// <summary>Gets the probes referenced by automatic tag rules.</summary>
+    public DbSet<TagRuleConditionRecord> TagRuleConditions => Set<TagRuleConditionRecord>();
+
     /// <summary>Configures model-wide value conventions for the storage context.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -161,6 +166,17 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ProbeNodeStateRecord>().HasOne<NodeRecord>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ProbeNodeStateRecord>().ToTable(t => AddChecks(t, ProbeChecks.ProbeNodeStates));
+
+        modelBuilder.Entity<TagRuleRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<TagRuleRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
+        modelBuilder.Entity<TagRuleRecord>().HasIndex(x => x.Tag);
+        modelBuilder.Entity<TagRuleRecord>().ToTable(t => AddChecks(t, ProbeChecks.TagRules));
+
+        modelBuilder.Entity<TagRuleConditionRecord>().HasKey(x => new { x.RuleId, x.Kind, x.ProbeId });
+        modelBuilder.Entity<TagRuleConditionRecord>().HasIndex(x => x.ProbeId);
+        modelBuilder.Entity<TagRuleConditionRecord>().HasOne<TagRuleRecord>().WithMany(x => x.Conditions).HasForeignKey(x => x.RuleId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TagRuleConditionRecord>().HasOne<ProbeRecord>().WithMany().HasForeignKey(x => x.ProbeId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<TagRuleConditionRecord>().ToTable(t => AddChecks(t, ProbeChecks.TagRuleConditions));
     }
 
     private static void AddChecks(TableBuilder table, (string Name, string Sql)[] checks)
@@ -173,6 +189,16 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
 /// <summary>Defines the CHECK constraints of the probe tables. Opening a database compares them with its stored schema.</summary>
 internal static class ProbeChecks
 {
+    public static readonly (string Name, string Sql)[] TagRules =
+    [
+        ("CK_TagRules_Tag", "typeof(Tag) = 'text' AND length(Tag) BETWEEN 1 AND 512 AND instr(Tag, char(0)) = 0 AND trim(Tag) <> ''"),
+    ];
+
+    public static readonly (string Name, string Sql)[] TagRuleConditions =
+    [
+        ("CK_TagRuleConditions_Kind", "typeof(Kind) = 'integer' AND Kind IN (0, 1, 2, 3)"),
+    ];
+
     public static readonly (string Name, string Sql)[] Probes =
     [
         ("CK_Probes_CreatedAt", IsTime("CreatedAt")),
