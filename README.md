@@ -122,6 +122,35 @@ $ ss-uri-gen online-config get-links
 
 Linked Telegram users can get their API URLs and tokens from the Telegram bot by executing `/get_online_config_links`.
 
+### TCP Fast Open in online configs
+
+By default, all four formats use each node's TCP Fast Open (TFO) setting.
+New nodes default to off. The server emits `true` under the following field
+names and omits the field when TFO is off, including when forced off.
+`ss://` links are unchanged.
+
+| Format | Field | Supports `forceTFO` |
+|---|---|---|
+| shadowsocks-go | `dialerTFO` | Yes |
+| sing-box | `tcp_fast_open` | Yes |
+| SIP008 | `tcp_fast_open` (extension) | No |
+| OOCv1 | `tcpFastOpen` (extension) | No |
+
+- All four formats accept `supportsTFO=true` to select nodes with TFO enabled
+  or `supportsTFO=false` to select nodes with it disabled. Omit it to include
+  both. The filter combines with group, owner and tag filters. The sing-box
+  selector lists only the matching nodes. If the filter removes the selected
+  default, the selector uses the first remaining node.
+- **Update existing links.** The shadowsocks-go `disableTFO` and sing-box
+  `tcpFastOpen` query parameters have been removed. Use `forceTFO=true` to
+  enable TFO on every returned node or `forceTFO=false` to disable it. Without
+  an override, links now follow the node settings. The shadowsocks-go `direct`
+  client uses TFO unless you pass `forceTFO=false`.
+- Filtering happens before the override. For example,
+  `?supportsTFO=true&forceTFO=false` selects nodes that support TFO and turns
+  it off in the generated client config. Neither option changes the database.
+  Empty, invalid or repeated values for a supported option return HTTP 400.
+
 ## CLI
 
 The CLI is the primary management tool for Shadowsocks URI Generator.
@@ -152,8 +181,10 @@ $ # Pull server information or deploy local configuration for all groups.
 $ ss-uri-gen group pull
 $ ss-uri-gen group deploy
 
-$ # Add a new node.
-$ ss-uri-gen node add MyGroupA MyNodeA 1.1.1.1 853
+$ # Add a node with TCP Fast Open enabled, then turn it off and check the TFO column.
+$ ss-uri-gen node add MyGroupA MyNodeA 1.1.1.1 853 --tcp-fast-open true
+$ ss-uri-gen node edit MyGroupA MyNodeA --tcp-fast-open false
+$ ss-uri-gen node list MyGroupA
 
 $ # Add a new node with v2ray-plugin.
 $ ss-uri-gen node add MyGroupB MyNodeB 1.1.1.1 853 --plugin-name v2ray-plugin --plugin-options "tls;host=cloudflare-dns.com"
@@ -204,6 +235,9 @@ $ # Show how each probe currently sees each node in a group.
 $ ss-uri-gen probe status --groups MyGroupA
 
 ```
+
+Both `node add` and `node edit` accept `--tcp-fast-open <true|false>`. Omitting
+the option on edit preserves the current value.
 
 ### SQLite migration
 
@@ -256,6 +290,8 @@ database. Keep the original JSON and independent backups for rollback; changes
 made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
+
+> **SQLite `v16 -> v17`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files. Upgrade the server, CLI and bot together because older binaries cannot open v17. The upgrade adds `Nodes.TcpFastOpen` in place. It enables TFO on nodes tagged `TFO` (case-insensitive) and **deletes those tags** in the same transaction. Other tags, identity PSKs and probe history are preserved. The rescue CLI applies the same rule when importing legacy JSON. Replace `tag=TFO` in delivery URLs with `supportsTFO=true`.
 
 > **SQLite `v15 -> v16`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v16 database, so upgrade the server, CLI, and bot together. The upgrade adds four empty tables for connectivity probes and leaves existing data unchanged.
 
@@ -404,9 +440,10 @@ and ReDoc):
 - `GET /manage/v1/nodes` lists owned nodes with their group name, node name, UUID,
   and details. `POST /manage/v1/groups/{groupId}/nodes` with
   `{ "name": "node", "details": { ... } }` creates a node and returns 201 with
-  `{ "id": "<UUIDv7>" }`. `PUT`, `PATCH`, and `DELETE /manage/v1/nodes/{nodeId}`
-  update, rename, and delete that node by UUID. Node UUIDs are stable across
-  renames.
+  `{ "id": "<UUIDv7>" }`. Use `/manage/v1/nodes/{nodeId}` to replace details
+  (`PUT`), change `name`, `tcpFastOpen` or both (`PATCH`), or delete the node
+  (`DELETE`). For example, `PATCH` with `{ "tcpFastOpen": true }` leaves the
+  name unchanged. A rename alone preserves TFO and the node UUID.
 - `GET`, `PUT`, and `DELETE /manage/v1/groups/{groupId}/ssmv1` read, set, and
   remove the SSMv1 server of an owned group. Set requests supply `baseUri` and/or
   `serverMethod`. A changed `baseUri` points the group at the new server but keeps
@@ -430,12 +467,14 @@ using `/get_online_config_links` or the CLI. The bot can refresh the secret with
 `/rotate_delivery` in private chat.
 
 Rename requests have JSON body `{ "name": "new-name" }`. Node create requests
-use `{ "name": "node", "details": { ... } }`; node update requests send the
-details object directly. Details supply `host`, `port`, optional `plugin`,
-`pluginVersion`, `pluginOptions`, `pluginArguments`, `deactivated`, `tags`, and
-`identityPsks`; provide arrays for the last two fields. Host, plugin and version
-are limited to 512 characters; options and arguments to 65,536 characters; tags
-and identity PSKs to 64 entries of at most 512 characters each. A group owner can
+use `{ "name": "node", "details": { ... } }`. A node `PUT` sends the details
+object directly and replaces it in full. **Omitting `tcpFastOpen` resets it
+to `false`, just like `deactivated`.** Details supply `host`, `port`, optional
+`plugin`, `pluginVersion`, `pluginOptions`, `pluginArguments`, `deactivated`,
+`tcpFastOpen`, `tags`, and `identityPsks`. Provide arrays for the last two
+fields. Host, plugin and version are limited to 512 characters each. Options
+and arguments allow 65,536 characters each. Tags and identity PSKs each allow
+up to 64 entries of at most 512 characters each. A group owner can
 create nodes in their group; only the node owner can update or delete a node.
 Groups linked to Outline or an SSMv1 server accept the same node and group
 operations as unlinked groups; group rename/delete is rejected only if it would
@@ -512,7 +551,10 @@ the `ipv4` and `ipv6` values that the probe sends.
 Probes use their own token with two endpoints:
 
 - `POST /probe/v1/runs` with `{ "name": "MyProbe", "ipv4": true, "ipv6": true }` starts a
-  run and returns its integer `runId` and the nodes to test. A probe with only one address
+  run and returns its integer `runId` and the nodes to test. Each target includes
+  a `tcpFastOpen` boolean for its TCP test. Changing that setting advances the
+  node's `endpointVersion`, so the server discards results for the previous
+  setting, even if the setting changes back. A probe with only one address
   family gets only nodes whose host is an address of that family. A probe can start one
   run every 60 seconds; an earlier request gets 429 with `Retry-After`. A run contains
   at most 10,000 nodes. If the probe can test more, the server rejects the run with 409
@@ -564,8 +606,8 @@ inside. For example, `"Blue ""Desk"""` represents `Blue "Desk"`.
 ```text
 /user_rename "New Name"
 /group_create "My group"
-/node_create "My group" "Node A" host=example.com port=8388 tags=tag1,tag2 ipsks=psk1
-/node_update "My group" "Node A" port=8389 deactivated=true
+/node_create "My group" "Node A" host=example.com port=8388 tcp_fast_open=true tags=tag1,tag2 ipsks=psk1
+/node_update "My group" "Node A" port=8389 tcp_fast_open=false deactivated=true
 /node_rename "My group" "Node A" "Node B"
 /node_delete "My group" "Node B"
 /group_rename "My group" "New group"
@@ -608,8 +650,9 @@ change only the method of an existing association. `/ssmv1_remove` clears the
 association and its stored statistics.
 
 `/node_create` accepts `host`, `port`, `plugin`, `plugin_version`, `plugin_options`,
-`plugin_arguments`, `deactivated`, `tags` and `ipsks`. `/node_update` accepts the
-same fields and changes only the fields you supply; an empty value clears a text
+`plugin_arguments`, `deactivated`, `tcp_fast_open=true|false`, `tags` and `ipsks`.
+Node details show the TFO setting. `/node_update` accepts the same fields and
+changes only the fields you supply. An empty value clears a text
 field, and an empty `tags=` or `ipsks=` clears the list. The ownership and conflict
 rules above also apply. `/link` and `/unlink` update SQLite atomically.
 The commands are also available in the long-polling bot. When the webhook queue
