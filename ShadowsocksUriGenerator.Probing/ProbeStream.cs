@@ -11,6 +11,7 @@ internal sealed class ProbeStream(Socket socket, IPEndPoint endpoint, bool fastO
     private static int _warned;
     private NetworkStream? _stream;
     public long StartedAt { get; private set; }
+    public bool Committed { get; private set; }
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
@@ -22,6 +23,7 @@ internal sealed class ProbeStream(Socket socket, IPEndPoint endpoint, bool fastO
                 buffer = buffer[(await ConnectAsync(buffer, cancellationToken))..];
             else
                 await socket.ConnectAsync(endpoint, cancellationToken);
+            Committed = true;
             _stream = new NetworkStream(socket);
         }
         if (!buffer.IsEmpty)
@@ -60,9 +62,10 @@ internal sealed class ProbeStream(Socket socket, IPEndPoint endpoint, bool fastO
             await completed.Task;
         }
         cancellationToken.ThrowIfCancellationRequested();
+        Committed = args.BytesTransferred > 0;
         if (args.SocketError != SocketError.Success)
             throw new SocketException((int)args.SocketError);
-        return args.BytesTransferred;
+        return Math.Min(args.BytesTransferred, firstWrite.Length);
     }
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>

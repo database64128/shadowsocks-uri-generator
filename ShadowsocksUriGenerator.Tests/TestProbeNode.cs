@@ -11,14 +11,14 @@ namespace ShadowsocksUriGenerator.Tests;
 /// <summary>Answers root NS queries on a loopback Shadowsocks node without contacting a resolver.</summary>
 internal sealed class TestProbeNode : IDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly ShadowsocksKey _key;
     private readonly ShadowsocksKey? _identity;
     private readonly ShadowsocksServer _server;
     private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(20));
 
     public ProbeTarget Target { get; }
-    public UdpClient Udp { get; }
+    public UdpClient Udp { get; private set; }
     public int Connections { get; private set; }
     public bool Pending => _listener.Pending();
     public CancellationToken Token => _deadline.Token;
@@ -37,11 +37,37 @@ internal sealed class TestProbeNode : IDisposable
         }
         else
             _server = new ShadowsocksServer(_key);
-        _listener.Start();
+        (_listener, Udp) = Bind();
         var endpoint = (IPEndPoint)_listener.LocalEndpoint;
-        Udp = new UdpClient(endpoint);
         Target = new(Guid.NewGuid(), 7, new string('a', 64), "127.0.0.1", endpoint.Port, false, method, password, psks);
     }
+
+    private static (TcpListener, UdpClient) Bind()
+    {
+        // The TCP port chosen by the OS may already be taken for UDP.
+        for (int attempt = 1; ; attempt++)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            try
+            {
+                listener.Start();
+                return (listener, new UdpClient((IPEndPoint)listener.LocalEndpoint));
+            }
+            catch (SocketException ex) when (attempt < 10 && ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+            {
+                listener.Dispose();
+            }
+            catch
+            {
+                listener.Dispose();
+                throw;
+            }
+        }
+    }
+
+    public void CloseTcp() => _listener.Stop();
+
+    public void ReopenUdp() => Udp = new UdpClient((IPEndPoint)_listener.LocalEndpoint);
 
     public async Task TcpAsync(bool corrupt = false, bool mismatch = false, Task? wait = null)
     {
@@ -67,7 +93,7 @@ internal sealed class TestProbeNode : IDisposable
         await stream.WriteAsync(frame, Token);
     }
 
-    public async Task UdpAsync(bool dropFirst = false)
+    public async Task UdpAsync(bool dropFirst = false, bool onlyInvalid = false)
     {
         using var decoder = new ShadowsocksUdpDecoder(_server);
         var packet = await Udp.ReceiveAsync(Token);
@@ -90,6 +116,9 @@ internal sealed class TestProbeNode : IDisposable
             await Assert.That(next.Buffer.SequenceEqual(original)).IsFalse();
             await Assert.That(decoder.Decode(next.Buffer, out _, out var second)).IsEqualTo(ShadowsocksError.None);
             await Assert.That(second.Span.SequenceEqual(reply)).IsTrue();
+        }
+        if (dropFirst || onlyInvalid)
+        {
             await Udp.SendAsync(new byte[4], packet.RemoteEndPoint, Token);
             await SendAsync(); // Not a response.
             reply[2] |= 0x80;
@@ -98,6 +127,8 @@ internal sealed class TestProbeNode : IDisposable
             reply[0] ^= 1;
             reply[14] = 1;
             await SendAsync(); // Wrong question.
+            if (onlyInvalid)
+                return;
             reply[14] = 2;
             await Task.Delay(100, Token);
         }
