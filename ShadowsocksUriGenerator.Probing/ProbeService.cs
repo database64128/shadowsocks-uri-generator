@@ -17,7 +17,7 @@ internal sealed class ProbeService(ProbeOptions[] probes, ILogger<ProbeService> 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var period = NextDelay(options, TimeSpan.Zero);
+            var period = NextPeriod(options);
             long startedAt = Stopwatch.GetTimestamp();
             try
             {
@@ -28,24 +28,28 @@ internal sealed class ProbeService(ProbeOptions[] probes, ILogger<ProbeService> 
                 logger.LogError("Probe {Name} could not finish its run ({Type}).", options.Name, ex.GetType().Name);
             }
             var elapsed = Stopwatch.GetElapsedTime(startedAt);
-            await DelayAsync(elapsed < period ? period - elapsed : NextDelay(options, elapsed - period), cancellationToken);
+            await DelayAsync(NextDelay(options, elapsed, period), cancellationToken);
         }
     }
 
-    internal static TimeSpan NextDelay(ProbeOptions options, TimeSpan elapsed)
+    private static TimeSpan NextPeriod(ProbeOptions options)
     {
-        // Advance past missed slots without queuing a second run.
-        TimeSpan remaining = options.Interval - elapsed;
-        while (true)
-        {
-            var jitter = Jitter(options.Jitter);
-            if (remaining > TimeSpan.MaxValue - jitter)
-                return TimeSpan.MaxValue;
-            remaining += jitter;
-            if (remaining > TimeSpan.Zero)
-                return remaining;
-            remaining += options.Interval;
-        }
+        var jitter = Jitter(options.Jitter);
+        return options.Interval > TimeSpan.MaxValue - jitter ? TimeSpan.MaxValue : options.Interval + jitter;
+    }
+
+    internal static TimeSpan NextDelay(ProbeOptions options, TimeSpan elapsed, TimeSpan? period = null)
+    {
+        var late = elapsed - (period ?? NextPeriod(options));
+        if (late < TimeSpan.Zero)
+            return -late;
+        // Allow a short overrun of the scheduled start, but never queue multiple missed runs.
+        if (late < TimeSpan.FromSeconds(30))
+            return TimeSpan.Zero;
+        do
+            late -= NextPeriod(options);
+        while (late >= TimeSpan.Zero);
+        return -late;
     }
 
     private static TimeSpan Jitter(TimeSpan maximum) => TimeSpan.FromTicks(Random.Shared.NextInt64(maximum.Ticks));

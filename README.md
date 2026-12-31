@@ -584,6 +584,7 @@ server and needs no database or SQLite library.
    The self-contained build is a trimmed, uncompressed single executable inside
    the `.tar.zst` archive. You can leave out the `.pdb` files. The framework-dependent
    build requires the .NET 11 runtime and the other files in its archive.
+   On Linux, the self-contained build requires the system `libicu` package, like the other applications.
 3. Create `appsettings.json` in the probe's working directory. Replace the URL,
    name and token below. Restrict read access to the service account, for example
    with mode `0600` on Unix. Enable automatic clock synchronization on the probe
@@ -619,7 +620,9 @@ servers. Direct local connections also accept `http://localhost:5000`,
 Append an optional API path prefix after the socket path, for example
 `http://unix:/run/server.sock:/prefix`. On Windows, put a slash before the drive
 letter, as in `http://unix:/C:/path/server.sock` or `http://unix:/C:/path/server.sock:/prefix`.
-Local HTTP and socket requests bypass system proxies and send no forwarding headers.
+Remote HTTPS API requests follow system or environment proxy settings (use
+`NO_PROXY` to exclude hosts). Loopback HTTP and HTTPS requests and Unix socket
+requests bypass proxies and send no forwarding headers.
 
 - Each entry runs independently. The first run waits a random time from zero
   to `Jitter` (default zero). Subsequent runs start `Interval` plus a fresh

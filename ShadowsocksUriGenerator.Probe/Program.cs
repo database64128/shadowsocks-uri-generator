@@ -26,7 +26,7 @@ catch (Exception ex) when (ex is IOException or InvalidDataException or FormatEx
             : "Check the JSON value and delimiters.";
         Console.Error.WriteLine($"Invalid probe configuration JSON at line {json.LineNumber + 1}, byte {json.BytePositionInLine + 1}. {reason}");
     }
-    else if (ex.GetBaseException() is UnauthorizedAccessException)
+    else if (ex is UnauthorizedAccessException)
         Console.Error.WriteLine("Permission denied reading the probe configuration. Check file permissions.");
     else
         Console.Error.WriteLine("Could not load the probe configuration.");

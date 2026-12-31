@@ -10,18 +10,22 @@ namespace ShadowsocksUriGenerator.Probing;
 internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, ILogger logger, TimeProvider? timeProvider = null)
 {
     private const string Runs = "probe/v1/runs";
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
     private static readonly ProbeJsonContext Json = ProbeJsonContext.Default;
 
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private DateTimeOffset _retryAfter;
 
-    public static HttpClient CreateClient(ApiEndpoint endpoint)
+    public static HttpClient CreateClient(ApiEndpoint endpoint) =>
+        new(CreateHandler(endpoint)) { BaseAddress = endpoint.BaseAddress, Timeout = RequestTimeout };
+
+    internal static SocketsHttpHandler CreateHandler(ApiEndpoint endpoint)
     {
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
-            UseProxy = endpoint.BaseAddress.Scheme == Uri.UriSchemeHttps,
+            UseProxy = endpoint.BaseAddress.Scheme == Uri.UriSchemeHttps && !endpoint.BaseAddress.IsLoopback,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         };
         if (endpoint.Socket is { } address)
@@ -41,7 +45,7 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
                 }
             };
         }
-        return new HttpClient(handler) { BaseAddress = endpoint.BaseAddress, Timeout = TimeSpan.FromSeconds(30) };
+        return handler;
     }
 
     internal static DateTimeOffset Deadline(DateTimeOffset now, TimeSpan interval) =>
@@ -84,21 +88,33 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
         return response is not null;
     }
 
+    internal TimeSpan AttemptTimeout(DateTimeOffset deadline, bool firstPut)
+    {
+        // Give the first submission a full request timeout even if probing used up its slot.
+        var remaining = deadline - _clock.GetUtcNow();
+        if (firstPut || remaining >= RequestTimeout)
+            return RequestTimeout;
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
     private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, byte[] body, HttpStatusCode success,
         DateTimeOffset deadline, CancellationToken cancellationToken)
     {
         double backoff = 1;
-        // Always submit a finished run once, even if testing the nodes overran its slot.
+        bool firstPut = method == HttpMethod.Put;
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var timeout = AttemptTimeout(deadline, firstPut);
+            if (timeout == TimeSpan.Zero)
+                break;
             using var request = new HttpRequestMessage(method, path) { Content = new ByteArrayContent(body) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.APIToken);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var remaining = deadline - _clock.GetUtcNow();
-            attempt.CancelAfter(remaining.TotalSeconds is > 0 and < 30 ? remaining : TimeSpan.FromSeconds(30));
+            attempt.CancelAfter(timeout);
+            firstPut = false;
             HttpResponseMessage? response = null;
             try
             {

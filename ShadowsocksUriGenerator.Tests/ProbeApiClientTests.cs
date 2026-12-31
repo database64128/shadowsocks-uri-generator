@@ -12,6 +12,19 @@ public sealed class ProbeApiClientTests
     private static readonly ProbeOptions Options = ProbeOptionsTests.Read(ProbeOptionsTests.Settings());
 
     [Test]
+    [Arguments("https://localhost", false)]
+    [Arguments("https://127.0.0.1", false)]
+    [Arguments("https://[::1]", false)]
+    [Arguments("http://localhost", false)]
+    [Arguments("unix:/run/probe.sock", false)]
+    [Arguments("https://api.example.org", true)]
+    public async Task OnlyRemoteHttpsUsesSystemProxies(string url, bool useProxy)
+    {
+        using var handler = ProbeApiClient.CreateHandler(ApiEndpoint.Parse(url)!);
+        await Assert.That(handler.UseProxy).IsEqualTo(useProxy);
+    }
+
+    [Test]
     public async Task RequestsKeepZeroFalseAndTheWholeRunOnRetry()
     {
         var requests = new List<(HttpMethod Method, string Path, string Body)>();
@@ -100,6 +113,43 @@ public sealed class ProbeApiClientTests
         await Assert.That(clock.Delays.Sum(x => x.TotalSeconds) > 8).IsTrue();
         await Assert.That(bodies.Count).IsEqualTo(6);
         await Assert.That(bodies.Distinct().Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FirstPutCanFinishAfterTheRetryDeadline()
+    {
+        var clock = new AdvancingClock();
+        var deadline = clock.GetUtcNow() + Options.Interval;
+        clock.Advance(Options.Interval - TimeSpan.FromMilliseconds(10));
+        using var client = new HttpClient(new Handler(async (_, token) =>
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(100, token);
+            return new(HttpStatusCode.NoContent);
+        }))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, new TestProbeLogger(), clock);
+        await Assert.That(api.AttemptTimeout(deadline, firstPut: true)).IsEqualTo(TimeSpan.FromSeconds(30));
+        await Assert.That(api.AttemptTimeout(deadline, firstPut: false)).IsEqualTo(TimeSpan.FromMilliseconds(10));
+        await Assert.That(await api.CompleteAsync(42, [], default, deadline)).IsTrue();
+        await Assert.That(api.AttemptTimeout(deadline, firstPut: false)).IsEqualTo(TimeSpan.Zero);
+    }
+
+    [Test]
+    [Arguments(1, -1, 1)]
+    [Arguments(1, 0, 0)]
+    [Arguments(8, 1, 0)]
+    [Arguments(1, 29_999, 0)]
+    [Arguments(8, 30_000, 8 * 3_600_000 - 30_000)]
+    public async Task SchedulingAllowsOnlyShortOverruns(int hours, int lateMilliseconds, int expectedMilliseconds)
+    {
+        var clock = new AdvancingClock();
+        var options = Options with { Interval = TimeSpan.FromHours(hours) };
+        var start = clock.GetUtcNow();
+        var period = options.Interval + TimeSpan.FromSeconds(7);
+        clock.Advance(period + TimeSpan.FromMilliseconds(lateMilliseconds));
+        var delay = ProbeService.NextDelay(options, clock.GetUtcNow() - start, period);
+        await Assert.That(delay).IsEqualTo(TimeSpan.FromMilliseconds(expectedMilliseconds));
     }
 
     [Test]
@@ -209,9 +259,11 @@ public sealed class ProbeApiClientTests
         }
     }
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
+        public Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : this((request, _) => respond(request)) { }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request, cancellationToken);
     }
 }
 
