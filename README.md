@@ -571,6 +571,104 @@ management clients, except when they connect directly over loopback or a Unix do
 socket. If a reverse proxy runs on the same host, **it must set forwarding headers**;
 see the [reverse proxy guide](docs/reverse-proxy-guide.md#local-probes).
 
+## Standalone connectivity probe
+
+Use `ss-uri-gen probe` on the management host to [create and manage probes](#connectivity-probes).
+Run **`ss-uri-gen-probe`** on the network you want to test. It talks to the API
+server and needs no database or SQLite library.
+
+1. On the management host, run `ss-uri-gen probe add MyUser MyProbe`. Save the
+   token shown once. It gives access to the owner's node credentials.
+2. Download the `ss-uri-gen-probe` archive for your OS and CPU from
+   [Releases](https://github.com/database64128/shadowsocks-uri-generator/releases).
+   The self-contained build is a trimmed, uncompressed single executable inside
+   the `.tar.zst` archive. You can leave out the `.pdb` files. The framework-dependent
+   build requires the .NET 11 runtime and the other files in its archive.
+3. Create `appsettings.json` in the probe's working directory. Replace the URL,
+   name and token below. Restrict read access to the service account, for example
+   with mode `0600` on Unix. Enable automatic clock synchronization on the probe
+   and nodes. Shadowsocks 2022 allows only 30 seconds of clock skew.
+4. Run `ss-uri-gen-probe` from that directory, then check the results with
+   `ss-uri-gen probe status` on the management host.
+
+```json
+{
+  "Probes": [
+    {
+      "Name": "MyProbe",
+      "APIBaseUrl": "https://api.example.com",
+      "APIToken": "replace-with-the-43-character-probe-token",
+      "Interval": "01:00:00",
+      "Jitter": "00:05:00",
+      "Timeout": "00:00:05",
+      "DNSEndpoint": "one.one.one.one:53",
+      "Concurrency": 32,
+      "IPv4": true,
+      "IPv6": true,
+      "Fwmark": 0
+    }
+  ]
+}
+```
+
+Each entry needs a distinct name matching its token. Use HTTPS for remote
+servers. Direct local connections also accept `http://localhost:5000`,
+`http://127.0.0.1:5000`, `http://[::1]:5000` or a Unix socket specified as
+`http://unix:/run/server.sock`, `unix:/run/server.sock` or `unix:///run/server.sock`.
+Local HTTP and socket requests bypass system proxies and send no forwarding headers.
+
+- Each entry runs independently. The first run waits a random time from zero
+  to `Jitter` (default zero). Subsequent runs start `Interval` plus a fresh
+  random delay apart. `Interval` must be at least one minute and `Jitter` at
+  most one interval. Missed runs are skipped. Stopping the service discards
+  unfinished results.
+- `Concurrency` limits simultaneous nodes per entry (1–256, default 32).
+  Each node gets parallel TCP and UDP tests with independent `Timeout` values
+  of 1–60 seconds. Enable at least one of `IPv4` and `IPv6`. These flags filter
+  targets on the server only. Resolving a node's address is outside the latency measurement.
+- The node receives `DNSEndpoint` as a host and port, for example `dns.example.org:53`
+  or `[2001:db8::53]:53`. The probe never resolves that name locally. A valid
+  matching reply to a query for the root NS records proves connectivity even
+  if the resolver returns an error. UDP retries every second with a fresh encrypted packet.
+- Each node gets **one TCP test**. If the node has TCP Fast Open enabled, the
+  probe supplies the encrypted request at connect time. It never retries a failed
+  connection with ordinary TCP. If the OS refuses to enable Fast Open, the probe
+  warns once and uses ordinary TCP. A successful DNS exchange alone cannot prove
+  that data traveled in the SYN, for example when the host has TFO disabled or
+  has no cookie yet.
+- A 409 when starting a run means that the name and token disagree or the probe
+  has more than 10,000 eligible nodes. Check the logged server message. The probe
+  waits for the next cycle. It submits the entire run in one PUT and drops the
+  report on 404 or 409. For 429, 503 and transient failures, it honors
+  `Retry-After` and uses bounded retries.
+
+### Running the probe with systemd
+
+Create a dedicated `ss-uri-gen-probe` system user. Install the executable in
+`/usr/bin` and the [service file](systemd/system/ss-uri-gen-probe.service) in
+`/etc/systemd/system`. Put the protected configuration in
+`/etc/shadowsocks-uri-generator/probe/appsettings.json` and make the service
+user its owner. Grant that account access to the socket if using one.
+
+```console
+# systemctl daemon-reload
+# systemctl enable --now ss-uri-gen-probe.service
+# journalctl -u ss-uri-gen-probe.service
+```
+
+`Fwmark` defaults to zero. A nonzero unsigned 32-bit value sets `SO_MARK` on
+Linux or `SO_USER_COOKIE` on FreeBSD for node TCP and UDP sockets only. API
+requests and system DNS lookups are unaffected. Other platforms reject a nonzero
+value. For Linux 5.17 or newer, use `systemctl edit ss-uri-gen-probe.service` to
+add the following drop-in and restart the service. On older kernels, replace
+`CAP_NET_RAW` with `CAP_NET_ADMIN` (see [socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)).
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+```
+
 ## Telegram Bot
 
 The Telegram bot can act as a client portal for your service. A user ID is not a

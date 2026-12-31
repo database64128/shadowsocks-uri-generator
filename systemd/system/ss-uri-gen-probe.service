@@ -1,0 +1,17 @@
+[Unit]
+Description=Shadowsocks URI Generator Connectivity Probe
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=ss-uri-gen-probe
+WorkingDirectory=/etc/shadowsocks-uri-generator/probe
+ExecStart=/usr/bin/ss-uri-gen-probe
+# For nonzero Fwmark, grant CAP_NET_RAW on Linux 5.17+ in a drop-in.
+# Older kernels require CAP_NET_ADMIN instead.
+# AmbientCapabilities=CAP_NET_RAW
+# CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,7 @@ jobs:
             "Server:ss-uri-gen-server"
             "Rescue.CLI:ss-uri-gen-rescue"
             "Chatbot.Telegram.LongPolling:ss-uri-gen-chatbot-telegram-long-polling"
+            "Probe:ss-uri-gen-probe"
           )
 
           targets=(
@@ -77,10 +78,15 @@ jobs:
               tar --owner=0 --group=0 --numeric-owner -acf "artifacts/release/$name-$GITHUB_REF_NAME-$platform-framework-dependent.tar.zst" -C "$fdd_dir" .
 
               sc_dir="artifacts/publish/ShadowsocksUriGenerator.$project/release_${rid}_sc"
+              sc_options=()
+              if [[ "$project" == Probe ]]; then
+                sc_options=(-p:PublishTrimmed=true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false)
+              fi
               dotnet publish "ShadowsocksUriGenerator.$project" \
                 -c Release \
                 -r "$rid" \
                 --self-contained \
+                "${sc_options[@]}" \
                 -p:ContinuousIntegrationBuild=true \
                 -o "$sc_dir"
               tar --owner=0 --group=0 --numeric-owner -acf "artifacts/release/$name-$GITHUB_REF_NAME-$platform-self-contained.tar.zst" -C "$sc_dir" .

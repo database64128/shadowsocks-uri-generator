@@ -66,6 +66,27 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           dotnet pack ShadowsocksUriGenerator -c Release --no-build -p:ContinuousIntegrationBuild=true
-          for project in CLI Server Rescue.CLI Chatbot.Telegram.LongPolling; do
+          for project in CLI Server Rescue.CLI Chatbot.Telegram.LongPolling Probe; do
             dotnet publish "ShadowsocksUriGenerator.$project" -c Release --no-build -p:ContinuousIntegrationBuild=true
           done
+
+      - name: Publish and run the standalone probe
+        run: |
+          set -euo pipefail
+          dotnet publish ShadowsocksUriGenerator.Probe -c Release --use-current-runtime --self-contained true \
+            -p:ContinuousIntegrationBuild=true -p:PublishTrimmed=true -p:PublishSingleFile=true \
+            -p:EnableCompressionInSingleFile=false -o artifacts/probe-smoke
+          cd artifacts/probe-smoke
+          ls -l
+          if [[ -n "$(find . -type f \( -iname '*.dll' -o -iname '*.so' -o -iname '*.so.*' -o -iname '*.dylib' -o -iname '*sqlite*' \) -print)" ]]; then
+            echo "Unexpected shared library in probe output" >&2
+            exit 1
+          fi
+          exe=./ss-uri-gen-probe
+          if [[ "$RUNNER_OS" == Windows ]]; then exe+=.exe; fi
+          export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$PWD/extracted"
+          status=0
+          output=$("$exe" 2>&1) || status=$?
+          echo "$output"
+          [[ $status == 1 && "$output" == *"Configure at least one entry in Probes."* ]]
+          [[ ! -e extracted ]]
