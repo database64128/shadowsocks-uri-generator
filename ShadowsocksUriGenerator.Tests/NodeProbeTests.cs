@@ -175,13 +175,16 @@ public sealed class NodeProbeTests
     {
         using var node = new TestProbeNode();
         var target = node.Target with { Host = "blocked.invalid" };
-        var options = Options with { Concurrency = 2, Timeout = TimeSpan.FromSeconds(1) };
+        var options = Options with { Concurrency = 2, Timeout = TimeSpan.FromSeconds(2) };
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var together = new Barrier(options.Concurrency);
         int calls = 0;
         var probe = new NodeProbe(options, new TestProbeLogger(), _ =>
         {
-            Interlocked.Increment(ref calls);
-            release.Task.GetAwaiter().GetResult();
+            if (Interlocked.Increment(ref calls) <= options.Concurrency)
+                release.Task.GetAwaiter().GetResult();
+            else if (!together.SignalAndWait(options.Timeout))
+                throw new TimeoutException();
             return [];
         });
         try
@@ -204,8 +207,48 @@ public sealed class NodeProbeTests
         {
             release.TrySetResult();
         }
-        await probe.TestAsync(target, node.Token);
-        await Assert.That(calls).IsEqualTo(options.Concurrency + 1);
+        // Neither lookup returns before the other one has started, so both slots must be back.
+        var reused = await Task.WhenAll(probe.TestAsync(target, node.Token), probe.TestAsync(target, node.Token));
+        await Assert.That(reused.All(r => r.TcpOutcome == ProbeOutcome.ConnectFailed && r.UdpOutcome == ProbeOutcome.ConnectFailed)).IsTrue();
+        await Assert.That(calls).IsEqualTo(options.Concurrency * 2);
+    }
+
+    [Test]
+    public async Task FailureToStartTheResolverReturnsItsSlot()
+    {
+        using var node = new TestProbeNode();
+        var target = node.Target with { Host = "node.invalid" };
+        var logger = new TestProbeLogger();
+        int calls = 0;
+        var probe = new NodeProbe(Options with { Concurrency = 1 }, logger, _ =>
+        {
+            Interlocked.Increment(ref calls);
+            return [IPAddress.Loopback];
+        }, resolverScheduler: new FirstStartFailsScheduler());
+        var failed = await probe.TestAsync(target, node.Token);
+        await Assert.That((failed.TcpOutcome, failed.UdpOutcome, calls)).IsEqualTo((ProbeOutcome.LocalError, ProbeOutcome.LocalError, 0));
+        await Assert.That(logger.Text).Contains(nameof(TaskSchedulerException));
+
+        var replies = Task.WhenAll(node.TcpAsync(), node.UdpAsync());
+        var result = await probe.TestAsync(target, node.Token);
+        await Assert.That((result.TcpOutcome, result.UdpOutcome, calls)).IsEqualTo((ProbeOutcome.Success, ProbeOutcome.Success, 1));
+        await replies;
+    }
+
+    /// <summary>Cannot start the first task, like a host that is out of threads, and runs later ones on their own threads.</summary>
+    private sealed class FirstStartFailsScheduler : TaskScheduler
+    {
+        private int _starts;
+
+        protected override void QueueTask(Task task)
+        {
+            if (Interlocked.Increment(ref _starts) == 1)
+                throw new OutOfMemoryException();
+            new Thread(() => TryExecuteTask(task)) { IsBackground = true }.Start();
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
+        protected override IEnumerable<Task> GetScheduledTasks() => [];
     }
 
     [Test]

@@ -12,7 +12,8 @@ using System.Security.Cryptography;
 namespace ShadowsocksUriGenerator.Probing;
 
 internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<string, IPAddress[]>? resolver = null,
-    Action<IPEndPoint, ProtocolType>? beforeConnect = null, Action<IPEndPoint, uint>? checkRoute = null)
+    Action<IPEndPoint, ProtocolType>? beforeConnect = null, Action<IPEndPoint, uint>? checkRoute = null,
+    TaskScheduler? resolverScheduler = null)
 {
     private readonly SemaphoreSlim _resolverSlots = new(options.Concurrency, options.Concurrency);
     private readonly ConcurrentDictionary<string, byte> _loggedErrors = new();
@@ -57,18 +58,29 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
         try
         {
             await _resolverSlots.WaitAsync(timeout.Token);
-            // A blocking system lookup can outlive its caller. Only the resolver can return its slot.
-            return await Task.Factory.StartNew(() =>
+            Task<IPAddress[]> lookup;
+            try
             {
-                try
+                // A blocking system lookup can outlive its caller. Once started, only the resolver can return its slot.
+                lookup = Task.Factory.StartNew(() =>
                 {
-                    return (resolver ?? Dns.GetHostAddresses)(host);
-                }
-                finally
-                {
-                    _resolverSlots.Release();
-                }
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(timeout.Token);
+                    try
+                    {
+                        return (resolver ?? Dns.GetHostAddresses)(host);
+                    }
+                    finally
+                    {
+                        _resolverSlots.Release();
+                    }
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, resolverScheduler ?? TaskScheduler.Default);
+            }
+            catch
+            {
+                // The resolver never ran, for example because the system is out of threads.
+                _resolverSlots.Release();
+                throw;
+            }
+            return await lookup.WaitAsync(timeout.Token);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
             ex is TimeoutException or OperationCanceledException or SocketException { SocketErrorCode: SocketError.TimedOut })

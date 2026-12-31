@@ -627,9 +627,10 @@ requests bypass proxies and send no forwarding headers.
 - Each entry runs independently. The first run waits a random time from zero
   to `Jitter` (default zero). Subsequent runs start `Interval` plus a fresh
   random delay apart. `Interval` must be at least one minute and `Jitter` at
-  most one interval. Missed runs are skipped. Stopping the service discards
-  unfinished results. Use the `TimeSpan` format `[d.]hh:mm:ss`. Write 24 hours
-  as `1.00:00:00`.
+  most one interval. If a run ends less than 30 seconds after the next one was
+  due, the next one starts immediately. After a longer overrun, missed runs are
+  skipped. Stopping the service discards unfinished results. Use the `TimeSpan`
+  format `[d.]hh:mm:ss`. Write 24 hours as `1.00:00:00`.
 - `Concurrency` limits simultaneous nodes per entry (1–256, default 32).
   Each node gets parallel TCP and UDP tests with independent `Timeout` values
   of 1–60 seconds. Enable at least one of `IPv4` and `IPv6`. These flags filter
@@ -653,9 +654,11 @@ requests bypass proxies and send no forwarding headers.
   has more than 10,000 eligible nodes. Check the logged server message. The probe
   waits for the next cycle. It submits the entire run in one PUT and drops the
   report on 404 or 409. For 429, 503 and transient failures, the probe retries
-  with exponential backoff and jitter until the next scheduled run. Backoff
-  is capped at 60 seconds. A server's `Retry-After` can extend the wait up to
-  15 minutes. The probe logs any runs it skips during that cooldown.
+  with exponential backoff and jitter until the next scheduled run. The first
+  PUT always gets a full 30 seconds, even if the next run is already due. Only
+  its retries are limited by the next scheduled run. Backoff is capped at 60
+  seconds. A server's `Retry-After` can extend the wait up to 15 minutes. The
+  probe logs any runs it skips during that cooldown.
 
 ### Running the probe with systemd
 
