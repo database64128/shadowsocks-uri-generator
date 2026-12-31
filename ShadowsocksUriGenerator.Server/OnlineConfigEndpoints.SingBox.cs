@@ -43,7 +43,11 @@ internal sealed partial class OnlineConfigEndpoints
     /// By default a selector with all servers is added.
     /// </param>
     /// <param name="selectorTag">The selector's outbound tag. If unspecified, defaults to "default".</param>
-    /// <param name="selectorDefault">The selector's default outbound. Defaults to the first server when unspecified or excluded by supportsTFO.</param>
+    /// <param name="selectorDefault">
+    /// The selector's default outbound. Defaults to the first server when unspecified.
+    /// If supportsTFO is supplied and the specified outbound is absent from the final results,
+    /// the selector falls back to the first remaining server.
+    /// </param>
     /// <param name="network">Either "tcp" or "udp". If unspecified, both are enabled.</param>
     /// <param name="uot">Whether to enable UDP-over-TCP.</param>
     /// <param name="multiplex">Whether to enable multiplexing.</param>

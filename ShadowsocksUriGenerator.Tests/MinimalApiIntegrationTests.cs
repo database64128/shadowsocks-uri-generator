@@ -397,6 +397,15 @@ public class MinimalApiIntegrationTests
                 }
             }
 
+            await new NodeDatabase(store.Options).AddAsync("alpha", "second", "second.example", 8388,
+                null, null, null, null, null, [], [], tcpFastOpen: true);
+            using var config = JsonDocument.Parse(await server.Client.GetStringAsync(
+                "/sing-box/outbounds/delivery-secret?supportsTFO=true&selectorDefault=second"));
+            var selector = config.RootElement.GetProperty("outbounds").EnumerateArray().Last();
+            var options = selector.GetProperty("outbounds").EnumerateArray().Select(x => x.GetString());
+            await Assert.That(options.SequenceEqual(["on", "second"])).IsTrue();
+            await Assert.That(selector.GetProperty("default").GetString()).IsEqualTo("second");
+
             string logs = await server.StopAsync();
             await Assert.That(logs).Contains("query: supportsTFO, forceTFO");
             await Assert.That(logs).Contains("query: unknown[1]");

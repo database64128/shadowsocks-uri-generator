@@ -139,13 +139,16 @@ names and omits the field when TFO is off, including when forced off.
 - All four formats accept `supportsTFO=true` to select nodes with TFO enabled
   or `supportsTFO=false` to select nodes with it disabled. Omit it to include
   both. The filter combines with group, owner and tag filters. The sing-box
-  selector lists only the matching nodes. If the filter removes the selected
-  default, the selector uses the first remaining node.
+  selector lists only the matching nodes. If you pass `supportsTFO` and the
+  node named by `selectorDefault` is absent from the final results, the selector
+  falls back to the first remaining node.
 - **Update existing links.** The shadowsocks-go `disableTFO` and sing-box
   `tcpFastOpen` query parameters have been removed. Use `forceTFO=true` to
   enable TFO on every returned node or `forceTFO=false` to disable it. Without
-  an override, links now follow the node settings. The shadowsocks-go `direct`
-  client uses TFO unless you pass `forceTFO=false`.
+  an override, links now follow the node settings. Previously, shadowsocks-go
+  links without query parameters enabled TFO for every node. After the upgrade,
+  TFO defaults to off for nodes that had no `TFO` tag. The shadowsocks-go
+  `direct` client uses TFO unless you pass `forceTFO=false`.
 - Filtering happens before the override. For example,
   `?supportsTFO=true&forceTFO=false` selects nodes that support TFO and turns
   it off in the generated client config. Neither option changes the database.
@@ -291,7 +294,7 @@ made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
 
-> **SQLite `v16 -> v17`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files. Upgrade the server, CLI and bot together because older binaries cannot open v17. The upgrade adds `Nodes.TcpFastOpen` in place. It enables TFO on nodes tagged `TFO` (case-insensitive) and **deletes those tags** in the same transaction. Other tags, identity PSKs and probe history are preserved. The rescue CLI applies the same rule when importing legacy JSON. Replace `tag=TFO` in delivery URLs with `supportsTFO=true`.
+> **SQLite `v16 -> v17`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files. Upgrade the server, CLI and bot together because older binaries cannot open v17. The upgrade adds `Nodes.TcpFastOpen` in place. It enables TFO on nodes tagged `TFO` (case-insensitive) and **deletes those tags** in the same transaction. The migration increments `EndpointVersion` for each node converted from a `TFO` tag, resetting its current connectivity status until a probe reports results for the new configuration. Other tags, identity PSKs and probe history are preserved. The rescue CLI applies the same rule when importing legacy JSON. Replace `tag=TFO` in delivery URLs with `supportsTFO=true`.
 
 > **SQLite `v15 -> v16`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v16 database, so upgrade the server, CLI, and bot together. The upgrade adds four empty tables for connectivity probes and leaves existing data unchanged.
 
