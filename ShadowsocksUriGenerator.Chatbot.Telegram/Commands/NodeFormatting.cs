@@ -17,6 +17,7 @@ internal static class NodeFormatting
         builder.AppendLine($"Status: {(node.Deactivated ? "🛑" : "✅")}");
         builder.AppendLine($"Host: `{ChatHelper.EscapeMarkdownV2CodeBlock(node.Host)}`");
         builder.AppendLine($"Port: {node.Port}");
+        builder.AppendLine($"TFO: {(node.TcpFastOpen ? "true" : "false")}");
 
         if (!string.IsNullOrEmpty(node.Plugin))
         {

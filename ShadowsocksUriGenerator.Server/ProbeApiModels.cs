@@ -19,6 +19,7 @@ internal sealed record ProbeTargetResponse(
     string CredentialHash,
     string Host,
     int Port,
+    bool TcpFastOpen,
     string Method,
     string Password,
     IReadOnlyList<string> IdentityPsks);

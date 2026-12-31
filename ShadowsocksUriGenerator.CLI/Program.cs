@@ -295,6 +295,12 @@ var portOption = new Option<int>("--port")
     Description = "Port number of the node.",
     CustomParser = Parsers.ParsePortNumber,
 };
+var tcpFastOpenOption = new Option<bool?>("--tcp-fast-open")
+{
+    Description = "Whether the node supports TCP Fast Open.",
+    Arity = ArgumentArity.ExactlyOne,
+    HelpName = "true|false",
+};
 var pluginNameOption = new Option<string?>("--plugin-name")
 {
     Description = "Plugin name.",
@@ -781,6 +787,7 @@ nodeAddCommand.Arguments.Add(groupArgument);
 nodeAddCommand.Arguments.Add(nodenameArgument);
 nodeAddCommand.Arguments.Add(hostArgument);
 nodeAddCommand.Arguments.Add(portArgument);
+nodeAddCommand.Options.Add(tcpFastOpenOption);
 nodeAddCommand.Options.Add(pluginNameOption);
 nodeAddCommand.Options.Add(pluginVersionOption);
 nodeAddCommand.Options.Add(pluginOptionsOption);
@@ -802,7 +809,8 @@ nodeAddCommand.SetAction(async (parseResult, cancellationToken) =>
     var owner = parseResult.GetValue(ownerOption);
     var tags = parseResult.GetValue(tagsOption)!;
     var iPSK = parseResult.GetValue(iPSKOption)!;
-    return await NodeCommand.Add(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, iPSK, await OpenStoreAsync(cancellationToken), cancellationToken);
+    var tcpFastOpen = parseResult.GetValue(tcpFastOpenOption);
+    return await NodeCommand.Add(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, iPSK, tcpFastOpen ?? false, await OpenStoreAsync(cancellationToken), cancellationToken);
 });
 
 nodeEditCommand.Aliases.Add("e");
@@ -810,6 +818,7 @@ nodeEditCommand.Arguments.Add(groupArgument);
 nodeEditCommand.Arguments.Add(nodenameArgument);
 nodeEditCommand.Options.Add(hostOption);
 nodeEditCommand.Options.Add(portOption);
+nodeEditCommand.Options.Add(tcpFastOpenOption);
 nodeEditCommand.Options.Add(pluginNameOption);
 nodeEditCommand.Options.Add(pluginVersionOption);
 nodeEditCommand.Options.Add(pluginOptionsOption);
@@ -842,7 +851,8 @@ nodeEditCommand.SetAction(async (parseResult, cancellationToken) =>
     var removeTags = parseResult.GetValue(removeTagsOption)!;
     var iPSK = parseResult.GetValue(iPSKOption)!;
     var clearIPSK = parseResult.GetValue(clearIPSKOption);
-    return await NodeCommand.Edit(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, iPSK, clearIPSK, await OpenStoreAsync(cancellationToken), cancellationToken);
+    var tcpFastOpen = parseResult.GetValue(tcpFastOpenOption);
+    return await NodeCommand.Edit(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, iPSK, clearIPSK, tcpFastOpen, await OpenStoreAsync(cancellationToken), cancellationToken);
 });
 
 nodeRenameCommand.Arguments.Add(groupArgument);

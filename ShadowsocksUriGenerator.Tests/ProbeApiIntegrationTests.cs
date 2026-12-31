@@ -26,7 +26,7 @@ public sealed class ProbeApiIntegrationTests
                 await groups.SetCredentialAsync(group, "aes-256-gcm", Password, ["alice"], allUsers: false, generate: false, overwrite: true);
             var nodes = new NodeDatabase(store.Options);
             await nodes.AddAsync("private", "hidden", Host, 8388, null, null, null, null, null, [], []);
-            await nodes.AddAsync("public", "open", Host, 8388, null, null, null, null, null, [], [Psk]);
+            await nodes.AddAsync("public", "open", Host, 8388, null, null, null, null, null, [], [Psk], tcpFastOpen: true);
             await nodes.AddAsync("public", "plugin", Host, 8388, "v2ray-plugin", null, null, null, null, [], []);
             var tokens = new Dictionary<string, string>();
             foreach (string user in new[] { "alice", "bob" })
@@ -127,6 +127,8 @@ public sealed class ProbeApiIntegrationTests
         await Assert.That(targets.Length).IsEqualTo(2);
         await Assert.That(targets.All(x => x.GetProperty("host").GetString() == Host && x.GetProperty("port").GetInt32() == 8388
             && x.GetProperty("method").GetString() == "aes-256-gcm" && x.GetProperty("password").GetString() == Password)).IsTrue();
+        await Assert.That(targets[0].GetProperty("tcpFastOpen").GetBoolean()).IsFalse();
+        await Assert.That(targets[1].GetProperty("tcpFastOpen").GetBoolean()).IsTrue();
         await Assert.That(targets[1].GetProperty("identityPsks")[0].GetString()).IsEqualTo(Psk);
         string fingerprint = targets[0].GetProperty("credentialHash").GetString()!;
         await Assert.That(fingerprint).IsEqualTo(ProbeTargets.HashCredential("aes-256-gcm", Password));

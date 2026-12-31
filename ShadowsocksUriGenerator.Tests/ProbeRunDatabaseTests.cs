@@ -255,6 +255,7 @@ public sealed class ProbeRunDatabaseTests
 
     [Test]
     [Arguments("host")]
+    [Arguments("tcpFastOpen")]
     [Arguments("reactivate")]
     [Arguments("password")]
     [Arguments("method")]
@@ -274,6 +275,9 @@ public sealed class ProbeRunDatabaseTests
         {
             case "host":
                 await fixture.Nodes.EditAsync("alpha", "node", "192.0.2.9", 0, null, null, null, null, false, null, false, false, [], [], [], false);
+                break;
+            case "tcpFastOpen":
+                await fixture.Nodes.EditAsync("alpha", "node", null, 0, null, null, null, null, false, null, false, false, [], [], [], false, tcpFastOpen: true);
                 break;
             case "reactivate":
                 await fixture.Nodes.SetActiveAsync("alpha", [], allNodes: true, active: false);

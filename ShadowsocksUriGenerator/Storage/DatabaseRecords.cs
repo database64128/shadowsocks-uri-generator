@@ -207,11 +207,11 @@ public sealed class NodeRecord
     // Compare the final settings once per edit, including the ordered identity PSK chain.
     internal void UpdateEndpoint(
         string host, int port, string? plugin, string? pluginVersion, string? pluginOpts,
-        string? pluginArguments, bool deactivated, IReadOnlyList<string>? identityPsks)
+        string? pluginArguments, bool deactivated, bool tcpFastOpen, IReadOnlyList<string>? identityPsks)
     {
         bool replacePsks = identityPsks is not null && !Values.Where(x => x.IsIdentityPsk)
             .OrderBy(x => x.Position).Select(x => x.Value).SequenceEqual(identityPsks);
-        if (replacePsks || Host != host || Port != port || Deactivated != deactivated
+        if (replacePsks || Host != host || Port != port || Deactivated != deactivated || TcpFastOpen != tcpFastOpen
             || (Plugin ?? "") != (plugin ?? "") || (PluginVersion ?? "") != (pluginVersion ?? "")
             || (PluginOpts ?? "") != (pluginOpts ?? "") || (PluginArguments ?? "") != (pluginArguments ?? ""))
             EndpointVersion = checked(EndpointVersion + 1);
@@ -223,6 +223,7 @@ public sealed class NodeRecord
         PluginOpts = pluginOpts;
         PluginArguments = pluginArguments;
         Deactivated = deactivated;
+        TcpFastOpen = tcpFastOpen;
         if (replacePsks)
         {
             Values.RemoveAll(x => x.IsIdentityPsk);

@@ -158,7 +158,8 @@ public sealed class BotDatabase(DbContextOptions<StorageContext> options)
                 tags,
                 identityPsks,
                 node.Uuid,
-                node.OwnerUserId));
+                node.OwnerUserId,
+                node.TcpFastOpen));
         })];
     }
 

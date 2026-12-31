@@ -25,6 +25,7 @@ public sealed record ProbeTarget(
     string CredentialHash,
     string Host,
     int Port,
+    bool TcpFastOpen,
     string Method,
     string Password,
     IReadOnlyList<string> IdentityPsks);
@@ -84,7 +85,7 @@ public static class ProbeTargets
             .ToArrayAsync(cancellationToken);
         var hashes = rows.DistinctBy(x => x.Node.GroupId).ToDictionary(x => x.Node.GroupId, x => HashCredential(x.Method, x.Password));
         return [.. rows.Where(x => IsProbeable(x.Node) && MatchesAddressFamily(x.Node.Host, ipv4, ipv6)).Select(x => new ProbeTarget(
-            x.Node.Id, x.Node.Uuid, x.Node.EndpointVersion, hashes[x.Node.GroupId], x.Node.Host, x.Node.Port,
+            x.Node.Id, x.Node.Uuid, x.Node.EndpointVersion, hashes[x.Node.GroupId], x.Node.Host, x.Node.Port, x.Node.TcpFastOpen,
             x.Method, x.Password, [.. x.Node.Values.Select(v => v.Value)]))];
     }
 

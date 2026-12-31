@@ -9,6 +9,7 @@ internal sealed record OwnedGroupView(int Id, string Name, bool IsPublic);
 internal sealed record CreateGroupRequest(string Name);
 internal sealed record CreatedGroupView(int Id);
 internal sealed record CreateNodeRequest(string Name, NodeDetailsRequest Details);
+internal sealed record PatchNodeRequest(string? Name = null, bool? TcpFastOpen = null);
 internal sealed record NodeDetailsRequest(
     string Host,
     int Port,
@@ -17,11 +18,12 @@ internal sealed record NodeDetailsRequest(
     string? PluginOptions = null,
     string? PluginArguments = null,
     bool Deactivated = false,
+    bool TcpFastOpen = false,
     IReadOnlyList<string>? Tags = null,
     IReadOnlyList<string>? IdentityPsks = null)
 {
     public OwnedNodeDetails ToDetails() =>
-        new(Host, Port, Plugin, PluginVersion, PluginOptions, PluginArguments, Deactivated, Tags ?? [], IdentityPsks ?? []);
+        new(Host, Port, Plugin, PluginVersion, PluginOptions, PluginArguments, Deactivated, Tags ?? [], IdentityPsks ?? [], TcpFastOpen: TcpFastOpen);
 }
 internal sealed record CreatedNodeView(Guid Id);
 internal sealed record OwnedNodeView(string Group, string Name, Guid Id, OwnedNodeDetails Details);
@@ -193,8 +195,8 @@ internal sealed class OwnedResourceEndpoints(DbContextOptions<StorageContext> da
     public Task<IResult> UpdateNode(HttpContext context, Guid nodeId, NodeDetailsRequest details, CancellationToken cancellationToken) =>
         Mutate(context, (db, userId, ct) => db.UpdateNodeAsync(userId, nodeId, details.ToDetails(), ct), cancellationToken);
 
-    public Task<IResult> RenameNode(HttpContext context, Guid nodeId, RenameResourceRequest request, CancellationToken cancellationToken) =>
-        Mutate(context, (db, userId, ct) => db.RenameNodeAsync(userId, nodeId, request.Name, ct), cancellationToken);
+    public Task<IResult> PatchNode(HttpContext context, Guid nodeId, PatchNodeRequest request, CancellationToken cancellationToken) =>
+        Mutate(context, (db, userId, ct) => db.PatchNodeAsync(userId, nodeId, request.Name, request.TcpFastOpen, ct), cancellationToken);
 
     public Task<IResult> DeleteNode(HttpContext context, Guid nodeId, CancellationToken cancellationToken) =>
         Mutate(context, (db, userId, ct) => db.DeleteNodeAsync(userId, nodeId, ct), cancellationToken);

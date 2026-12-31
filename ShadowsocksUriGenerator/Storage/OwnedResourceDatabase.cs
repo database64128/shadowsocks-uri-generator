@@ -700,6 +700,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             PluginOpts = details.PluginOptions,
             PluginArguments = details.PluginArguments,
             Deactivated = details.Deactivated,
+            TcpFastOpen = details.TcpFastOpen,
             OwnerUserId = userId,
         };
         AddTags(node, details.Tags);
@@ -758,7 +759,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             patch.PluginArguments is null ? current.PluginArguments : EmptyToNull(patch.PluginArguments),
             patch.Deactivated ?? current.Deactivated,
             patch.Tags ?? current.Tags,
-            patch.IdentityPsks ?? current.IdentityPsks);
+            patch.IdentityPsks ?? current.IdentityPsks,
+            TcpFastOpen: patch.TcpFastOpen ?? current.TcpFastOpen);
         if (!IsValidDetails(details))
             return OwnedResourceResult.InvalidInput;
         await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
@@ -972,20 +974,29 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     }
 
     /// <summary>Renames an owned node identified by UUID.</summary>
-    public async Task<OwnedResourceResult> RenameNodeAsync(int userId, Guid nodeId, string newName, CancellationToken cancellationToken = default)
+    public Task<OwnedResourceResult> RenameNodeAsync(int userId, Guid nodeId, string newName, CancellationToken cancellationToken = default) =>
+        PatchNodeAsync(userId, nodeId, newName, null, cancellationToken);
+
+    /// <summary>Updates the name or TCP Fast Open setting of an owned node identified by UUID.</summary>
+    public async Task<OwnedResourceResult> PatchNodeAsync(int userId, Guid nodeId, string? newName, bool? tcpFastOpen, CancellationToken cancellationToken = default)
     {
-        if (!ResourceNames.IsValidName(newName))
+        if (newName is null ? tcpFastOpen is null : !ResourceNames.IsValidName(newName))
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var (result, node) = await GetOwnedNodeAsync(db, userId, nodeId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        int groupId = node!.GroupId;
-        if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == newName, cancellationToken))
-            return OwnedResourceResult.Conflict;
-
-        node.Name = newName;
+        if (newName is not null)
+        {
+            int groupId = node!.GroupId;
+            if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == newName, cancellationToken))
+                return OwnedResourceResult.Conflict;
+            node.Name = newName;
+        }
+        if (tcpFastOpen.HasValue)
+            node!.UpdateEndpoint(node.Host, node.Port, node.Plugin, node.PluginVersion, node.PluginOpts,
+                node.PluginArguments, node.Deactivated, tcpFastOpen.Value, null);
         await db.SaveChangesAsync(cancellationToken);
         await BumpRevisionAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1050,7 +1061,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         CancellationToken cancellationToken)
     {
         node.UpdateEndpoint(details.Host, details.Port, details.Plugin, details.PluginVersion,
-            details.PluginOptions, details.PluginArguments, details.Deactivated, details.IdentityPsks);
+            details.PluginOptions, details.PluginArguments, details.Deactivated, details.TcpFastOpen, details.IdentityPsks);
         node.Values.RemoveAll(x => !x.IsIdentityPsk);
         AddTags(node, details.Tags);
         await db.SaveChangesAsync(cancellationToken);
@@ -1113,6 +1124,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             [.. node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value)],
             [.. node.Values.Where(x => x.IsIdentityPsk).Select(x => x.Value)],
             node.Uuid,
-            node.OwnerUserId));
+            node.OwnerUserId,
+            node.TcpFastOpen));
     }
 }

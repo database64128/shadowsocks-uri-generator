@@ -14,6 +14,7 @@ public sealed record NodeInfo(
     string? PluginOptions,
     string? PluginArguments,
     bool Deactivated,
+    bool TcpFastOpen,
     int? OwnerUserId,
     string Owner,
     IReadOnlyList<string> Tags,
@@ -70,6 +71,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
                 node.PluginOpts,
                 node.PluginArguments,
                 node.Deactivated,
+                node.TcpFastOpen,
                 node.OwnerUserId,
                 node.OwnerUserId is int id && owners.TryGetValue(id, out string? owner) ? owner : "N/A",
                 [.. node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value)],
@@ -97,6 +99,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         string? owner,
         IReadOnlyList<string> tags,
         IReadOnlyList<string> identityPsks,
+        bool tcpFastOpen = false,
         CancellationToken cancellationToken = default)
     {
         if (port is <= 0 or > 65535)
@@ -127,6 +130,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             PluginVersion = pluginVersion,
             PluginOpts = pluginOptions,
             PluginArguments = pluginArguments,
+            TcpFastOpen = tcpFastOpen,
             OwnerUserId = ownerId,
         };
         int position = 0;
@@ -159,6 +163,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         IReadOnlyCollection<string> removeTags,
         string[] identityPsks,
         bool clearIPSKs,
+        bool? tcpFastOpen = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -187,6 +192,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             unsetPlugin ? null : string.IsNullOrEmpty(pluginOptions) ? node.PluginOpts : pluginOptions,
             unsetPlugin ? null : string.IsNullOrEmpty(pluginArguments) ? node.PluginArguments : pluginArguments,
             node.Deactivated,
+            tcpFastOpen ?? node.TcpFastOpen,
             clearIPSKs ? [] : identityPsks.Length > 0 ? identityPsks : null);
         if (ownerId is not null)
             node.OwnerUserId = ownerId;

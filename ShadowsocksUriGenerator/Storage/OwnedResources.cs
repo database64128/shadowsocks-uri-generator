@@ -34,7 +34,8 @@ public sealed record OwnedNodeDetails(
     IReadOnlyList<string> Tags,
     IReadOnlyList<string> IdentityPsks,
     Guid? Uuid = null,
-    int? OwnerId = null);
+    int? OwnerId = null,
+    bool TcpFastOpen = false);
 
 /// <summary>Describes a partial node update. Null keeps the current value; an empty string or list clears it.</summary>
 public sealed record OwnedNodePatch(
@@ -46,7 +47,8 @@ public sealed record OwnedNodePatch(
     string? PluginArguments = null,
     bool? Deactivated = null,
     IReadOnlyList<string>? Tags = null,
-    IReadOnlyList<string>? IdentityPsks = null);
+    IReadOnlyList<string>? IdentityPsks = null,
+    bool? TcpFastOpen = null);
 
 /// <summary>Describes the SSMv1 server settings configured for a group.</summary>
 public sealed record Ssmv1ServerDetails(string BaseUri, string ServerMethod, string? Server, string? ApiVersion);

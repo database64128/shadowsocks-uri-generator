@@ -38,10 +38,11 @@ public static class NodeCommand
         string? owner,
         string[] tags,
         string[] identityPSKs,
+        bool tcpFastOpen,
         StorageDatabase store,
         CancellationToken cancellationToken = default)
     {
-        var result = await new NodeDatabase(store.Options).AddAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs, cancellationToken);
+        var result = await new NodeDatabase(store.Options).AddAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, owner, tags, identityPSKs, tcpFastOpen, cancellationToken);
         switch (result.Status)
         {
             case NodeMutationStatus.Success:
@@ -81,10 +82,11 @@ public static class NodeCommand
         string[] removeTags,
         string[] identityPSKs,
         bool clearIPSKs,
+        bool? tcpFastOpen,
         StorageDatabase store,
         CancellationToken cancellationToken = default)
     {
-        var result = await new NodeDatabase(store.Options).EditAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs, cancellationToken);
+        var result = await new NodeDatabase(store.Options).EditAsync(group, nodename, host, port, pluginName, pluginVersion, pluginOptions, pluginArguments, unsetPlugin, owner, unsetOwner, clearTags, addTags, removeTags, identityPSKs, clearIPSKs, tcpFastOpen, cancellationToken);
         switch (result.Status)
         {
             case NodeMutationStatus.Success:
@@ -176,6 +178,7 @@ public static class NodeCommand
             Uuid: node.Uuid.ToString(),
             node.Host,
             Port: node.Port.ToString(),
+            TFO: node.TcpFastOpen ? "true" : "false",
             Plugin: $"{node.Plugin}{(node.PluginVersion is null ? "" : $"@{node.PluginVersion}")}{(node.PluginArguments is null ? "" : $" {node.PluginArguments}")}",
             PluginOptions: node.PluginOptions ?? "")).ToArray();
         bool hasPlugin = nodes.Any(x => x.Plugin is not null || x.PluginVersion is not null || x.PluginArguments is not null || x.PluginOptions is not null);
@@ -188,6 +191,7 @@ public static class NodeCommand
                 ConsoleHelper.MeasureTableColumn("UUID", rows.Select(x => x.Uuid)),
                 ConsoleHelper.MeasureTableColumn("Host", rows.Select(x => x.Host)),
                 ConsoleHelper.MeasureTableColumn("Port", rows.Select(x => x.Port)),
+                ConsoleHelper.MeasureTableColumn("TFO", rows.Select(x => x.TFO)),
             ];
             ReadOnlySpan<TableColumnAlignment> alignments = [
                 TableColumnAlignment.Right,
@@ -196,12 +200,13 @@ public static class NodeCommand
                 TableColumnAlignment.Right,
                 TableColumnAlignment.Right,
                 TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
             ];
             Console.Out.WriteTableBorder(widths);
-            Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port"], alignments);
+            Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "TFO"], alignments);
             Console.Out.WriteTableBorder(widths);
             foreach (var row in rows)
-                Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port], alignments);
+                Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port, row.TFO], alignments);
             Console.Out.WriteTableBorder(widths);
         }
         else
@@ -213,6 +218,7 @@ public static class NodeCommand
                 ConsoleHelper.MeasureTableColumn("UUID", rows.Select(x => x.Uuid)),
                 ConsoleHelper.MeasureTableColumn("Host", rows.Select(x => x.Host)),
                 ConsoleHelper.MeasureTableColumn("Port", rows.Select(x => x.Port)),
+                ConsoleHelper.MeasureTableColumn("TFO", rows.Select(x => x.TFO)),
                 ConsoleHelper.MeasureTableColumn("Plugin", rows.Select(x => x.Plugin)),
                 ConsoleHelper.MeasureTableColumn("Plugin Options", rows.Select(x => x.PluginOptions)),
             ];
@@ -225,12 +231,13 @@ public static class NodeCommand
                 TableColumnAlignment.Right,
                 TableColumnAlignment.Right,
                 TableColumnAlignment.Right,
+                TableColumnAlignment.Right,
             ];
             Console.Out.WriteTableBorder(widths);
-            Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "Plugin", "Plugin Options"], alignments);
+            Console.Out.WriteTableRow(widths, ["Status", "Node", "Group", "UUID", "Host", "Port", "TFO", "Plugin", "Plugin Options"], alignments);
             Console.Out.WriteTableBorder(widths);
             foreach (var row in rows)
-                Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port, row.Plugin, row.PluginOptions], alignments);
+                Console.Out.WriteTableRow(widths, [row.Status, row.Name, row.Group, row.Uuid, row.Host, row.Port, row.TFO, row.Plugin, row.PluginOptions], alignments);
             Console.Out.WriteTableBorder(widths);
         }
         return 0;

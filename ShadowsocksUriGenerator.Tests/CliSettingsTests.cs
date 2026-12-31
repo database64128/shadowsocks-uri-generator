@@ -285,6 +285,33 @@ public class CliSettingsTests
     }
 
     [Test]
+    public async Task NodeCommandsSetPreserveAndClearTcpFastOpen()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            using var store = await ApplicationDatabase.OpenAsync(directory);
+            await Assert.That((await Run(directory, ["group", "add", "alpha"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388", "--tcp-fast-open", "true"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--add-tags", "fast"])).ExitCode).IsEqualTo(0);
+            var list = await Run(directory, ["node", "list"]);
+            await Assert.That(list.Output).Contains("TFO");
+            await Assert.That(list.Output).Contains("true");
+            await Assert.That((await store.FindNodeAsync("alpha", "one"))!.EndpointVersion).IsEqualTo(0L);
+            await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--tcp-fast-open", "false"])).ExitCode).IsEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "list"])).Output).Contains("false");
+            await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--tcp-fast-open"])).ExitCode).IsNotEqualTo(0);
+            await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--tcp-fast-open", "true"])).ExitCode).IsEqualTo(0);
+            var node = (await store.FindNodeAsync("alpha", "one"))!;
+            await Assert.That((node.TcpFastOpen, node.EndpointVersion)).IsEqualTo((true, 2L));
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task RenameAndRemoveKeepGroupsNodesAndMembershipsConsistent()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-cli-rename-{Guid.NewGuid():N}");

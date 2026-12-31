@@ -23,7 +23,7 @@ internal sealed class ProbeEndpoints(ProbeRunDatabase database, ProbeCredentials
         {
             case ProbeRunStatus.Success:
                 return Results.Json(new ProbeRunResponse(run.RunId, [.. run.Targets!.Select(x => new ProbeTargetResponse(
-                    x.NodeUuid, x.EndpointVersion, x.CredentialHash, x.Host, x.Port, x.Method, x.Password, x.IdentityPsks))]),
+                    x.NodeUuid, x.EndpointVersion, x.CredentialHash, x.Host, x.Port, x.TcpFastOpen, x.Method, x.Password, x.IdentityPsks))]),
                     statusCode: StatusCodes.Status201Created);
             case ProbeRunStatus.InvalidToken:
                 return Results.Unauthorized();

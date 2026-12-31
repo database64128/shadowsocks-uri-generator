@@ -301,14 +301,41 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement.GetProperty("removedSamples").GetInt32()).IsEqualTo(removedSamples);
                 }
                 Guid managedNodeId;
-                using (var managedNode = await Send(client, HttpMethod.Post, $"{alphaPath}/nodes", aliceToken, true, new { name = "managed-node", details }, timeout.Token))
+                using (var managedNode = await Send(client, HttpMethod.Post, $"{alphaPath}/nodes", aliceToken, true, new { name = "managed-node", details = details with { TcpFastOpen = true } }, timeout.Token))
                 {
                     await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.Created);
                     using var json = JsonDocument.Parse(await managedNode.Content.ReadAsStringAsync(timeout.Token));
                     managedNodeId = json.RootElement.GetProperty("id").GetGuid();
                 }
-                using (var managedNode = await Send(client, HttpMethod.Put, $"/manage/v1/nodes/{managedNodeId}", aliceToken, true, details with { Port = 8443 }, timeout.Token))
-                    await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+                async Task CheckTfoAsync(bool enabled, long version)
+                {
+                    var managed = await store.ReadAsync(db => db.Nodes.SingleAsync(x => x.Uuid == managedNodeId));
+                    await Assert.That((managed.TcpFastOpen, managed.EndpointVersion)).IsEqualTo((enabled, version));
+                    using var listed = await Send(client, HttpMethod.Get, "/manage/v1/nodes", aliceToken, true, null, timeout.Token);
+                    using var json = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(timeout.Token));
+                    var view = json.RootElement.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == managedNodeId);
+                    await Assert.That(view.GetProperty("details").GetProperty("tcpFastOpen").GetBoolean()).IsEqualTo(enabled);
+                }
+
+                async Task UpdateAsync(HttpMethod method, object body, HttpStatusCode expected = HttpStatusCode.NoContent)
+                {
+                    using var response = await Send(client, method, $"/manage/v1/nodes/{managedNodeId}", aliceToken, true, body, timeout.Token);
+                    await Assert.That(response.StatusCode).IsEqualTo(expected);
+                }
+
+                await CheckTfoAsync(true, 0);
+                await UpdateAsync(HttpMethod.Patch, new { name = "renamed" });
+                await UpdateAsync(HttpMethod.Patch, new { tcpFastOpen = true });
+                await UpdateAsync(HttpMethod.Patch, new { name = "node", tcpFastOpen = false }, HttpStatusCode.Conflict);
+                await CheckTfoAsync(true, 0);
+                await UpdateAsync(HttpMethod.Patch, new { tcpFastOpen = false });
+                await CheckTfoAsync(false, 1);
+                await UpdateAsync(HttpMethod.Patch, new { name = "managed-node", tcpFastOpen = true });
+                await CheckTfoAsync(true, 2);
+                await UpdateAsync(HttpMethod.Put, new { details.Host, details.Port });
+                await CheckTfoAsync(false, 3);
+                await UpdateAsync(HttpMethod.Put, details with { Port = 8443, TcpFastOpen = true });
+                await CheckTfoAsync(true, 4);
                 using (var managedNode = await Send(client, HttpMethod.Delete, $"/manage/v1/nodes/{managedNodeId}", aliceToken, true, null, timeout.Token))
                     await Assert.That(managedNode.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
                 using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", aliceToken, true, null, timeout.Token))
@@ -321,6 +348,7 @@ public class OwnedApiIntegrationTests
                     await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("host").GetString()).IsEqualTo("example.com");
                     await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("plugin").ValueKind).IsEqualTo(JsonValueKind.Null);
                     await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("deactivated").GetBoolean()).IsFalse();
+                    await Assert.That(json.RootElement[0].GetProperty("details").GetProperty("tcpFastOpen").GetBoolean()).IsFalse();
                 }
                 using (var nodes = await Send(client, HttpMethod.Get, "/manage/v1/nodes", bobToken, true, null, timeout.Token))
                 {

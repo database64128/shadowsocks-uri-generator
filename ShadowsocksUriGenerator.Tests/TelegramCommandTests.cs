@@ -243,6 +243,39 @@ public class TelegramCommandTests
     }
 
     [Test]
+    public async Task NodeCommandsSetPreserveAndClearTcpFastOpen()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await fixture.AddGroupAsync(owner: "alice");
+        var store = fixture.Store;
+        await Assert.That(await new TelegramStore(store.Options).LinkByUserIdAsync(1, 1)).IsEqualTo(TelegramAssociationResult.Success);
+        var responses = new ReplyHandler();
+        using var http = new HttpClient(responses);
+        var client = new TelegramBotClient(new TelegramBotClientOptions("123456:placeholder"), http);
+        var handler = new UpdateHandler("examplebot", NullLogger.Instance, client, store.Options);
+        var updates = Channel.CreateUnbounded<Update>();
+        void Add(string text) => updates.Writer.TryWrite(new Update
+        {
+            Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = text },
+        });
+        Add("/node_create alpha one host=example.com port=8388 tcp_fast_open=true");
+        Add("/node_update alpha one tags=fast");
+        Add("/node_update alpha one tcp_fast_open=false");
+        Add("/node_update alpha one tcp_fast_open=invalid");
+        Add("/node_update alpha one tcp_fast_open=true");
+        updates.Writer.Complete();
+        await handler.RunAsync(updates.Reader);
+
+        await Assert.That(responses.Replies[0]).Contains("TFO: true");
+        await Assert.That(responses.Replies[1]).Contains("TFO: true");
+        await Assert.That(responses.Replies[2]).Contains("TFO: false");
+        await Assert.That(responses.Replies[3]).Contains("must be true or false");
+        await Assert.That(responses.Replies[4]).Contains("TFO: true");
+        var node = (await store.FindNodeAsync("alpha", "one"))!;
+        await Assert.That((node.TcpFastOpen, node.EndpointVersion)).IsEqualTo((true, 2L));
+    }
+
+    [Test]
     public async Task PrivateCommandsPreserveLiteralQuotesInGroupNames()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

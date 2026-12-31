@@ -9,7 +9,7 @@ namespace ShadowsocksUriGenerator.Chatbot.Telegram.Commands;
 public static class ResourceCommands
 {
     private static readonly string[] CreateNodeOptions =
-        ["host", "port", "plugin", "plugin_version", "plugin_options", "plugin_arguments", "deactivated", "tags", "ipsks"];
+        ["host", "port", "plugin", "plugin_version", "plugin_options", "plugin_arguments", "deactivated", "tcp_fast_open", "tags", "ipsks"];
     private static readonly string[] UpdateNodeOptions = CreateNodeOptions;
     private static readonly string[] SetSsmv1Options = ["method"];
 
@@ -175,7 +175,7 @@ public static class ResourceCommands
     private static async Task<(string Reply, string Result)> CreateNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 3)
-            return Usage("node_create", "<group> <node> host=<host> port=<port> [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]");
+            return Usage("node_create", "<group> <node> host=<host> port=<port> [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tcp_fast_open=true|false] [tags=a,b] [ipsks=x,y]");
         if (!TryParseOptions(tokens, 2, CreateNodeOptions, out var options, out var optionError))
             return (Plain(optionError!), "invalid arguments");
         if (!TryBuildNodeDetails(options, out var details, out var detailError))
@@ -197,7 +197,7 @@ public static class ResourceCommands
     private static async Task<(string Reply, string Result)> UpdateNodeAsync(List<string> tokens, OwnedUser user, OwnedResourceDatabase store, CancellationToken cancellationToken)
     {
         if (tokens.Count < 3)
-            return Usage("node_update", "<group> <node> [host=...] [port=...] [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tags=a,b] [ipsks=x,y]\nEmpty text values clear a field.");
+            return Usage("node_update", "<group> <node> [host=...] [port=...] [plugin=...] [plugin_version=...] [plugin_options=...] [plugin_arguments=...] [deactivated=true|false] [tcp_fast_open=true|false] [tags=a,b] [ipsks=x,y]\nEmpty text values clear a field.");
         if (!TryParseOptions(tokens, 2, UpdateNodeOptions, out var options, out var optionError))
             return (Plain(optionError!), "invalid arguments");
         if (options.Count == 0)
@@ -638,7 +638,8 @@ public static class ResourceCommands
             error = "port=<port> is required and must be an integer between 1 and 65535.";
             return false;
         }
-        if (!TryGetBoolean(options, "deactivated", out bool deactivated, out error))
+        if (!TryGetBoolean(options, "deactivated", out bool? deactivated, out error)
+            || !TryGetBoolean(options, "tcp_fast_open", out bool? tcpFastOpen, out error))
             return false;
         details = new OwnedNodeDetails(
             host.Trim(),
@@ -647,9 +648,10 @@ public static class ResourceCommands
             GetNonEmpty(options, "plugin_version"),
             GetNonEmpty(options, "plugin_options"),
             GetNonEmpty(options, "plugin_arguments"),
-            deactivated,
+            deactivated ?? false,
             ParseList(options, "tags"),
-            ParseList(options, "ipsks"));
+            ParseList(options, "ipsks"),
+            TcpFastOpen: tcpFastOpen ?? false);
         return true;
     }
 
@@ -680,13 +682,9 @@ public static class ResourceCommands
             port = value;
         }
 
-        bool? deactivated = null;
-        if (options.ContainsKey("deactivated"))
-        {
-            if (!TryGetBoolean(options, "deactivated", out bool value, out error))
-                return false;
-            deactivated = value;
-        }
+        if (!TryGetBoolean(options, "deactivated", out bool? deactivated, out error)
+            || !TryGetBoolean(options, "tcp_fast_open", out bool? tcpFastOpen, out error))
+            return false;
 
         patch = new OwnedNodePatch(
             host,
@@ -697,7 +695,8 @@ public static class ResourceCommands
             GetOptional(options, "plugin_arguments"),
             deactivated,
             options.ContainsKey("tags") ? ParseList(options, "tags") : null,
-            options.ContainsKey("ipsks") ? ParseList(options, "ipsks") : null);
+            options.ContainsKey("ipsks") ? ParseList(options, "ipsks") : null,
+            tcpFastOpen);
         return true;
     }
 
@@ -715,14 +714,17 @@ public static class ResourceCommands
     private static bool TryParsePort(string value, out int port) =>
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and <= 65535;
 
-    private static bool TryGetBoolean(Dictionary<string, string> options, string key, out bool value, out string? error)
+    private static bool TryGetBoolean(Dictionary<string, string> options, string key, out bool? value, out string? error)
     {
-        value = false;
+        value = null;
         error = null;
         if (!options.TryGetValue(key, out var text))
             return true;
-        if (bool.TryParse(text, out value))
+        if (bool.TryParse(text, out bool parsed))
+        {
+            value = parsed;
             return true;
+        }
         error = $"{key} must be true or false.";
         return false;
     }
