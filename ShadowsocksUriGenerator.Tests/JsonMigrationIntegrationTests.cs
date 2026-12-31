@@ -80,7 +80,7 @@ public class JsonMigrationIntegrationTests
                   "z":{"Nodes":{
                     "a":{"Uuid":"00112233-4455-4677-8899-AABBCCDDEEFF","Host":"lower.example","Port":1002},
                     "A":{"Uuid":"00112233-4455-4677-8899-aabbccddeeff","Host":"upper.example","Port":1001,
-                         "Tags":["one","two"],"IdentityPSKs":["first","second"]},
+                         "Tags":["one","TfO","two","TFO"],"IdentityPSKs":["first","tfo"]},
                     "empty":{"Uuid":"","Host":"empty.example","Port":1003},
                     "zero":{"Uuid":"00000000-0000-0000-0000-000000000000","Host":"zero.example","Port":1004}
                   }},
@@ -99,7 +99,8 @@ public class JsonMigrationIntegrationTests
             await Assert.That(nodes.All(x => x.EndpointVersion == 0)).IsTrue();
             var node = await new NodeDatabase(store.Options).GetAsync("z", "A");
             await Assert.That(node!.Tags.SequenceEqual(["one", "two"])).IsTrue();
-            await Assert.That(node.IdentityPsks.SequenceEqual(["first", "second"])).IsTrue();
+            await Assert.That(node.IdentityPsks.SequenceEqual(["first", "tfo"])).IsTrue();
+            await Assert.That(nodes.Where(x => x.TcpFastOpen).Single().Name).IsEqualTo("A");
         }
         finally
         {
@@ -129,7 +130,7 @@ public class JsonMigrationIntegrationTests
                         (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('Probes', 'ProbeRuns', 'ProbeResults', 'ProbeNodeStates')),
                         (SELECT COUNT(*) FROM Probes), (SELECT COUNT(*) FROM ProbeRuns), (SELECT COUNT(*) FROM ProbeResults), (SELECT COUNT(*) FROM ProbeNodeStates))
                     """;
-                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("[16,4,0,0,0,0]");
+                await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo($"[{StorageDatabase.CurrentSchemaVersion},4,0,0,0,0]");
             }
 
             await using (var server = await ServerProcess.StartAsync(directory))
@@ -137,7 +138,7 @@ public class JsonMigrationIntegrationTests
                 await Assert.That(response.IsSuccessStatusCode).IsTrue();
 
             using var store = await ApplicationDatabase.OpenAsync(directory);
-            await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+            await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             await Assert.That(await store.ReadAsync(async db => await db.Probes.CountAsync() + await db.ProbeRuns.CountAsync()
                 + await db.ProbeResults.CountAsync() + await db.ProbeNodeStates.CountAsync())).IsEqualTo(0);
             var node = await new NodeDatabase(store.Options).GetAsync("alpha", "node");

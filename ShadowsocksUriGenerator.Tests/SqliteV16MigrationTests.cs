@@ -11,7 +11,7 @@ public sealed class SqliteV16MigrationTests
     private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     private static readonly DateTimeOffset Time = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private const string SchemaSql = "SELECT json_array(type, name, tbl_name, sql) FROM sqlite_schema ORDER BY type, name";
-    private const string OldTablesSql = "SELECT json_array(type, name, rootpage, sql) FROM sqlite_schema WHERE tbl_name NOT LIKE 'Probe%' ORDER BY type, name";
+    private const string OldTablesSql = "SELECT json_array(type, name, rootpage, CASE WHEN name != 'Nodes' THEN sql END) FROM sqlite_schema WHERE tbl_name NOT LIKE 'Probe%' ORDER BY type, name";
     private const string DataSql = """
         SELECT json_array(Id, Name, DeliverySecret) FROM Users
         UNION ALL SELECT json_array(UserId, GroupId, RemoteUserName, Method, Password) FROM Memberships
@@ -38,7 +38,7 @@ public sealed class SqliteV16MigrationTests
     }
 
     private static Task RewindToV15Async(SqliteConnection connection, string extraSql = "") =>
-        ExecuteAsync(connection, TestDatabase.DropProbeTablesSql + "UPDATE Revisions SET SchemaVersion = 15;" + extraSql);
+        ExecuteAsync(connection, TestDatabase.DropProbeTablesSql + "ALTER TABLE Nodes DROP COLUMN TcpFastOpen; UPDATE Revisions SET SchemaVersion = 15;" + extraSql);
 
     private static async Task ExecuteAsync(SqliteConnection connection, string sql)
     {
@@ -64,12 +64,12 @@ public sealed class SqliteV16MigrationTests
         """);
 
     [Test]
-    public async Task UpgradeOnlyAddsEmptyProbeTablesAndMatchesFreshSchemaVerbatim()
+    public async Task UpgradeAddsEmptyProbeTablesAndMatchesFreshSchema()
     {
         await using var connection = new SqliteConnection(ConnectionString);
         var commands = new CommandRecorder();
         using var store = await CreateAsync(connection, commands);
-        var fresh = await ReadAsync(connection, SchemaSql);
+        var fresh = await TestDatabase.ReadSchemaAsync(connection);
         await RewindToV15Async(connection);
         var oldTables = await ReadAsync(connection, OldTablesSql);
         var data = await ReadAsync(connection, DataSql);
@@ -77,15 +77,73 @@ public sealed class SqliteV16MigrationTests
 
         await store.UpgradeAsync();
 
-        await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(fresh)).IsTrue();
+        await Assert.That((await TestDatabase.ReadSchemaAsync(connection)).SequenceEqual(fresh)).IsTrue();
         // Unchanged root pages prove that no existing table or index was rebuilt.
         await Assert.That((await ReadAsync(connection, OldTablesSql)).SequenceEqual(oldTables)).IsTrue();
         await Assert.That((await ReadAsync(connection, DataSql)).SequenceEqual(data)).IsTrue();
         await Assert.That(commands.Texts.Any(x => x.Contains("VACUUM", StringComparison.OrdinalIgnoreCase))).IsFalse();
         await Assert.That((await CountProbeRowsAsync(connection)).Single()).IsEqualTo("[0,0,0,0]");
         await Assert.That(await ReadAsync(connection, "SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'")).IsEmpty();
-        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         await Assert.That(await store.GetRevisionAsync()).IsEqualTo(42L);
+    }
+
+    [Test]
+    public async Task UpgradeFromV16MigratesOnlyTfoTagsAndKeepsProbeHistory()
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        var fresh = await TestDatabase.ReadSchemaAsync(connection);
+        await ExecuteAsync(connection, $"""
+            ALTER TABLE Nodes DROP COLUMN TcpFastOpen;
+            UPDATE Revisions SET SchemaVersion = 16;
+            INSERT INTO NodeValues VALUES (1, 0, 1, 'tFo'), (1, 0, 2, 'other'), (1, 0, 3, 'TFO'),
+                (2, 1, 0, 'TFO'), (2, 0, 1, 'TFO2');
+            INSERT INTO Probes (Id, OwnerUserId, Name, TokenHash, CreatedAt) VALUES (1, 1, 'probe', '{Hash}', 0);
+            INSERT INTO ProbeRuns VALUES (1, 1, 100, 100, 1, 0);
+            INSERT INTO ProbeResults VALUES (1, 1, 0, 42, 1, NULL);
+            INSERT INTO ProbeNodeStates VALUES (1, 1, 0, '{Hash}', 0, 100, 100, 0, 42, 1, NULL);
+            """);
+        var oldTables = await ReadAsync(connection, OldTablesSql);
+
+        await store.UpgradeAsync();
+
+        await Assert.That((await TestDatabase.ReadSchemaAsync(connection)).SequenceEqual(fresh)).IsTrue();
+        await Assert.That((await ReadAsync(connection, OldTablesSql)).SequenceEqual(oldTables)).IsTrue();
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(17);
+        var nodes = await store.ReadAsync(db => db.Nodes.OrderBy(x => x.Id).ToArrayAsync());
+        await Assert.That((nodes[0].TcpFastOpen, nodes[0].EndpointVersion)).IsEqualTo((true, 1L));
+        await Assert.That((nodes[1].TcpFastOpen, nodes[1].EndpointVersion)).IsEqualTo((false, 0L));
+        var list = await new NodeDatabase(store.Options).ListAsync(null);
+        await Assert.That(list[0].Tags.SequenceEqual(["tag", "other"])).IsTrue();
+        await Assert.That(list[1].Tags.Single()).IsEqualTo("TFO2");
+        await Assert.That(list[1].IdentityPsks.Single()).IsEqualTo("TFO");
+        await Assert.That((await CountProbeRowsAsync(connection)).Single()).IsEqualTo("[1,1,1,1]");
+        await Assert.That(await store.ReadAsync(db => db.ProbeResults.Select(x => x.TcpLatencyMs).SingleAsync())).IsEqualTo(42);
+        await Assert.That(await store.ReadAsync(db => db.ProbeNodeStates.Select(x => x.EndpointVersion).SingleAsync())).IsEqualTo(0L);
+        await Assert.That(await ReadAsync(connection, "PRAGMA foreign_key_check")).IsEmpty();
+    }
+
+    [Test]
+    public async Task LateFailureRollsBackV17ColumnAndTagChanges()
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        using var store = await CreateAsync(connection);
+        await ExecuteAsync(connection, """
+            ALTER TABLE Nodes DROP COLUMN TcpFastOpen;
+            UPDATE Revisions SET SchemaVersion = 16;
+            UPDATE NodeValues SET Value = 'tfo';
+            CREATE TRIGGER FailUpgrade BEFORE UPDATE OF SchemaVersion ON Revisions WHEN NEW.SchemaVersion = 17
+            BEGIN SELECT RAISE(ABORT, 'late migration failure'); END;
+            """);
+        var schema = await ReadAsync(connection, SchemaSql);
+        var data = await ReadAsync(connection, DataSql);
+
+        await Assert.That(() => store.UpgradeAsync()).Throws<SqliteException>();
+
+        await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(schema)).IsTrue();
+        await Assert.That((await ReadAsync(connection, DataSql)).SequenceEqual(data)).IsTrue();
+        await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
     }
 
     [Test]
@@ -124,7 +182,7 @@ public sealed class SqliteV16MigrationTests
             var stores = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => ApplicationDatabase.OpenAsync(directory.FullName))));
 
             foreach (var store in stores)
-                await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(16);
+                await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             await Assert.That(await stores[0].ReadAsync(db => db.Nodes.CountAsync())).IsEqualTo(2);
         }
         finally

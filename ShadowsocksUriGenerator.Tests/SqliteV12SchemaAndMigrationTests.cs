@@ -426,13 +426,13 @@ public sealed class SqliteV12SchemaAndMigrationTests
             await afterConn.OpenAsync();
             await Assert.That(await ScalarLongAsync(afterConn, "SELECT SchemaVersion FROM Revisions WHERE Id = 1")).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             var upgradedSchema = await ReadNormalizedSchemaAsync(afterConn);
-            var upgradedVerbatimSchema = await ReadVerbatimSchemaAsync(afterConn);
+            var upgradedExactSchema = await TestDatabase.ReadSchemaAsync(afterConn);
             await using var freshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName));
             await freshConn.OpenAsync();
             var freshSchema = await ReadNormalizedSchemaAsync(freshConn);
-            var freshVerbatimSchema = await ReadVerbatimSchemaAsync(freshConn);
+            var freshExactSchema = await TestDatabase.ReadSchemaAsync(freshConn);
             await Assert.That(upgradedSchema).IsEquivalentTo(freshSchema);
-            await Assert.That(upgradedVerbatimSchema).IsEquivalentTo(freshVerbatimSchema);
+            await Assert.That(upgradedExactSchema).IsEquivalentTo(freshExactSchema);
         }
         finally
         {
@@ -443,7 +443,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
     }
 
     [Test]
-    public async Task UpgradeFromV13BackfillsRemoteUserNameMatchesVerbatimCurrentSchemaAndRejectsUnsupportedVersions()
+    public async Task UpgradeFromV13BackfillsRemoteUserNameMatchesCurrentSchemaAndRejectsUnsupportedVersions()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-v13-to-current-{Guid.NewGuid():N}");
         var freshDirectory = Path.Combine(Path.GetTempPath(), $"ss-current-parity-{Guid.NewGuid():N}");
@@ -505,31 +505,31 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await Assert.That(await ScalarLongAsync(afterConn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'IX_Memberships_GroupId_RemoteUserName'"))
                     .IsEqualTo(1L);
 
-                var upgradedVerbatim = await ReadVerbatimSchemaAsync(afterConn);
+                var upgradedExact = await TestDatabase.ReadSchemaAsync(afterConn);
                 await using var freshConn = OpenRawConnection(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName));
                 await freshConn.OpenAsync();
-                var freshVerbatim = await ReadVerbatimSchemaAsync(freshConn);
-                await Assert.That(upgradedVerbatim).IsEquivalentTo(freshVerbatim);
+                var freshExact = await TestDatabase.ReadSchemaAsync(freshConn);
+                await Assert.That(upgradedExact).IsEquivalentTo(freshExact);
 
                 // Duplicate (GroupId, RemoteUserName) in the same group is rejected by the unique index.
                 await ExecuteNonQueryAsync(afterConn, "INSERT INTO Users (Id, Name, DeliverySecret, DataLimitInBytes, PerGroupDataLimitInBytes) VALUES (3, 'bob', 'sec-3', 0, 0);");
                 await Assert.That(() => ExecuteNonQueryAsync(afterConn, "INSERT INTO Memberships (UserId, GroupId, RemoteUserName, Method, Password, DataLimitInBytes) VALUES (3, 1, 'alice', '', '', 0);"))
                     .Throws<SqliteException>();
 
-                // Newer schema versions are rejected cleanly (matching how v15 binaries reject v16 databases).
-                await ExecuteNonQueryAsync(afterConn, "UPDATE Revisions SET SchemaVersion = 17 WHERE Id = 1;");
+                // Newer schema versions are rejected cleanly (matching how v16 binaries reject v17 databases).
+                await ExecuteNonQueryAsync(afterConn, $"UPDATE Revisions SET SchemaVersion = {StorageDatabase.CurrentSchemaVersion + 1} WHERE Id = 1;");
             }
 
             upgradedStore.Dispose();
             var ex = await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
-            await Assert.That(ex!.Message).Contains("Unsupported SQLite schema version 17; expected 16.");
+            await Assert.That(ex!.Message).Contains($"Unsupported SQLite schema version {StorageDatabase.CurrentSchemaVersion + 1}; expected {StorageDatabase.CurrentSchemaVersion}.");
 
-            // Corrupted v16 database missing the unique RemoteUserName index is also rejected.
+            // Corrupted database missing the unique RemoteUserName index is also rejected.
             await using (var repairConn = OpenRawConnection(dbPath))
             {
                 await repairConn.OpenAsync();
-                await ExecuteNonQueryAsync(repairConn, """
-                    UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1;
+                await ExecuteNonQueryAsync(repairConn, $"""
+                    UPDATE Revisions SET SchemaVersion = {StorageDatabase.CurrentSchemaVersion} WHERE Id = 1;
                     DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
                     """);
             }
@@ -668,17 +668,6 @@ public sealed class SqliteV12SchemaAndMigrationTests
         while (await reader.ReadAsync())
             columns.Add((reader.GetString(1), reader.GetString(2), reader.GetInt32(3) != 0, reader.GetInt32(5)));
         return columns;
-    }
-
-    private static async Task<List<string>> ReadVerbatimSchemaAsync(SqliteConnection connection)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name";
-        await using var reader = await command.ExecuteReaderAsync();
-        var entries = new List<string>();
-        while (await reader.ReadAsync())
-            entries.Add($"{reader.GetString(0)}:{reader.GetString(1)}:{reader.GetString(2)}");
-        return entries;
     }
 
     private static async Task<List<string>> ReadNormalizedSchemaAsync(SqliteConnection connection)

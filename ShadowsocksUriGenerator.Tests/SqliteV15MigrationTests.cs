@@ -60,15 +60,15 @@ public sealed class SqliteV15MigrationTests
     private const string SchemaSql = "SELECT json_array(type, name, tbl_name, sql) FROM sqlite_schema ORDER BY type, name";
 
     [Test]
-    public async Task UpgradePreservesValuesRepairsUuidsInBinaryOrderAndMatchesFreshSchemaVerbatim()
+    public async Task UpgradePreservesValuesRepairsUuidsInBinaryOrderAndMatchesFreshSchema()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         using var store = await CreateAsync(connection);
-        var fresh = await ReadAsync(connection, SchemaSql);
+        var fresh = await TestDatabase.ReadSchemaAsync(connection);
         await SeedV14Async(connection);
         await store.UpgradeAsync();
 
-        await Assert.That((await ReadAsync(connection, SchemaSql)).SequenceEqual(fresh)).IsTrue();
+        await Assert.That((await TestDatabase.ReadSchemaAsync(connection)).SequenceEqual(fresh)).IsTrue();
         await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         await Assert.That(await store.GetRevisionAsync()).IsEqualTo(42L);
         await Assert.That(await ReadAsync(connection, "PRAGMA foreign_key_check")).IsEmpty();

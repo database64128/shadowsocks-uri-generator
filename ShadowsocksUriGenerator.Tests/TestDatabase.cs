@@ -53,6 +53,23 @@ internal static class TestDatabase
 
     public const string RecreateV14NodesSql = DropProbeTablesSql + "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
 
+    public static async Task<string[]> ReadSchemaAsync(SqliteConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name";
+        await using var reader = await command.ExecuteReaderAsync();
+        var entries = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            string? sql = reader.IsDBNull(3) ? null : reader.GetString(3);
+            // SQLite inserts ADD COLUMN on the same line as the preceding column.
+            if (reader.GetString(1) == "Nodes")
+                sql = sql?.Replace($",{Environment.NewLine}    \"TcpFastOpen\"", ", \"TcpFastOpen\"");
+            entries.Add($"{reader.GetString(0)}:{reader.GetString(1)}:{reader.GetString(2)}:{sql}");
+        }
+        return [.. entries];
+    }
+
     public static async Task<TResult> ReadAsync<TResult>(this StorageDatabase store, Func<StorageContext, Task<TResult>> read, CancellationToken _ = default)
     {
         await using var db = new StorageContext(store.Options);

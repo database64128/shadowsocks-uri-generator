@@ -84,7 +84,12 @@ internal static class NewDatabaseWriter
                             OwnerUserId = node.OwnerId,
                         };
                         for (int i = 0; i < node.Tags.Count; i++)
-                            record.Values.Add(new NodeValueRecord { Position = i, Value = node.Tags[i] });
+                        {
+                            if (string.Equals(node.Tags[i], "TFO", StringComparison.OrdinalIgnoreCase))
+                                record.TcpFastOpen = true;
+                            else
+                                record.Values.Add(new NodeValueRecord { Position = i, Value = node.Tags[i] });
+                        }
                         for (int i = 0; i < node.IdentityPSKs.Count; i++)
                             record.Values.Add(new NodeValueRecord { IsIdentityPsk = true, Position = i, Value = node.IdentityPSKs[i] });
                         db.Nodes.Add(record);

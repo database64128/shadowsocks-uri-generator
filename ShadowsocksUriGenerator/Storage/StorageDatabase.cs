@@ -10,7 +10,7 @@ namespace ShadowsocksUriGenerator.Storage;
 public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : IDisposable
 {
     /// <summary>The current SQLite schema version.</summary>
-    public const int CurrentSchemaVersion = 16;
+    public const int CurrentSchemaVersion = 17;
 
     /// <summary>Gets the EF Core options used to open <see cref="StorageContext"/> instances.</summary>
     public DbContextOptions<StorageContext> Options => options;
@@ -46,7 +46,7 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             ?? throw new InvalidOperationException("Failed to attach the SQLite read transaction."))
         {
             var (version, hasBearerTable) = await ReadSchemaAsync(db, cancellationToken);
-            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV16Async(db, cancellationToken)
+            if (version == CurrentSchemaVersion && hasBearerTable && await SchemaMatchesV17Async(db, cancellationToken)
                 && !await HasNonCanonicalGuidStorageAsync(db, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -166,6 +166,12 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 schemaVersion = 16;
                 await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 16 WHERE Id = 1", cancellationToken);
             }
+            if (schemaVersion == 16)
+            {
+                await UpgradeV16ToV17Async(db, cancellationToken);
+                schemaVersion = 17;
+                await db.Database.ExecuteSqlRawAsync("UPDATE Revisions SET SchemaVersion = 17 WHERE Id = 1", cancellationToken);
+            }
             ValidateSchema(schemaVersion);
             // Canonicalize GUID text under the writer lock. This completes the v8 to v9 upgrade and repairs older
             // v9 builds that persisted lowercase or non-canonical GUID text; EF compares Guid values against its
@@ -173,8 +179,8 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
             await NormalizeGroupServerIdsAsync(db, cancellationToken);
             await RegistrationTokenStore.EnsureSchemaAsync(db, cancellationToken);
             await EnsureTriggersAsync(db, cancellationToken);
-            if (!await SchemaStructureMatchesV16Async(db, cancellationToken))
-                throw new InvalidDataException("SQLite schema does not match the expected v16 layout.");
+            if (!await SchemaStructureMatchesV17Async(db, cancellationToken))
+                throw new InvalidDataException("SQLite schema does not match the expected v17 layout.");
             if (!migrateNodes)
                 await NormalizeNodeUuidsAsync(db, cancellationToken);
             needsVacuum |= await TableExistsAsync(db, "sqlite_sequence", cancellationToken);
@@ -737,6 +743,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         await CheckForeignKeysAsync(db, 16, ["Probes", "ProbeRuns", "ProbeNodeStates", "ProbeResults"], cancellationToken);
     }
 
+    private static Task UpgradeV16ToV17Async(StorageContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "Nodes" ADD COLUMN "TcpFastOpen" INTEGER NOT NULL DEFAULT 0;
+            UPDATE "Nodes" SET "TcpFastOpen" = 1, "EndpointVersion" = "EndpointVersion" + 1
+            WHERE "Id" IN (SELECT "NodeId" FROM "NodeValues" WHERE "IsIdentityPsk" = 0 AND "Value" = 'TFO' COLLATE NOCASE);
+            DELETE FROM "NodeValues" WHERE "IsIdentityPsk" = 0 AND "Value" = 'TFO' COLLATE NOCASE;
+            """, cancellationToken);
+
     private static async Task CheckForeignKeysAsync(StorageContext db, int version, string[] tables, CancellationToken cancellationToken)
     {
         foreach (string table in tables)
@@ -747,11 +761,11 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         }
     }
 
-    private static async Task<bool> SchemaMatchesV16Async(StorageContext db, CancellationToken cancellationToken) =>
+    private static async Task<bool> SchemaMatchesV17Async(StorageContext db, CancellationToken cancellationToken) =>
         !await TableExistsAsync(db, "sqlite_sequence", cancellationToken)
-        && await SchemaStructureMatchesV16Async(db, cancellationToken);
+        && await SchemaStructureMatchesV17Async(db, cancellationToken);
 
-    private static async Task<bool> SchemaStructureMatchesV16Async(StorageContext db, CancellationToken cancellationToken)
+    private static async Task<bool> SchemaStructureMatchesV17Async(StorageContext db, CancellationToken cancellationToken)
     {
         var userCols = await ReadRowsAsync(db, "PRAGMA table_info(\"Users\")", reader => (Name: reader.GetString(1), Type: reader.GetString(2), Pk: reader.GetInt32(5)), cancellationToken);
         if (userCols.Any(x => string.Equals(x.Name, "BytesUsed", StringComparison.Ordinal))
@@ -822,8 +836,9 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
                 ("Plugin", "TEXT", false, 0), ("PluginVersion", "TEXT", false, 0), ("PluginOpts", "TEXT", false, 0),
                 ("PluginArguments", "TEXT", false, 0), ("Deactivated", "INTEGER", true, 0),
                 ("OwnerUserId", "INTEGER", false, 0), ("EndpointVersion", "INTEGER", true, 0),
+                ("TcpFastOpen", "INTEGER", true, 0),
             ],
-            [],
+            [("TcpFastOpen", "0")],
             [("Groups", "GroupId", "Id", "CASCADE"), ("Users", "OwnerUserId", "Id", "SET NULL")],
             [("CK_Nodes_EndpointVersion", "typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0")], cancellationToken)
         && await TableMatchesAsync(db, "NodeValues",

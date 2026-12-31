@@ -81,6 +81,7 @@ public sealed class StorageContext(DbContextOptions<StorageContext> options) : D
         modelBuilder.Entity<NodeRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<NodeRecord>().Property(x => x.Id).ValueGeneratedOnAdd().Metadata.SetValueGenerationStrategy(SqliteValueGenerationStrategy.None);
         modelBuilder.Entity<NodeRecord>().HasIndex(x => new { x.GroupId, x.Name }).IsUnique();
+        modelBuilder.Entity<NodeRecord>().Property(x => x.TcpFastOpen).HasDefaultValue(false);
         modelBuilder.Entity<NodeRecord>().HasIndex(x => x.Uuid).IsUnique();
         modelBuilder.Entity<NodeRecord>().HasIndex(x => x.OwnerUserId);
         modelBuilder.Entity<NodeRecord>().ToTable(t => t.HasCheckConstraint("CK_Nodes_EndpointVersion", "typeof(EndpointVersion) = 'integer' AND EndpointVersion >= 0"));

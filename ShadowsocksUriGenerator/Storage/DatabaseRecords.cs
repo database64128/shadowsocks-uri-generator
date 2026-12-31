@@ -186,6 +186,9 @@ public sealed class NodeRecord
     /// <summary>Gets the version of the connection settings for this node UUID.</summary>
     public long EndpointVersion { get; private set; }
 
+    /// <summary>Gets or sets whether the node supports TCP Fast Open.</summary>
+    public bool TcpFastOpen { get; set; }
+
     /// <summary>Gets the tags and identity PSKs associated with this node.</summary>
     public List<NodeValueRecord> Values { get; } = [];
 
