@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using ShadowsocksUriGenerator.Probing;
 using ShadowsocksUriGenerator.Storage;
 using System.Net;
+using System.Net.Sockets;
 
 namespace ShadowsocksUriGenerator.Tests;
 
@@ -59,6 +60,27 @@ public sealed class ProbeOptionsTests
     }
 
     [Test]
+    public async Task StartupChecksOnlyMarkedProbesAndReportsMissingPrivileges()
+    {
+        var options = Read(Settings());
+        var marked = options with { Name = "marked", Fwmark = uint.MaxValue };
+        var calls = new List<(SocketType, uint)>();
+        void Deny(Socket socket, uint mark)
+        {
+            calls.Add((socket.SocketType, mark));
+            throw new SocketException((int)SocketError.AccessDenied);
+        }
+
+        var failure = await Assert.That(() => SocketMark.Validate([options, marked], Deny)).Throws<InvalidDataException>();
+        await Assert.That(calls.Single()).IsEqualTo((SocketType.Dgram, uint.MaxValue));
+        await Assert.That(failure!.Message).Contains("marked");
+        await Assert.That(failure.Message).Contains("Fwmark");
+        await Assert.That(failure.Message).Contains("AccessDenied");
+        await Assert.That(failure.Message).Contains(OperatingSystem.IsFreeBSD() ? "SO_USER_COOKIE" : "CAP_NET_ADMIN");
+        await Assert.That(failure.ToString()).DoesNotContain(options.APIToken);
+    }
+
+    [Test]
     public async Task RejectsEmptyListAndDuplicateNames()
     {
         await Assert.That(() => Read([])).Throws<InvalidDataException>();
@@ -92,9 +114,13 @@ public sealed class ProbeOptionsTests
     [Arguments("DNSEndpoint", "::1:53")]
     [Arguments("Concurrency", "0")]
     [Arguments("Concurrency", "257")]
+    [Arguments("Concurrency", " 32")]
+    [Arguments("Concurrency", "+32")]
     [Arguments("IPv4", "false")]
     [Arguments("IPv6", "invalid")]
     [Arguments("Fwmark", "-1")]
+    [Arguments("Fwmark", "0 ")]
+    [Arguments("Fwmark", "+0")]
     public async Task RejectsInvalidConfigurationWithoutLoggingValues(string key, string value)
     {
         var settings = Settings();
@@ -102,6 +128,20 @@ public sealed class ProbeOptionsTests
         var error = await Assert.That(() => Read(settings)).Throws<InvalidDataException>();
         await Assert.That(error!.ToString()).DoesNotContain(settings["Probes:0:APIToken"]!);
         await Assert.That(error.ToString()).DoesNotContain("password");
+    }
+
+    [Test]
+    [Arguments("http://unix:/run/server.sock:/prefix", "/run/server.sock", "/prefix/")]
+    [Arguments("unix:///run/server.sock:/v1/api/", "/run/server.sock", "/v1/api/")]
+    [Arguments("http://unix:/C:/path/server.sock", "/C:/path/server.sock", "/")]
+    [Arguments("http://unix:/C:/path/server.sock:/prefix", "/C:/path/server.sock", "/prefix/")]
+    public async Task SocketPathsAndApiPrefixesAreIndependent(string url, string path, string prefix)
+    {
+        var endpoint = Read(Settings(url)).APIBaseUrl;
+        if (OperatingSystem.IsWindows() && path.StartsWith("/C:/"))
+            path = path[1..];
+        await Assert.That(endpoint.Socket!.ToString()).IsEqualTo(path);
+        await Assert.That(new Uri(endpoint.BaseAddress, "probe/v1/runs").AbsoluteUri).IsEqualTo("http://localhost" + prefix + "probe/v1/runs");
     }
 
     [Test]

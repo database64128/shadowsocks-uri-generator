@@ -89,7 +89,7 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
                 {
                     using var socket = socketFactory?.Invoke(endpoint, protocol) ?? new Socket(endpoint.AddressFamily,
                         protocol == ProtocolType.Tcp ? SocketType.Stream : SocketType.Dgram, protocol);
-                    Mark(socket);
+                    SocketMark.Apply(socket, options.Fwmark);
                     int latency;
                     if (protocol == ProtocolType.Tcp)
                     {
@@ -145,17 +145,6 @@ internal sealed class NodeProbe(ProbeOptions options, ILogger logger, Func<strin
         IOException { InnerException: { } cause } => Classify(cause),
         _ => ProbeOutcome.LocalError,
     };
-
-    private void Mark(Socket socket)
-    {
-        if (options.Fwmark == 0)
-            return;
-        // Raw socket options take the native SOL_SOCKET level and a native-endian uint.
-        if (OperatingSystem.IsLinux())
-            socket.SetRawSocketOption(1, 36, BitConverter.GetBytes(options.Fwmark)); // SO_MARK
-        else if (OperatingSystem.IsFreeBSD())
-            socket.SetRawSocketOption(0xffff, 0x1015, BitConverter.GetBytes(options.Fwmark)); // SO_USER_COOKIE
-    }
 
     private async Task<int> TcpAsync(ShadowsocksClient client, ProbeStream network, CancellationToken cancellationToken)
     {

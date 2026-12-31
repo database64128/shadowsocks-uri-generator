@@ -67,11 +67,12 @@ internal sealed record ProbeOptions(
             var timeout = Duration(nameof(Timeout));
             if (timeout.TotalSeconds is < 1 or > 60)
                 throw Invalid(nameof(Timeout));
-            if (!int.TryParse(section[nameof(Concurrency)] ?? "32", out int concurrency) || concurrency is < 1 or > 256)
+            if (!int.TryParse(section[nameof(Concurrency)] ?? "32", NumberStyles.None, CultureInfo.InvariantCulture, out int concurrency)
+                || concurrency is < 1 or > 256)
                 throw Invalid(nameof(Concurrency));
             if (!bool.TryParse(section[nameof(IPv4)], out bool ipv4) || !bool.TryParse(section[nameof(IPv6)], out bool ipv6) || !ipv4 && !ipv6)
                 throw Invalid("IPv4/IPv6");
-            if (!uint.TryParse(section[nameof(Fwmark)] ?? "0", out uint mark))
+            if (!uint.TryParse(section[nameof(Fwmark)] ?? "0", NumberStyles.None, CultureInfo.InvariantCulture, out uint mark))
                 throw Invalid(nameof(Fwmark));
             if (mark != 0 && !OperatingSystem.IsLinux() && !OperatingSystem.IsFreeBSD())
                 throw new InvalidDataException("Nonzero Fwmark requires Linux or FreeBSD.");
@@ -124,13 +125,24 @@ internal sealed record ApiEndpoint(Uri BaseAddress, UnixDomainSocketEndPoint? So
             string path = value[prefix.Length..];
             if (!path.StartsWith('/') || path.Length == 1 || path.Contains('\0'))
                 return null;
+            // A drive letter in /C:/... is part of the socket path, not the API prefix separator.
+            bool drive = path.Length >= 4 && char.IsAsciiLetter(path[1]) && path[2] == ':' && path[3] is '/' or '\\';
+            int separator = path.IndexOf(":/", drive ? 3 : 0, StringComparison.Ordinal);
+            string basePath = "/";
+            if (separator >= 0)
+            {
+                basePath = path[(separator + 1)..].TrimEnd('/') + "/";
+                path = path[..separator];
+                if (path.Length <= 1 || basePath.Contains('?') || basePath.Contains('#'))
+                    return null;
+            }
             if (OperatingSystem.IsWindows() && Path.IsPathFullyQualified(path[1..]))
                 path = path[1..];
             try
             {
-                return new(new Uri("http://localhost/"), new UnixDomainSocketEndPoint(path));
+                return new(new Uri("http://localhost" + basePath), new UnixDomainSocketEndPoint(path));
             }
-            catch (ArgumentException)
+            catch (Exception ex) when (ex is ArgumentException or UriFormatException)
             {
                 return null;
             }
