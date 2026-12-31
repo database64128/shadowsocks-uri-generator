@@ -44,13 +44,21 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
         return new HttpClient(handler) { BaseAddress = endpoint.BaseAddress, Timeout = TimeSpan.FromSeconds(30) };
     }
 
-    public async Task<ProbeRun?> StartAsync(CancellationToken cancellationToken)
+    internal static DateTimeOffset Deadline(DateTimeOffset now, TimeSpan interval) =>
+        interval >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + interval;
+
+    public async Task<ProbeRun?> StartAsync(CancellationToken cancellationToken, DateTimeOffset? deadline = null)
     {
-        if (_clock.GetUtcNow() < _retryAfter)
+        cancellationToken.ThrowIfCancellationRequested();
+        var now = _clock.GetUtcNow();
+        if (now < _retryAfter)
+        {
+            logger.LogWarning("Probe {Name} is skipping this run due to Retry-After until {Until}.", options.Name, _retryAfter);
             return null;
+        }
         var body = new ProbeRunRequest(options.Name, options.IPv4, options.IPv6);
         using var response = await SendAsync(HttpMethod.Post, Runs, JsonSerializer.SerializeToUtf8Bytes(body, Json.ProbeRunRequest),
-            HttpStatusCode.Created, cancellationToken);
+            HttpStatusCode.Created, deadline ?? Deadline(now, options.Interval), cancellationToken);
         if (response is null)
             return null;
         try
@@ -59,7 +67,7 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
                 run.Targets.All(x => x is not null))
                 return run;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             // The response contains credentials. Do not log it or the parser exception.
         }
@@ -67,74 +75,107 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
         return null;
     }
 
-    public async Task<bool> CompleteAsync(long runId, ProbeResult[] results, CancellationToken cancellationToken)
+    public async Task<bool> CompleteAsync(long runId, ProbeResult[] results, CancellationToken cancellationToken, DateTimeOffset? deadline = null)
     {
         // The first accepted PUT completes the run. Reuse exactly the same body on every attempt.
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new ProbeResults(results), Json.ProbeResults);
-        using var response = await SendAsync(HttpMethod.Put, $"{Runs}/{runId}/results", body, HttpStatusCode.NoContent, cancellationToken);
+        using var response = await SendAsync(HttpMethod.Put, $"{Runs}/{runId}/results", body, HttpStatusCode.NoContent,
+            deadline ?? Deadline(_clock.GetUtcNow(), options.Interval), cancellationToken);
         return response is not null;
     }
 
-    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, byte[] body, HttpStatusCode success, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, byte[] body, HttpStatusCode success,
+        DateTimeOffset deadline, CancellationToken cancellationToken)
     {
-        for (int attempt = 0; ; attempt++)
+        double backoff = 1;
+        // Always submit a finished run once, even if testing the nodes overran its slot.
+        do
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var request = new HttpRequestMessage(method, path) { Content = new ByteArrayContent(body) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.APIToken);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            var delay = TimeSpan.FromSeconds(1 << attempt);
+
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var remaining = deadline - _clock.GetUtcNow();
+            attempt.CancelAfter(remaining.TotalSeconds is > 0 and < 30 ? remaining : TimeSpan.FromSeconds(30));
+            HttpResponseMessage? response = null;
             try
             {
-                var response = await client.SendAsync(request, cancellationToken);
+                // Inspect the status before reading anything. A broken error body must not turn a 409 into a retry.
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attempt.Token);
                 if (response.StatusCode == success)
+                {
+                    await response.Content.LoadIntoBufferAsync(attempt.Token);
                     return response;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                response?.Dispose();
+                response = null;
+                cancellationToken.ThrowIfCancellationRequested();
+                logger.LogWarning("Probe {Name} {Method} {Path} failed ({Type}).", options.Name, method, path, ex.GetType().Name);
+            }
+
+            var delay = TimeSpan.FromSeconds(Math.Min(60, backoff * (1 + Random.Shared.NextDouble() / 4)));
+            backoff = Math.Min(60, backoff * 2);
+            if (response is not null)
+            {
                 using (response)
                 {
                     var status = response.StatusCode;
                     if (status is not (HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout) && (int)status < 500)
                     {
                         string reason = method == HttpMethod.Post && status == HttpStatusCode.Conflict
-                            ? await ReadConflictAsync(response, cancellationToken) : status.ToString();
+                            ? await ReadConflictAsync(response.Content, attempt.Token, cancellationToken) : status.ToString();
                         logger.LogError("Probe {Name} {Method} {Path} failed with HTTP {Status} ({Reason}).",
                             options.Name, method, path, (int)status, reason);
                         return null;
                     }
+
+                    // An explicit server cooldown may outlive this slot, but cannot silence the probe indefinitely.
                     var retry = response.Headers.RetryAfter;
                     var now = _clock.GetUtcNow();
-                    if ((retry?.Delta ?? retry?.Date - now) is { } wait && wait > delay)
+                    if ((retry?.Delta ?? retry?.Date - now) is { } wait && wait > TimeSpan.Zero)
                     {
-                        delay = wait;
-                        _retryAfter = now + wait;
+                        wait = wait > TimeSpan.FromMinutes(15) ? TimeSpan.FromMinutes(15) : wait;
+                        _retryAfter = Deadline(now, wait);
+                        if (wait > delay)
+                            delay = wait;
                     }
                     logger.LogWarning("Probe {Name} {Method} {Path} returned HTTP {Status}.", options.Name, method, path, (int)status);
                 }
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
-            {
-                logger.LogWarning("Probe {Name} {Method} {Path} failed ({Type}).", options.Name, method, path, ex.GetType().Name);
-            }
-            if (attempt == 3 || delay > TimeSpan.FromMinutes(1))
-            {
-                logger.LogError("Probe {Name} abandoned {Method} {Path}.", options.Name, method, path);
-                return null;
-            }
+            if (delay >= deadline - _clock.GetUtcNow())
+                break;
             await Task.Delay(delay, _clock, cancellationToken);
-        }
+        } while (_clock.GetUtcNow() < deadline);
+
+        logger.LogError("Probe {Name} abandoned {Method} {Path} before the next run.", options.Name, method, path);
+        return null;
     }
 
-    private static async Task<string> ReadConflictAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task<string> ReadConflictAsync(HttpContent content, CancellationToken timeout, CancellationToken cancellationToken)
     {
-        // Only these two messages are safe to log. A proxy might return arbitrary content.
+        // Only these two UTF-8 messages are safe to log. A proxy might return arbitrary content.
+        const int limit = 4096;
         try
         {
-            if (await response.Content.ReadFromJsonAsync(Json.String, cancellationToken) is { } reason && reason is
+            if (content.Headers.ContentLength > limit || content.Headers.ContentType?.CharSet is { } charset &&
+                !charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase))
+                return "Conflict";
+            var stream = await content.ReadAsStreamAsync(timeout);
+            byte[] buffer = new byte[limit];
+            int length = await stream.ReadAtLeastAsync(buffer, limit, throwOnEndOfStream: false, timeout);
+            if (length < limit && JsonSerializer.Deserialize(buffer.AsSpan(0, length), Json.String) is { } reason && reason is
                 "The probe name does not match the token. If the probe was renamed on the server, update the probe's configuration." or
                 "The probe can test more than 10000 nodes, which is the limit for one run.")
                 return reason;
         }
-        catch (JsonException)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
+            // The status is definitive even when the body is truncated or unreadable.
         }
         return "Conflict";
     }

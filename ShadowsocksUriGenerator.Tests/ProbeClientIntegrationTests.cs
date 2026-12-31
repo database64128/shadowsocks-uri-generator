@@ -75,7 +75,7 @@ public sealed class ProbeClientIntegrationTests
             var (token, hash) = ManagementToken.Generate();
             await fixture.Probes.CreateAsync("alice", "probe", 3, hash);
             await using var server = await ServerProcess.StartAsync(directory.FullName, "--ConnectionStrings:Storage=Data Source=data.db;Default Timeout=1");
-            var options = ProbeOptionsTests.Read(ProbeOptionsTests.Settings(server.Addresses[0], token));
+            var options = ProbeOptionsTests.Read(ProbeOptionsTests.Settings(server.Addresses[0], token)) with { Interval = TimeSpan.FromMinutes(5) };
             using var client = ProbeApiClient.CreateClient(options.APIBaseUrl);
             var logger = new TestProbeLogger();
             var wrongName = new ProbeApiClient(options with { Name = "other" }, client, logger);

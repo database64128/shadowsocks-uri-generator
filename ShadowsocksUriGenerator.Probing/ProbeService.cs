@@ -17,16 +17,18 @@ internal sealed class ProbeService(ProbeOptions[] probes, ILogger<ProbeService> 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var period = NextDelay(options, TimeSpan.Zero);
             long startedAt = Stopwatch.GetTimestamp();
             try
             {
-                await runner.RunAsync(cancellationToken);
+                await runner.RunAsync(cancellationToken, ProbeApiClient.Deadline(DateTimeOffset.UtcNow, period));
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError("Probe {Name} could not finish its run ({Type}).", options.Name, ex.GetType().Name);
             }
-            await DelayAsync(NextDelay(options, Stopwatch.GetElapsedTime(startedAt)), cancellationToken);
+            var elapsed = Stopwatch.GetElapsedTime(startedAt);
+            await DelayAsync(elapsed < period ? period - elapsed : NextDelay(options, elapsed - period), cancellationToken);
         }
     }
 
@@ -66,9 +68,10 @@ internal sealed class ProbeRunner(ProbeOptions options, HttpClient client, ILogg
     private readonly ProbeApiClient _api = new(options, client, logger);
     private readonly NodeProbe _probe = new(options, logger);
 
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task RunAsync(CancellationToken cancellationToken, DateTimeOffset? deadline = null)
     {
-        var run = await _api.StartAsync(cancellationToken);
+        deadline ??= ProbeApiClient.Deadline(DateTimeOffset.UtcNow, options.Interval);
+        var run = await _api.StartAsync(cancellationToken, deadline);
         if (run is null)
             return;
 
@@ -80,7 +83,7 @@ internal sealed class ProbeRunner(ProbeOptions options, HttpClient client, ILogg
         });
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (await _api.CompleteAsync(run.RunId, results, cancellationToken))
+        if (await _api.CompleteAsync(run.RunId, results, cancellationToken, deadline))
             logger.LogInformation("Probe {Name} completed run {RunId} with {Count} results.", options.Name, run.RunId, results.Length);
     }
 }

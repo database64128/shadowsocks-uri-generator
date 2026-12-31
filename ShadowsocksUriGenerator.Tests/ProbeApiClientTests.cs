@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 using ShadowsocksUriGenerator.Probing;
-using System.Diagnostics;
+using System.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -15,7 +15,7 @@ public sealed class ProbeApiClientTests
     public async Task RequestsKeepZeroFalseAndTheWholeRunOnRetry()
     {
         var requests = new List<(HttpMethod Method, string Path, string Body)>();
-        var clock = Stopwatch.StartNew();
+        var clock = new AdvancingClock();
         using var client = new HttpClient(new Handler(async request =>
         {
             await Assert.That(request.Headers.Authorization?.Scheme).IsEqualTo("Bearer");
@@ -24,19 +24,18 @@ public sealed class ProbeApiClientTests
             requests.Add((request.Method, request.RequestUri!.AbsolutePath, await request.Content!.ReadAsStringAsync()));
             if (requests.Count is 1 or 3)
             {
-                clock.Restart();
                 return new(requests.Count == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.ServiceUnavailable)
                 {
                     Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(2)) },
                 };
             }
-            await Assert.That(clock.Elapsed.TotalSeconds >= 1.9).IsTrue();
+            await Assert.That(clock.Delays.Last()).IsEqualTo(TimeSpan.FromSeconds(2));
             return requests.Count == 2
                 ? new(HttpStatusCode.Created) { Content = JsonContent.Create(new { runId = 42, targets = Array.Empty<object>() }) }
                 : new(HttpStatusCode.NoContent);
         }))
         { BaseAddress = Options.APIBaseUrl.BaseAddress };
-        var api = new ProbeApiClient(Options, client, new TestProbeLogger());
+        var api = new ProbeApiClient(Options, client, new TestProbeLogger(), clock);
         var run = await api.StartAsync(default);
         ProbeResult[] results = [.. Enumerable.Range(0, 10_000).Select(i =>
             new ProbeResult(Guid.NewGuid(), i, new string('a', 64), ProbeOutcome.Success, 0, ProbeOutcome.Timeout, null))];
@@ -77,6 +76,139 @@ public sealed class ProbeApiClientTests
         await Assert.That(logger.Text).DoesNotContain("node-password");
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RecoversAfterAnExtendedOutage(bool put)
+    {
+        var clock = new AdvancingClock();
+        var bodies = new List<string>();
+        using var client = new HttpClient(new Handler(async request =>
+        {
+            bodies.Add(await request.Content!.ReadAsStringAsync());
+            if (bodies.Count <= 5)
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            return put ? new(HttpStatusCode.NoContent)
+                : new(HttpStatusCode.Created) { Content = JsonContent.Create(new { runId = 42, targets = Array.Empty<object>() }) };
+        }))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, new TestProbeLogger(), clock);
+        if (put)
+            await Assert.That(await api.CompleteAsync(42, [], default)).IsTrue();
+        else
+            await Assert.That(await api.StartAsync(default)).IsNotNull();
+        await Assert.That(clock.Delays.Sum(x => x.TotalSeconds) > 8).IsTrue();
+        await Assert.That(bodies.Count).IsEqualTo(6);
+        await Assert.That(bodies.Distinct().Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task BackoffStopsBeforeTheSharedDeadline()
+    {
+        var clock = new AdvancingClock();
+        int attempts = 0;
+        using var client = new HttpClient(new Handler(request =>
+        {
+            attempts++;
+            throw new HttpRequestException();
+        }))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, new TestProbeLogger(), clock);
+        var deadline = clock.GetUtcNow().AddMinutes(5);
+        await Assert.That(await api.CompleteAsync(1, [], default, deadline)).IsFalse();
+        await Assert.That(attempts).IsEqualTo(clock.Delays.Count + 1);
+        await Assert.That(clock.Delays.All(t => t.TotalSeconds is >= 1 and <= 60)).IsTrue();
+        await Assert.That((deadline - clock.GetUtcNow()).TotalSeconds is > 0 and <= 60).IsTrue();
+        await Assert.That(ProbeApiClient.Deadline(DateTimeOffset.MaxValue.AddSeconds(-1), Options.Interval)).IsEqualTo(DateTimeOffset.MaxValue);
+    }
+
+    [Test]
+    public async Task ExcessiveRetryAfterIsCappedAndSkippedRunsAreLogged()
+    {
+        var clock = new AdvancingClock();
+        var logger = new TestProbeLogger();
+        int count = 0;
+        using var client = new HttpClient(new Handler(request => Task.FromResult(++count == 1
+            ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.MaxValue) },
+            }
+            : new HttpResponseMessage(HttpStatusCode.Created) { Content = JsonContent.Create(new { runId = 1, targets = Array.Empty<object>() }) })))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, logger, clock);
+        await Assert.That(await api.StartAsync(default)).IsNull();
+        await Assert.That(await api.StartAsync(default)).IsNull();
+        await Assert.That(count).IsEqualTo(1);
+        await Assert.That(logger.Text).Contains("skipping");
+        clock.Advance(TimeSpan.FromMinutes(15));
+        await Assert.That(await api.StartAsync(default)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments("disconnect")]
+    [Arguments("charset")]
+    [Arguments("oversized")]
+    public async Task ConflictBodiesCannotCauseRetries(string fault)
+    {
+        int attempts = 0;
+        var logger = new TestProbeLogger();
+        using var client = new HttpClient(new Handler(request =>
+        {
+            attempts++;
+            HttpContent content = fault switch
+            {
+                "disconnect" => new StreamContent(new BrokenStream()),
+                "oversized" => new StringContent(new string(' ', 5000) + "\"The probe can test more than 10000 nodes, which is the limit for one run.\""),
+                _ => new StringContent("\"error\""),
+            };
+            if (fault == "charset")
+                content.Headers.ContentType!.CharSet = "invalid-charset";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict) { Content = content });
+        }))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, logger, new AdvancingClock());
+        await Assert.That(await api.StartAsync(default)).IsNull();
+        await Assert.That(attempts).IsEqualTo(1);
+        await Assert.That(logger.Text).Contains("HTTP 409 (Conflict)");
+    }
+
+    [Test]
+    public async Task InvalidRunCharsetDoesNotEscape()
+    {
+        using var client = new HttpClient(new Handler(request =>
+        {
+            var content = new StringContent("{}");
+            content.Headers.ContentType!.CharSet = "invalid-charset";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created) { Content = content });
+        }))
+        { BaseAddress = Options.APIBaseUrl.BaseAddress };
+        var api = new ProbeApiClient(Options, client, new TestProbeLogger());
+        await Assert.That(await api.StartAsync(default)).IsNull();
+    }
+
+    private sealed class BrokenStream : MemoryStream
+    {
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) =>
+            throw new IOException();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new IOException();
+    }
+
+    private sealed class AdvancingClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        public List<TimeSpan> Delays { get; } = [];
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan amount) => _now += amount;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Delays.Add(dueTime);
+            Advance(dueTime);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
@@ -85,9 +217,21 @@ public sealed class ProbeApiClientTests
 
 internal sealed class TestProbeLogger : ILogger
 {
-    public string Text { get; private set; } = "";
+    private readonly StringBuilder _text = new();
+    public string Text
+    {
+        get
+        {
+            lock (_text)
+                return _text.ToString();
+        }
+    }
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
     public bool IsEnabled(LogLevel logLevel) => true;
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-        Text += formatter(state, exception) + exception + Environment.NewLine;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        lock (_text)
+            _text.Append(formatter(state, exception)).Append(exception).AppendLine();
+    }
 }
