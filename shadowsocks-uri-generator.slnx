@@ -27,6 +27,7 @@
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling/ShadowsocksUriGenerator.Chatbot.Telegram.LongPolling.csproj" />
   <Project Path="ShadowsocksUriGenerator.Chatbot.Telegram/ShadowsocksUriGenerator.Chatbot.Telegram.csproj" />
   <Project Path="ShadowsocksUriGenerator.CLI/ShadowsocksUriGenerator.CLI.csproj" />
+  <Project Path="ShadowsocksUriGenerator.Probe/ShadowsocksUriGenerator.Probe.csproj" />
   <Project Path="ShadowsocksUriGenerator.Probing/ShadowsocksUriGenerator.Probing.csproj" />
   <Project Path="ShadowsocksUriGenerator.Rescue.CLI/ShadowsocksUriGenerator.Rescue.CLI.csproj" />
   <Project Path="ShadowsocksUriGenerator.Server/ShadowsocksUriGenerator.Server.csproj" />

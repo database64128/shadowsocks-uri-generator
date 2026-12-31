@@ -36,10 +36,10 @@ internal sealed class ProbeStream(Socket socket, IPEndPoint endpoint, bool fastO
             return true;
         }
         catch (Exception ex) when (ex is NotSupportedException or UnauthorizedAccessException or SocketException
-            {
-                SocketErrorCode: SocketError.ProtocolOption or SocketError.OperationNotSupported or SocketError.ProtocolNotSupported
-                    or SocketError.AccessDenied or SocketError.InvalidArgument
-            })
+        {
+            SocketErrorCode: SocketError.ProtocolOption or SocketError.OperationNotSupported or SocketError.ProtocolNotSupported
+                or SocketError.AccessDenied or SocketError.InvalidArgument
+        } or SocketException { NativeErrorCode: 1 }) // EPERM
         {
             if (Interlocked.Exchange(ref _warned, 1) == 0)
                 logger.LogWarning("TCP Fast Open is unavailable on this host. Using ordinary TCP.");

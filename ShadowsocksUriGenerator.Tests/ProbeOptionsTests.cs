@@ -70,6 +70,7 @@ public sealed class ProbeOptionsTests
 
     [Test]
     [Arguments("Name", " ")]
+    [Arguments("Unknown", "value")]
     [Arguments("APIToken", "secret")]
     [Arguments("APIBaseUrl", "http://remote.example")]
     [Arguments("APIBaseUrl", "http://localhost.example")]

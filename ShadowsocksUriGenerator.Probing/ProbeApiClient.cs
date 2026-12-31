@@ -7,11 +7,12 @@ using System.Text.Json;
 
 namespace ShadowsocksUriGenerator.Probing;
 
-internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, ILogger logger)
+internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, ILogger logger, TimeProvider? timeProvider = null)
 {
     private const string Runs = "probe/v1/runs";
     private static readonly ProbeJsonContext Json = ProbeJsonContext.Default;
 
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private DateTimeOffset _retryAfter;
 
     public static HttpClient CreateClient(ApiEndpoint endpoint)
@@ -45,7 +46,7 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
 
     public async Task<ProbeRun?> StartAsync(CancellationToken cancellationToken)
     {
-        if (DateTimeOffset.UtcNow < _retryAfter)
+        if (_clock.GetUtcNow() < _retryAfter)
             return null;
         var body = new ProbeRunRequest(options.Name, options.IPv4, options.IPv6);
         using var response = await SendAsync(HttpMethod.Post, Runs, JsonSerializer.SerializeToUtf8Bytes(body, Json.ProbeRunRequest),
@@ -100,10 +101,11 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
                         return null;
                     }
                     var retry = response.Headers.RetryAfter;
-                    if ((retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow) is { } wait && wait > delay)
+                    var now = _clock.GetUtcNow();
+                    if ((retry?.Delta ?? retry?.Date - now) is { } wait && wait > delay)
                     {
                         delay = wait;
-                        _retryAfter = DateTimeOffset.UtcNow + wait;
+                        _retryAfter = now + wait;
                     }
                     logger.LogWarning("Probe {Name} {Method} {Path} returned HTTP {Status}.", options.Name, method, path, (int)status);
                 }
@@ -117,7 +119,7 @@ internal sealed class ProbeApiClient(ProbeOptions options, HttpClient client, IL
                 logger.LogError("Probe {Name} abandoned {Method} {Path}.", options.Name, method, path);
                 return null;
             }
-            await Task.Delay(delay, cancellationToken);
+            await Task.Delay(delay, _clock, cancellationToken);
         }
     }
 

@@ -23,6 +23,12 @@ internal sealed record ProbeOptions(
 {
     public override string ToString() => Name;
 
+    private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(Name), nameof(APIBaseUrl), nameof(APIToken), nameof(Interval), nameof(Jitter), nameof(Timeout),
+        nameof(DNSEndpoint), nameof(Concurrency), nameof(IPv4), nameof(IPv6), nameof(Fwmark),
+    };
+
     public static ProbeOptions[] Load(IConfiguration configuration)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -33,6 +39,8 @@ internal sealed record ProbeOptions(
 
             if (section.Key != probes.Count.ToString(CultureInfo.InvariantCulture))
                 throw new InvalidDataException("Probes must be an array.");
+            if (section.GetChildren().Any(field => !Fields.Contains(field.Key) || field.Value is null || field.GetChildren().Any()))
+                throw new InvalidDataException($"Unknown or invalid setting in Probes[{probes.Count}].");
             string? name = section[nameof(Name)];
             if (string.IsNullOrWhiteSpace(name) || !names.Add(name))
                 throw new InvalidDataException("Each probe must have a nonempty, unique Name.");
