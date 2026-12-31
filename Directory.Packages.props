@@ -9,6 +9,8 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1" />
+    <PackageVersion Include="Shadowsocks.Crypto" Version="2.0.0" />
+    <PackageVersion Include="Shadowsocks.Protocol" Version="2.0.0" />
     <PackageVersion Include="Swashbuckle.AspNetCore.ReDoc" Version="11.0.1" />
     <PackageVersion Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
