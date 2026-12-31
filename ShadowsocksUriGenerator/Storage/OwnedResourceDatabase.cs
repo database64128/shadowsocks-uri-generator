@@ -987,9 +987,9 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         var (result, node) = await GetOwnedNodeAsync(db, userId, nodeId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        if (newName is not null)
+        if (newName is not null && newName != node!.Name)
         {
-            int groupId = node!.GroupId;
+            int groupId = node.GroupId;
             if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == newName, cancellationToken))
                 return OwnedResourceResult.Conflict;
             node.Name = newName;

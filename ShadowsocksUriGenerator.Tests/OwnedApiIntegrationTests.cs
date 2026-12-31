@@ -330,6 +330,13 @@ public class OwnedApiIntegrationTests
                 await CheckTfoAsync(true, 0);
                 await UpdateAsync(HttpMethod.Patch, new { tcpFastOpen = false });
                 await CheckTfoAsync(false, 1);
+                var enableTfo = new { name = "renamed", tcpFastOpen = true };
+                await UpdateAsync(HttpMethod.Patch, enableTfo);
+                await CheckTfoAsync(true, 2);
+                await UpdateAsync(HttpMethod.Patch, enableTfo);
+                await CheckTfoAsync(true, 2);
+                await UpdateAsync(HttpMethod.Patch, new { name = "renamed" });
+                await CheckTfoAsync(true, 2);
                 await UpdateAsync(HttpMethod.Patch, new { name = "managed-node", tcpFastOpen = true });
                 await CheckTfoAsync(true, 2);
                 await UpdateAsync(HttpMethod.Put, new { details.Host, details.Port });
