@@ -38,6 +38,8 @@ public class UriTests
         var ssUriString = serverConfig.ToUri().AbsoluteUri;
 
         await Assert.That(ssUriString).IsEqualTo(expectedSSUri);
+        serverConfig.TcpFastOpen = true;
+        await Assert.That(serverConfig.ToUri().AbsoluteUri).IsEqualTo(expectedSSUri);
     }
 
     [Test]

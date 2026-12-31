@@ -53,6 +53,9 @@ public class SIP008Server
     /// <inheritdoc cref="ShadowsocksServerConfig.Tags"/>
     public IEnumerable<string>? Tags { get; set; }
 
+    /// <inheritdoc cref="ShadowsocksServerConfig.TcpFastOpen"/>
+    public bool TcpFastOpen { get; set; }
+
     /// <summary>Initializes an empty SIP008 server entry.</summary>
     public SIP008Server()
     {
@@ -74,5 +77,6 @@ public class SIP008Server
         Group = server.Group;
         Owner = server.Owner;
         Tags = server.Tags.Any() ? server.Tags : null;
+        TcpFastOpen = server.TcpFastOpen;
     }
 }

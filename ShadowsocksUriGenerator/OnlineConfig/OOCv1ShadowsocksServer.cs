@@ -50,6 +50,9 @@ public class OOCv1ShadowsocksServer
     /// <inheritdoc cref="ShadowsocksServerConfig.Tags"/>
     public IEnumerable<string>? Tags { get; set; }
 
+    /// <inheritdoc cref="ShadowsocksServerConfig.TcpFastOpen"/>
+    public bool TcpFastOpen { get; set; }
+
     /// <summary>Initializes an empty OOCv1 Shadowsocks server entry.</summary>
     public OOCv1ShadowsocksServer()
     {
@@ -71,5 +74,6 @@ public class OOCv1ShadowsocksServer
         Group = server.Group;
         Owner = server.Owner;
         Tags = server.Tags.Any() ? server.Tags : null;
+        TcpFastOpen = server.TcpFastOpen;
     }
 }

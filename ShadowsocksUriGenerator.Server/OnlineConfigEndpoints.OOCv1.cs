@@ -25,6 +25,7 @@ internal sealed partial class OnlineConfigEndpoints
     ///                 "owner": "database64128",
     ///                 "group": "examples",
     ///                 "tags": [ "direct" ],
+    ///                 "tcpFastOpen": true,
     ///                 "address": "example.com",
     ///                 "port": 8388,
     ///                 "method": "2022-blake3-aes-256-gcm",
@@ -44,15 +45,16 @@ internal sealed partial class OnlineConfigEndpoints
     /// <param name="group">Select nodes from groups in this array.</param>
     /// <param name="groupOwner">Select nodes from groups that belong to users in this array.</param>
     /// <param name="nodeOwner">Select nodes that belong to users in this array.</param>
+    /// <param name="supportsTFO">Select nodes with TCP Fast Open enabled (true) or disabled (false). Omit to include both.</param>
     /// <param name="sortByName">Whether to sort nodes by name. Defaults to false, or no sorting.</param>
     /// <param name="cancellationToken">A token that may be used to cancel the request.</param>
     /// <returns>The online config document in Open Online Config 1 format.</returns>
     /// <response code="200">Returns the online config document.</response>
     /// <response code="400">One or more queries contain invalid values.</response>
     /// <response code="404">The delivery secret was not found.</response>
-    public async Task<IResult> GetOOCv1(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool sortByName = false, CancellationToken cancellationToken = default)
+    public async Task<IResult> GetOOCv1(HttpContext httpContext, string id, [FromQuery] string[]? tag, [FromQuery] string[]? group, [FromQuery] string[]? groupOwner, [FromQuery] string[]? nodeOwner, [FromQuery] bool? supportsTFO = null, [FromQuery] bool sortByName = false, CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, "OOCv1", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "OOCv1", id, tag, group, groupOwner, nodeOwner, supportsTFO, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;

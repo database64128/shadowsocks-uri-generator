@@ -21,6 +21,7 @@ internal sealed partial class OnlineConfigEndpoints
     ///                 "tag": "ServerName",
     ///                 "server": "example.com",
     ///                 "server_port": 8388,
+    ///                 "tcp_fast_open": true,
     ///                 "method": "2022-blake3-aes-256-gcm",
     ///                 "password": "z7by/oMFjG7sunqq2q69hlGynqkrgk9bCKoWp29zhgw="
     ///             }
@@ -34,6 +35,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// <param name="group">Select nodes from groups in this array.</param>
     /// <param name="groupOwner">Select nodes from groups that belong to users in this array.</param>
     /// <param name="nodeOwner">Select nodes that belong to users in this array.</param>
+    /// <param name="supportsTFO">Select nodes with TCP Fast Open enabled (true) or disabled (false). Omit to include both.</param>
     /// <param name="sortByName">Whether to sort nodes by name. Defaults to false, or no sorting.</param>
     /// <param name="cancellationToken">A token that may be used to cancel the request.</param>
     /// <param name="noSelector">
@@ -41,7 +43,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// By default a selector with all servers is added.
     /// </param>
     /// <param name="selectorTag">The selector's outbound tag. If unspecified, defaults to "default".</param>
-    /// <param name="selectorDefault">The selector's default outbound. If unspecified, defaults to the first server.</param>
+    /// <param name="selectorDefault">The selector's default outbound. Defaults to the first server when unspecified or excluded by supportsTFO.</param>
     /// <param name="network">Either "tcp" or "udp". If unspecified, both are enabled.</param>
     /// <param name="uot">Whether to enable UDP-over-TCP.</param>
     /// <param name="multiplex">Whether to enable multiplexing.</param>
@@ -56,7 +58,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// <param name="routingMark">Set a fwmark on sockets.</param>
     /// <param name="reuseAddr">Whether to set SO_REUSEADDR.</param>
     /// <param name="connectTimeout">The connect timeout in Go's duration string format.</param>
-    /// <param name="tcpFastOpen">Whether to enable TCP fast open.</param>
+    /// <param name="forceTFO">Override TCP Fast Open after filtering. Defaults to each node's setting.</param>
     /// <param name="udpFragment">Whether to enable UDP fragmentation.</param>
     /// <param name="domainStrategy">One of prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only.</param>
     /// <param name="fallbackDelay">Happy Eyeballs fallback delay.</param>
@@ -90,22 +92,25 @@ internal sealed partial class OnlineConfigEndpoints
         [FromQuery] int multiplexMaxStreams = 0,
         [FromQuery] int routingMark = 0,
         [FromQuery] bool reuseAddr = false,
-        [FromQuery] bool tcpFastOpen = false,
+        [FromQuery] bool? forceTFO = null,
         [FromQuery] bool udpFragment = false,
+        [FromQuery] bool? supportsTFO = null,
         [FromQuery] bool sortByName = false,
         CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, "sing-box", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "sing-box", id, tag, group, groupOwner, nodeOwner, supportsTFO, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;
         var user = lookup.User!;
         var servers = lookup.Servers!;
 
-        var outbounds = servers.Select(x => new SingBoxOutboundConfig(x, network, uot, multiplex, multiplexProtocol, multiplexMaxConnections, multiplexMinStreams, multiplexMaxStreams, detour, bindInterface, inet4BindAddress, inet6BindAddress, routingMark, reuseAddr, connectTimeout, tcpFastOpen, udpFragment, domainStrategy, fallbackDelay));
+        var outbounds = servers.Select(x => new SingBoxOutboundConfig(x, network, uot, multiplex, multiplexProtocol, multiplexMaxConnections, multiplexMinStreams, multiplexMaxStreams, detour, bindInterface, inet4BindAddress, inet6BindAddress, routingMark, reuseAddr, connectTimeout, forceTFO, udpFragment, domainStrategy, fallbackDelay));
 
         if (!noSelector && servers.Any())
         {
+            if (supportsTFO.HasValue && selectorDefault is not null && !servers.Any(x => x.Name == selectorDefault))
+                selectorDefault = null;
             outbounds = outbounds.Append(new()
             {
                 Type = "selector",

@@ -21,7 +21,7 @@ public static class CredCommands
         string? group = context.Argument is null ? null : ChatHelper.NormalizeGroupArgument(context.Argument);
         string[] groups = string.IsNullOrEmpty(group) ? [] : [group];
         var lookup = await new OnlineConfigDatabase(context.DatabaseOptions).LookupAsync(
-            user.DeliverySecret, groups, [], [], [], cancellationToken);
+            user.DeliverySecret, groups, [], [], [], cancellationToken: cancellationToken);
         if (lookup.Status == OnlineConfigLookupStatus.InvalidGroup)
         {
             if (context.Config.UsersCanSeeAllGroups)

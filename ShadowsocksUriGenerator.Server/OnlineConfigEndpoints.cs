@@ -14,7 +14,8 @@ internal sealed partial class OnlineConfigEndpoints(
         "paddingPolicy",
         "noDirect",
         "disableTCP",
-        "disableTFO",
+        "forceTFO",
+        "supportsTFO",
         "disableUDP",
         "dialerFwmark",
         "dialerTrafficClass",
@@ -38,7 +39,6 @@ internal sealed partial class OnlineConfigEndpoints(
         "multiplexMaxStreams",
         "routingMark",
         "reuseAddr",
-        "tcpFastOpen",
         "udpFragment",
     ];
 
@@ -71,6 +71,7 @@ internal sealed partial class OnlineConfigEndpoints(
         string[]? group,
         string[]? groupOwner,
         string[]? nodeOwner,
+        bool? supportsTFO,
         bool sortByName,
         CancellationToken cancellationToken)
     {
@@ -81,7 +82,7 @@ internal sealed partial class OnlineConfigEndpoints(
         nodeOwner ??= [];
 
         var remoteIp = httpContext.Connection.RemoteIpAddress;
-        var result = await _database.LookupAsync(id, group, tag, groupOwner, nodeOwner, cancellationToken);
+        var result = await _database.LookupAsync(id, group, tag, groupOwner, nodeOwner, supportsTFO, cancellationToken);
         if (result is { User: not null, UserName: not null })
             RequestLogContext.SetActor(httpContext, result.User.Id, result.UserName);
 

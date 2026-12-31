@@ -46,6 +46,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         IReadOnlyList<string> tags,
         IReadOnlyList<string> groupOwners,
         IReadOnlyList<string> nodeOwners,
+        bool? supportsTFO = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = new StorageContext(options);
@@ -118,6 +119,8 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
 
         int[] groupIds = [.. membershipRows.Select(x => x.GroupId).Distinct()];
         var nodesQuery = db.Nodes.AsNoTracking().Where(x => groupIds.Contains(x.GroupId) && !x.Deactivated);
+        if (supportsTFO is bool tcpFastOpen)
+            nodesQuery = nodesQuery.Where(x => x.TcpFastOpen == tcpFastOpen);
         if (nodeOwnerIds.Length > 0)
             nodesQuery = nodesQuery.Where(x => x.OwnerUserId != null && nodeOwnerIds.Contains(x.OwnerUserId.Value));
 
@@ -125,7 +128,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
                               join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
                               orderby g.Name, node.Name
                               select new NodeRow(node.GroupId, g.Name, node.Name, node.Uuid, node.Host, node.Port,
-                                  node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments, node.OwnerUserId,
+                                  node.Plugin, node.PluginVersion, node.PluginOpts, node.PluginArguments, node.OwnerUserId, node.TcpFastOpen,
                                   node.Values.OrderBy(x => x.Position).ToArray()))
             .ToArrayAsync(cancellationToken);
 
@@ -165,6 +168,7 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
                 Group = node.GroupName,
                 Owner = ownerName,
                 Tags = nodeTags,
+                TcpFastOpen = node.TcpFastOpen,
             });
         }
 
@@ -196,5 +200,6 @@ public sealed class OnlineConfigDatabase(DbContextOptions<StorageContext> option
         string? PluginOpts,
         string? PluginArguments,
         int? OwnerUserId,
+        bool TcpFastOpen,
         NodeValueRecord[] Values);
 }

@@ -84,6 +84,11 @@ public class ShadowsocksServerConfig
     public IEnumerable<string> Tags { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets whether the server supports TCP Fast Open.
+    /// </summary>
+    public bool TcpFastOpen { get; set; }
+
+    /// <summary>
     /// Gets the string representation of host:port.
     /// IPv6 addresses are enclosed in square brackets ([]).
     /// </summary>

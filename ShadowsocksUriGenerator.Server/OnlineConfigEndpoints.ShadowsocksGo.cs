@@ -42,6 +42,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// <param name="groupOwner">Select nodes from groups that belong to users in this array.</param>
     /// <param name="nodeOwner">Select nodes that belong to users in this array.</param>
     /// <param name="paddingPolicy">The padding policy to use for outgoing Shadowsocks traffic.</param>
+    /// <param name="supportsTFO">Select nodes with TCP Fast Open enabled (true) or disabled (false). Omit to include both.</param>
     /// <param name="sortByName">Whether to sort nodes by name. Defaults to false, or no sorting.</param>
     /// <param name="cancellationToken">A token that may be used to cancel the request.</param>
     /// <param name="noDirect">
@@ -49,7 +50,7 @@ internal sealed partial class OnlineConfigEndpoints
     /// By default a direct client is added since this is most certainly what the user wants.
     /// </param>
     /// <param name="disableTCP">Whether to disable TCP for servers.</param>
-    /// <param name="disableTFO">Whether to disable TCP Fast Open for servers.</param>
+    /// <param name="forceTFO">Override TCP Fast Open after filtering. Defaults to each node's setting and true for the direct client.</param>
     /// <param name="disableUDP">Whether to disable UDP for servers.</param>
     /// <param name="dialerFwmark">Set a fwmark for sockets.</param>
     /// <param name="dialerTrafficClass">Set a traffic class for sockets.</param>
@@ -66,27 +67,28 @@ internal sealed partial class OnlineConfigEndpoints
         [FromQuery] string[]? groupOwner,
         [FromQuery] string[]? nodeOwner,
         [FromQuery] string? paddingPolicy,
+        [FromQuery] bool? supportsTFO = null,
         [FromQuery] bool sortByName = false,
         [FromQuery] bool noDirect = false,
         [FromQuery] bool disableTCP = false,
-        [FromQuery] bool disableTFO = false,
+        [FromQuery] bool? forceTFO = null,
         [FromQuery] bool disableUDP = false,
         [FromQuery] int dialerFwmark = 0,
         [FromQuery] int dialerTrafficClass = 0,
         [FromQuery] int mtu = 1492,
         CancellationToken cancellationToken = default)
     {
-        var lookup = await GetUserServersAsync(httpContext, "shadowsocks-go", id, tag, group, groupOwner, nodeOwner, sortByName, cancellationToken);
+        var lookup = await GetUserServersAsync(httpContext, "shadowsocks-go", id, tag, group, groupOwner, nodeOwner, supportsTFO, sortByName, cancellationToken);
         if (!lookup.Success)
             return lookup.Error!;
         var username = lookup.Username!;
         var user = lookup.User!;
         var servers = lookup.Servers!;
 
-        var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
+        var clients = servers.Select(x => new ShadowsocksGoClientConfig(x, paddingPolicy, disableTCP, forceTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 
         if (!noDirect)
-            clients = clients.Append(new(disableTCP, disableTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
+            clients = clients.Append(new(disableTCP, forceTFO, disableUDP, dialerFwmark, dialerTrafficClass, mtu));
 
         return Results.Ok(new ShadowsocksGoConfig()
         {

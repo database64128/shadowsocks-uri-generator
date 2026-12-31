@@ -28,7 +28,7 @@ public class ShadowsocksGoClientConfig
     public bool EnableTCP { get; set; } = true;
 
     /// <summary>Gets or sets whether TCP Fast Open is enabled on the dialer.</summary>
-    public bool DialerTFO { get; set; } = true;
+    public bool DialerTFO { get; set; }
     #endregion
 
     #region UDP
@@ -62,14 +62,14 @@ public class ShadowsocksGoClientConfig
     /// Creates a direct client config.
     /// </summary>
     /// <param name="disableTCP">Whether to disable TCP.</param>
-    /// <param name="disableTFO">Whether to disable TCP Fast Open.</param>
+    /// <param name="forceTFO">Override the default TCP Fast Open setting.</param>
     /// <param name="disableUDP">Whether to disable UDP.</param>
     /// <param name="dialerFwmark">Set a fwmark for sockets.</param>
     /// <param name="dialerTrafficClass">Set a traffic class for sockets.</param>
     /// <param name="mtu">The path MTU between client and server.</param>
     public ShadowsocksGoClientConfig(
         bool disableTCP,
-        bool disableTFO,
+        bool? forceTFO,
         bool disableUDP,
         int dialerFwmark,
         int dialerTrafficClass,
@@ -80,7 +80,7 @@ public class ShadowsocksGoClientConfig
         DialerFwmark = dialerFwmark;
         DialerTrafficClass = dialerTrafficClass;
         EnableTCP = !disableTCP;
-        DialerTFO = !disableTFO;
+        DialerTFO = forceTFO ?? true;
         EnableUDP = !disableUDP;
         MTU = mtu;
     }
@@ -91,7 +91,7 @@ public class ShadowsocksGoClientConfig
     /// <param name="server">The Shadowsocks server config.</param>
     /// <param name="paddingPolicy">The padding policy to use for outgoing Shadowsocks traffic.</param>
     /// <param name="disableTCP">Whether to disable TCP.</param>
-    /// <param name="disableTFO">Whether to disable TCP Fast Open.</param>
+    /// <param name="forceTFO">Override the default TCP Fast Open setting.</param>
     /// <param name="disableUDP">Whether to disable UDP.</param>
     /// <param name="dialerFwmark">Set a fwmark for sockets.</param>
     /// <param name="dialerTrafficClass">Set a traffic class for sockets.</param>
@@ -100,7 +100,7 @@ public class ShadowsocksGoClientConfig
         ShadowsocksServerConfig server,
         string? paddingPolicy,
         bool disableTCP,
-        bool disableTFO,
+        bool? forceTFO,
         bool disableUDP,
         int dialerFwmark,
         int dialerTrafficClass,
@@ -112,7 +112,7 @@ public class ShadowsocksGoClientConfig
         DialerFwmark = dialerFwmark;
         DialerTrafficClass = dialerTrafficClass;
         EnableTCP = !disableTCP;
-        DialerTFO = !disableTFO;
+        DialerTFO = forceTFO ?? server.TcpFastOpen;
         EnableUDP = !disableUDP;
         MTU = mtu;
         PSK = server.UserPSK;

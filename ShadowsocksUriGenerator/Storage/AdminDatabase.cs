@@ -811,6 +811,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                               node.PluginArguments,
                               node.OwnerUserId,
                               node.Deactivated,
+                              node.TcpFastOpen,
                           }).ToArrayAsync(cancellationToken);
         var ownerNames = await GetUserNamesAsync(db, rows.Select(x => x.OwnerUserId), cancellationToken);
         var result = new List<ShadowsocksServerConfig>();
@@ -834,6 +835,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 Group = row.GroupName,
                 Owner = row.OwnerUserId is int ownerId && ownerNames.TryGetValue(ownerId, out string? owner) ? owner : null,
                 Tags = [.. row.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value)],
+                TcpFastOpen = row.TcpFastOpen,
             });
         }
         return result;

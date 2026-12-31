@@ -110,7 +110,7 @@ public class SingBoxOutboundConfig
         int routingMark,
         bool reuseAddr,
         string? connectTimeout,
-        bool tcpFastOpen,
+        bool? forceTFO,
         bool udpFragment,
         string? domainStrategy,
         string? fallbackDelay)
@@ -143,7 +143,7 @@ public class SingBoxOutboundConfig
         RoutingMark = routingMark;
         ReuseAddr = reuseAddr;
         ConnectTimeout = connectTimeout;
-        TcpFastOpen = tcpFastOpen;
+        TcpFastOpen = forceTFO ?? server.TcpFastOpen;
         UdpFragment = udpFragment;
         DomainStrategy = domainStrategy;
         FallbackDelay = fallbackDelay;
