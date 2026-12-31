@@ -50,7 +50,7 @@ public static class ProbeTargets
     public static (ProbeNodeStatus Status, ProbeNodeStateRecord? State) Evaluate(
         ProbeRecord probe, NodeRecord node, string? credentialHash, ProbeNodeStateRecord? state)
     {
-        if (credentialHash is null || !IsProbeable(node))
+        if (credentialHash is null || EndpointExclusion(node) is not null)
             return (ProbeNodeStatus.Unprobeable, null);
         if (state is null || state.EndpointVersion != node.EndpointVersion || state.CredentialHash != credentialHash)
             return (ProbeNodeStatus.Up, null);
@@ -58,13 +58,20 @@ public static class ProbeTargets
     }
 
     internal static async Task<Dictionary<(int UserId, int GroupId), ProbeCredential>> LoadCredentialsAsync(
-        StorageContext db, int[] userIds, CancellationToken cancellationToken) =>
-        await db.Memberships.AsNoTracking()
-            .Where(x => userIds.Contains(x.UserId) && x.Method != "" && x.Password != "")
+        StorageContext db, int[] userIds, CancellationToken cancellationToken, int[]? groupIds = null)
+    {
+        var query = db.Memberships.AsNoTracking().Where(x => userIds.Contains(x.UserId) && x.Method != "" && x.Password != "");
+        if (groupIds is not null)
+            query = query.Where(x => EF.Parameter(groupIds).Contains(x.GroupId));
+        return await query
             .ToDictionaryAsync(
                 x => (x.UserId, x.GroupId),
                 x => new ProbeCredential(x.Method, x.Password, HashCredential(x.Method, x.Password)),
                 cancellationToken);
+    }
+
+    internal static string? EndpointExclusion(NodeRecord node) =>
+        node.Deactivated ? "node deactivated" : !string.IsNullOrEmpty(node.Plugin) ? "node uses a plugin" : null;
 
     /// <summary>
     /// Loads the nodes that a user's probe can test, or only those of the given nodes, without their identity PSKs.
@@ -84,12 +91,10 @@ public static class ProbeTargets
                           select new { Node = node, membership.Method, membership.Password })
             .ToArrayAsync(cancellationToken);
         var hashes = rows.DistinctBy(x => x.Node.GroupId).ToDictionary(x => x.Node.GroupId, x => HashCredential(x.Method, x.Password));
-        return [.. rows.Where(x => IsProbeable(x.Node) && MatchesAddressFamily(x.Node.Host, ipv4, ipv6)).Select(x => new ProbeTarget(
+        return [.. rows.Where(x => EndpointExclusion(x.Node) is null && MatchesAddressFamily(x.Node.Host, ipv4, ipv6)).Select(x => new ProbeTarget(
             x.Node.Id, x.Node.Uuid, x.Node.EndpointVersion, hashes[x.Node.GroupId], x.Node.Host, x.Node.Port, x.Node.TcpFastOpen,
             x.Method, x.Password, [.. x.Node.Values.Select(v => v.Value)]))];
     }
-
-    private static bool IsProbeable(NodeRecord node) => !node.Deactivated && string.IsNullOrEmpty(node.Plugin);
 
     private static bool MatchesAddressFamily(string host, bool ipv4, bool ipv6) => ipv4 && ipv6 || Uri.CheckHostName(host) switch
     {
