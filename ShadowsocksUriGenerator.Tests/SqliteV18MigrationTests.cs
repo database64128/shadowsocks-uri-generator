@@ -91,6 +91,9 @@ public sealed class SqliteV18MigrationTests
 
     [Test]
     [Arguments("DROP INDEX IX_TagRules_Tag")]
+    [Arguments("CREATE UNIQUE INDEX OneRulePerTag ON TagRules(Tag)")]
+    [Arguments("CREATE UNIQUE INDEX OneKindPerRule ON TagRuleConditions(RuleId, Kind)")]
+    [Arguments("DROP INDEX IX_TagRules_Tag; CREATE INDEX IX_TagRules_Tag ON TagRules(Tag COLLATE NOCASE)")]
     [Arguments("DROP INDEX IX_TagRuleConditions_ProbeId; CREATE INDEX IX_TagRuleConditions_ProbeId ON TagRuleConditions(Kind)")]
     [Arguments("ALTER TABLE TagRules ADD COLUMN Extra TEXT")]
     [Arguments("ALTER TABLE TagRuleConditions RENAME COLUMN RuleId TO OtherId")]

@@ -926,9 +926,10 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
         && await TableMatchesAsync(db, "TagRuleConditions",
             [("RuleId", "INTEGER", true, 1), ("Kind", "INTEGER", true, 2), ("ProbeId", "INTEGER", true, 3)],
             [], [("TagRules", "RuleId", "Id", "CASCADE"), ("Probes", "ProbeId", "Id", "RESTRICT")], ProbeChecks.TagRuleConditions, cancellationToken)
-        && await IndexMatchesAsync(db, "TagRules", "IX_TagRules_Tag", false, ["Tag"], cancellationToken)
+        // An extra unique index on Tag would silently prevent OR alternatives.
+        && await IndexMatchesAsync(db, "TagRules", "IX_TagRules_Tag", false, ["Tag"], cancellationToken, expectedCount: 1)
         && await IndexMatchesAsync(db, "TagRuleConditions", "sqlite_autoindex_TagRuleConditions_1", true, ["RuleId", "Kind", "ProbeId"], cancellationToken)
-        && await IndexMatchesAsync(db, "TagRuleConditions", "IX_TagRuleConditions_ProbeId", false, ["ProbeId"], cancellationToken);
+        && await IndexMatchesAsync(db, "TagRuleConditions", "IX_TagRuleConditions_ProbeId", false, ["ProbeId"], cancellationToken, expectedCount: 2);
 
     private static async Task<bool> TableMatchesAsync(
         StorageContext db,
@@ -961,14 +962,14 @@ public sealed class StorageDatabase(DbContextOptions<StorageContext> options) : 
     }
 
     private static async Task<bool> IndexMatchesAsync(
-        StorageContext db, string table, string indexName, bool unique, string[] keys, CancellationToken cancellationToken)
+        StorageContext db, string table, string indexName, bool unique, string[] keys, CancellationToken cancellationToken, int? expectedCount = null)
     {
         var indexes = await ReadRowsAsync(
             db,
             $"PRAGMA index_list(\"{table}\")",
             reader => (Name: reader.GetString(1), Unique: reader.GetInt32(2) != 0, Partial: reader.GetInt32(4) != 0),
             cancellationToken);
-        if (!indexes.Contains((indexName, unique, false)))
+        if ((expectedCount is not null && indexes.Count != expectedCount) || !indexes.Contains((indexName, unique, false)))
             return false;
 
         // Rows whose last column is 0 are the row ID that SQLite appends, not key columns.
