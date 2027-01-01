@@ -136,13 +136,12 @@ internal static class TagRuleCommands
         Console.WriteLine($"Current tags for {group}/{node}: {string.Join(", ", view.Tags)}");
         foreach (var probe in view.Probes)
         {
-            var latest = probe.Latest;
             string reason = probe.UnprobeableReason is null ? "" : $" ({probe.UnprobeableReason})";
-            Console.WriteLine($"Probe {latest.ProbeId} {latest.Probe}: {latest.Status}{reason}, {probe.Observation}");
-            string observed = latest.LastObservedAt?.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) ?? "never";
-            Console.WriteLine($"  LastObservedAt: {observed}, ConsecutiveFailures / DownConsecutiveFailures: {latest.ConsecutiveFailures} / {probe.DownConsecutiveFailures}");
-            Console.WriteLine($"  TCP: {Format(latest.TcpOutcome, latest.TcpLatencyMs)}, UDP: {Format(latest.UdpOutcome, latest.UdpLatencyMs)}");
-            if (latest.TcpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported || latest.UdpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported)
+            Console.WriteLine($"Probe {probe.Id} {probe.Name}: {probe.Status}{reason}, {probe.Observation}");
+            string observed = probe.LastObservedAt?.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) ?? "never";
+            Console.WriteLine($"  LastObservedAt: {observed}, effective ConsecutiveFailures / DownConsecutiveFailures: {probe.ConsecutiveFailures} / {probe.DownConsecutiveFailures}");
+            Console.WriteLine($"  TCP: {Format(probe.TcpOutcome, probe.TcpLatencyMs)}, UDP: {Format(probe.UdpOutcome, probe.UdpLatencyMs)}");
+            if (probe.TcpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported || probe.UdpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported)
                 Console.WriteLine("  The latest report is neutral. Its timestamp does not indicate recovery.");
         }
         foreach (var rule in view.Rules)

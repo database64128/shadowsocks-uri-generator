@@ -169,10 +169,10 @@ internal static class TagRuleSynchronizer
                         stored.CredentialHash != hash ? "stale credential" : "not applicable";
                     if (current is null && status == ProbeNodeStatus.Up)
                         observation += " (default Up)";
-                    diagnostics.Add(new(new ProbeConnectivity(probe.Id, probe.Name, status, stored?.ConsecutiveFailures ?? 0,
-                        stored?.LastObservedAt, stored?.LastSuccessAt, stored?.LastTcpOutcome, stored?.LastTcpLatencyMs,
-                        stored?.LastUdpOutcome, stored?.LastUdpLatencyMs), probe.DownConsecutiveFailures,
-                        ProbeTargets.EndpointExclusion(node) ?? (hash is null ? "probe owner has no group credential" : null), observation));
+                    diagnostics.Add(new(probe.Id, probe.Name, status,
+                        ProbeTargets.EndpointExclusion(node) ?? (hash is null ? "probe owner has no group credential" : null), observation,
+                        current?.ConsecutiveFailures ?? 0, probe.DownConsecutiveFailures, stored?.LastObservedAt,
+                        stored?.LastTcpOutcome, stored?.LastTcpLatencyMs, stored?.LastUdpOutcome, stored?.LastUdpLatencyMs));
                 }
             }
 

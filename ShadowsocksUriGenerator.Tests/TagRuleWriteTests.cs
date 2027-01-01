@@ -212,7 +212,11 @@ public sealed class TagRuleWriteTests
         await Assert.That((await f.Nodes.GetAsync("other", "unrelated"))!.Tags.SequenceEqual(["untouched", "up"])).IsTrue();
         await f.SetCredentialAsync("alice", password: "new");
         await CheckAsync(f, "up");
-        await Assert.That((await new TagRuleDatabase(f.Store.Options).ExplainAsync("alpha", "node"))!.Probes[0].Observation).Contains("stale credential");
+        var stale = (await new TagRuleDatabase(f.Store.Options).ExplainAsync("alpha", "node"))!.Probes[0];
+        await Assert.That(stale.Observation).Contains("stale credential");
+        await Assert.That(stale.ConsecutiveFailures).IsEqualTo(0);
+        await Assert.That(stale.TcpOutcome).IsEqualTo(ProbeOutcome.Timeout);
+        await Assert.That(stale.LastObservedAt).IsNotNull();
     }
 
     [Test]

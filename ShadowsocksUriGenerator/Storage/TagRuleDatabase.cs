@@ -34,7 +34,10 @@ public enum TagRuleResult
 }
 
 /// <summary>The last reported result, its validity, and the current status used in rule evaluation.</summary>
-public sealed record TagProbeExplanation(ProbeConnectivity Latest, int DownConsecutiveFailures, string? UnprobeableReason, string Observation);
+public sealed record TagProbeExplanation(
+    int Id, string Name, ProbeNodeStatus Status, string? UnprobeableReason, string Observation,
+    int ConsecutiveFailures, int DownConsecutiveFailures, DateTimeOffset? LastObservedAt,
+    ProbeOutcome? TcpOutcome, int? TcpLatencyMs, ProbeOutcome? UdpOutcome, int? UdpLatencyMs);
 
 /// <summary>A rule's decision and the probes preventing it from applying, if any.</summary>
 public sealed record TagRuleDecision(int RuleId, string Tag, TagRuleResult Result, IReadOnlyList<string> BlockingProbes);
