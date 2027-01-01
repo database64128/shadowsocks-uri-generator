@@ -83,7 +83,16 @@ internal static class ProbeCommands
         {
             int exitCode = 0;
             foreach (string probe in result.GetValue(names)!)
-                exitCode |= Report(await new ProbeDatabase(store.Options).DeleteAsync(probe, ct), $"Removed probe {probe}.");
+            {
+                var (status, references) = await new ProbeDatabase(store.Options).DeleteWithReferencesAsync(probe, ct);
+                if (status == ProbeMutationStatus.ReferencedByTagRule)
+                {
+                    ReportReferences(references);
+                    exitCode = 1;
+                }
+                else
+                    exitCode |= Report(status, $"Removed probe {probe}.");
+            }
             return exitCode;
         }, ct));
 
@@ -127,6 +136,12 @@ internal static class ProbeCommands
 
     private static Task<int> RunAsync(Func<CancellationToken, Task<StorageDatabase>> openStore, Func<StorageDatabase, Task<int>> action, CancellationToken ct) =>
         ManagementTokenCommands.RunStoreAsync(openStore, action, "Probe operation failed", ct);
+
+    internal static void ReportReferences(IEnumerable<TagRuleReference> references)
+    {
+        foreach (var reference in references)
+            Console.Error.WriteLine($"Error: Probe {reference.Probe} (owner {reference.Owner}) is referenced by tag rule {reference.RuleId} ({reference.Tag}).");
+    }
 
     private static int Report(ProbeMutationStatus status, string success, string? token = null)
     {

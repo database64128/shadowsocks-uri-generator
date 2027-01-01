@@ -33,6 +33,9 @@ public enum ProbeMutationStatus
 
     /// <summary>The user already owns the maximum number of probes.</summary>
     LimitReached,
+
+    /// <summary>At least one tag rule still references this probe.</summary>
+    ReferencedByTagRule,
 }
 
 /// <summary>Describes a probe and its latest run.</summary>
@@ -157,11 +160,33 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
 
     /// <summary>Deletes a user's probe with its runs, results, and node states.</summary>
     public Task<ProbeMutationStatus> DeleteAsync(ManagementActor actor, int probeId, CancellationToken cancellationToken = default) =>
-        DeleteAsync(actor, x => x.Id == probeId, cancellationToken);
+        MutateAsync(actor, x => x.Id == probeId, async (db, probe) =>
+        {
+            if (await db.TagRuleConditions.AnyAsync(x => x.ProbeId == probe.Id, cancellationToken))
+                return ProbeMutationStatus.ReferencedByTagRule;
+            db.Probes.Remove(probe);
+            return ProbeMutationStatus.Success;
+        }, cancellationToken);
 
     /// <summary>Deletes the named probe on behalf of the administrator.</summary>
-    public Task<ProbeMutationStatus> DeleteAsync(string name, CancellationToken cancellationToken = default) =>
-        DeleteAsync(null, x => x.Name == name, cancellationToken);
+    public async Task<ProbeMutationStatus> DeleteAsync(string name, CancellationToken cancellationToken = default) =>
+        (await DeleteWithReferencesAsync(name, cancellationToken)).Status;
+
+    /// <summary>Deletes a named probe or returns the blocking rules to the local administrator.</summary>
+    public async Task<(ProbeMutationStatus Status, TagRuleReference[] References)> DeleteWithReferencesAsync(
+        string name, CancellationToken cancellationToken = default)
+    {
+        TagRuleReference[] references = [];
+        var status = await MutateAsync(null, x => x.Name == name, async (db, probe) =>
+        {
+            references = await TagRuleReference.FindAsync(db, db.Probes.Where(x => x.Id == probe.Id), cancellationToken);
+            if (references.Length != 0)
+                return ProbeMutationStatus.ReferencedByTagRule;
+            db.Probes.Remove(probe);
+            return ProbeMutationStatus.Success;
+        }, cancellationToken);
+        return (status, references);
+    }
 
     // The administrator has no actor and may change every probe.
     private async Task<(ProbeMutationStatus Status, int? ProbeId)> CreateAsync(
@@ -192,13 +217,6 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
         MutateAsync(actor, filter, (_, probe) =>
         {
             probe.TokenHash = tokenHash;
-            return Task.FromResult(ProbeMutationStatus.Success);
-        }, cancellationToken);
-
-    private Task<ProbeMutationStatus> DeleteAsync(ManagementActor? actor, Expression<Func<ProbeRecord, bool>> filter, CancellationToken cancellationToken) =>
-        MutateAsync(actor, filter, (db, probe) =>
-        {
-            db.Probes.Remove(probe);
             return Task.FromResult(ProbeMutationStatus.Success);
         }, cancellationToken);
 

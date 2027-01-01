@@ -45,6 +45,27 @@ public sealed class ProbeApiIntegrationTests
     }
 
     [Test]
+    public Task ProbeDeletionChecksAccessBeforeReturningAGenericConflict() => RunAsync([], async context =>
+    {
+        var created = await context.ManageAsync(HttpMethod.Post, "/manage/v1/probes", context.Alice, """{"name":"sensitive"}""");
+        int id = created.Json.GetProperty("id").GetInt32();
+        string path = $"/manage/v1/probes/{id}";
+        var rules = new TagRuleDatabase(context.Store.Options);
+        var rule = await rules.AddAsync("secret-tag", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["sensitive"] });
+        await Assert.That((await context.ManageAsync(HttpMethod.Delete, path, "invalid")).Status).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await context.ManageAsync(HttpMethod.Delete, path, context.Bob)).Status).IsEqualTo(HttpStatusCode.Forbidden);
+        await Assert.That((await context.ManageAsync(HttpMethod.Delete, "/manage/v1/probes/999", context.Alice)).Status).IsEqualTo(HttpStatusCode.NotFound);
+        var conflict = await context.ManageAsync(HttpMethod.Delete, path, context.Alice);
+        await Assert.That(conflict.Status).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(conflict.Json.GetString()).IsEqualTo("The probe is referenced by a tag rule.");
+        using var spec = JsonDocument.Parse(await context.Server.Client.GetStringAsync("/openapi/v1.json"));
+        var delete = spec.RootElement.GetProperty("paths").GetProperty("/manage/v1/probes/{probeId}").GetProperty("delete");
+        await Assert.That(delete.GetProperty("responses").TryGetProperty("409", out _)).IsTrue();
+        await rules.RemoveAsync([rule.Rules.Single().Id]);
+        await Assert.That((await context.ManageAsync(HttpMethod.Delete, path, context.Alice)).Status).IsEqualTo(HttpStatusCode.NoContent);
+    });
+
+    [Test]
     public Task OwnersManageProbesWithSeparateTokens() => RunAsync(["--Probing:MaxProbesPerUser=2"], async context =>
     {
         const string probes = "/manage/v1/probes";

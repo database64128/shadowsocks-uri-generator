@@ -2,6 +2,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
 
+/// <summary>Identifies the rule preventing an administrator from removing a probe or its owner.</summary>
+public sealed record TagRuleReference(string Owner, string Probe, int RuleId, string Tag)
+{
+    internal static Task<TagRuleReference[]> FindAsync(StorageContext db, IQueryable<ProbeRecord> probes, CancellationToken ct) =>
+        (from probe in probes
+         join owner in db.Users on probe.OwnerUserId equals owner.Id
+         join condition in db.TagRuleConditions on probe.Id equals condition.ProbeId
+         join rule in db.TagRules on condition.RuleId equals rule.Id
+         select new { Owner = owner.Name, Probe = probe.Name, RuleId = rule.Id, rule.Tag })
+        .Distinct().OrderBy(x => x.Probe).ThenBy(x => x.RuleId)
+        .Select(x => new TagRuleReference(x.Owner, x.Probe, x.RuleId, x.Tag)).ToArrayAsync(ct);
+}
+
 /// <summary>An administrator's view of a rule, including each probe's stable ID and current name.</summary>
 public sealed record TagRuleInfo(int Id, string Tag, IReadOnlyDictionary<TagRuleKind, (int Id, string Name)[]> Conditions);
 

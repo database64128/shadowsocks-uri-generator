@@ -39,6 +39,12 @@ public static class UserCommand
     public static async Task<int> Remove(string[] usernames, StorageDatabase store, CancellationToken cancellationToken = default)
     {
         var results = await new AdminDatabase(store.Options).RemoveUsersAsync(usernames, cancellationToken);
+        if (results.Any(x => x.BlockingRules.Count != 0))
+        {
+            ProbeCommands.ReportReferences(results.SelectMany(x => x.BlockingRules));
+            Console.Error.WriteLine("No users were removed.");
+            return 1;
+        }
         bool hasError = false;
         foreach (var result in results)
         {

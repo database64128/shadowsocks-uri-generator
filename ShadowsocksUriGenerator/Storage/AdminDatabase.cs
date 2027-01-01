@@ -25,7 +25,11 @@ public sealed record AdminMembership(
     long BytesRemaining);
 
 /// <summary>Outcome of adding, renaming, or removing a single user.</summary>
-public sealed record AdminUserMutation(string Name, bool Changed, string? Error = null);
+public sealed record AdminUserMutation(string Name, bool Changed, string? Error = null)
+{
+    /// <summary>Gets the references that prevented deletion of this user's probes.</summary>
+    public IReadOnlyList<TagRuleReference> BlockingRules { get; init; } = [];
+}
 
 /// <summary>Outcome of mutating a single user-group membership or credential.</summary>
 public sealed record AdminMembershipMutation(string UserName, string GroupName, AdminMutationStatus Status, bool Changed);
@@ -277,6 +281,18 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Check the entire batch before disowning any group or node. Deleting a user cascades to its probes.
+        var owners = db.Users.Where(x => userNames.Contains(x.Name)).Select(x => x.Id);
+        var references = await TagRuleReference.FindAsync(db, db.Probes.Where(x => owners.Contains(x.OwnerUserId)), cancellationToken);
+        if (references.Length != 0)
+        {
+            var byOwner = references.ToLookup(x => x.Owner, StringComparer.Ordinal);
+            return [.. userNames.Select(name => new AdminUserMutation(name, false, "user removal blocked by tag rules")
+            {
+                BlockingRules = [.. byOwner[name]],
+            })];
+        }
+
         var results = new List<AdminUserMutation>(userNames.Count);
         foreach (string name in userNames)
         {

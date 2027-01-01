@@ -35,8 +35,8 @@ internal static class ProbingExtensions
             .WithDescription("Invalidates the current token and returns the new one, which is shown only once.")
             .Produces<ProbeTokenView>().Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
         management.MapDelete("/probes/{probeId}", owned.DeleteProbe).WithSummary("Delete a probe and its history")
-            .WithDescription("Deletes the probe with its runs, results, and current states. Its token stops working immediately.")
-            .Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces(503);
+            .WithDescription("Deletes the probe with its runs, results, and current states. Its token stops working immediately. A tag rule reference prevents deletion (409).")
+            .Produces(204).Produces(400).Produces(401).Produces(403).Produces(404).Produces<string>(409).Produces(503);
         management.MapGet("/connectivity", owned.GetConnectivity).WithSummary("Get the current connectivity of visible nodes")
             .WithDescription("Covers nodes in public groups and in private groups that the user owns or is a member of, and nodes the user owns. "
                 + "A probe reports status \"up\" with a null lastObservedAt until it has tested a node's current configuration. "

@@ -85,6 +85,42 @@ public sealed class ProbeCliTests
         }
     }
 
+    [Test]
+    public async Task ReferencedProbeBlocksDirectAndCascadedDeletionBeforeAnyOwnershipChange()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var f = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
+            await f.AddGroupAsync(owner: "alice");
+            await f.AddNodeAsync(owner: "alice");
+            await f.AddGroupAsync("other", "bob");
+            await f.AddProbeAsync(name: "trusted");
+            var rules = new TagRuleDatabase(f.Store.Options);
+            await rules.AddAsync("reachable", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["trusted"] });
+            long revision = await f.Store.GetRevisionAsync();
+            foreach (string[] command in new string[][] { ["probe", "remove", "trusted"], ["user", "remove", "bob", "alice"] })
+            {
+                var (exit, output) = await RunCliAsync(directory.FullName, command);
+                await Assert.That(exit).IsEqualTo(1);
+                await Assert.That(output).Contains("trusted").And.Contains("rule 1").And.Contains("reachable");
+                await Assert.That(await f.Store.GetRevisionAsync()).IsEqualTo(revision);
+                await Assert.That((await f.Store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
+                await Assert.That((await f.Store.FindNodeAsync("alpha", "node"))!.OwnerUserId).IsEqualTo(1);
+                await Assert.That((await f.Store.FindGroupAsync("other"))!.OwnerUserId).IsEqualTo(2);
+                await Assert.That(await f.Store.ReadAsync(db => db.Probes.CountAsync())).IsEqualTo(1);
+            }
+            await rules.RemoveAsync([1]);
+            await Assert.That((await RunCliAsync(directory.FullName, ["user", "remove", "alice"])).ExitCode).IsEqualTo(0);
+            await Assert.That(await f.Store.ReadAsync(db => db.Probes.CountAsync())).IsEqualTo(0);
+            await Assert.That((await f.Store.FindNodeAsync("alpha", "node"))!.OwnerUserId).IsNull();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
     private static string HashToken(string output) =>
         ManagementToken.HashBearer(output.Split('\n').Single(x => x.StartsWith(TokenPrefix, StringComparison.Ordinal))[TokenPrefix.Length..].Trim())!;
 

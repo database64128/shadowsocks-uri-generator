@@ -118,6 +118,7 @@ internal sealed class ProbeManagementEndpoints(
         ProbeMutationStatus.Unauthorized or ProbeMutationStatus.UserNotFound => Results.Unauthorized(),
         ProbeMutationStatus.ProbeNotFound => Results.NotFound(),
         ProbeMutationStatus.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+        ProbeMutationStatus.ReferencedByTagRule => Results.Conflict("The probe is referenced by a tag rule."),
         ProbeMutationStatus.DuplicateName => Results.Conflict("A probe with that name already exists."),
         ProbeMutationStatus.LimitReached => Results.Conflict($"Each user can own at most {options.MaxProbesPerUser} probes."),
         _ => throw new InvalidOperationException($"Unexpected probe management result: {status}."),
