@@ -480,8 +480,11 @@ to `false`, just like `deactivated`.** Details supply `host`, `port`, optional
 `tcpFastOpen`, `tags`, and `identityPsks`. Provide arrays for the last two
 fields. Host, plugin and version are limited to 512 characters each. Options
 and arguments allow 65,536 characters each. Each node allows up to 64 manual
-tags and 64 identity PSKs of at most 512 characters each. Tags managed by
-[automatic rules](#automatic-node-tags) do not count toward the tag limit.
+tags and 64 identity PSKs of at most 512 characters each. The first occurrence
+of each tag managed by [automatic rules](#automatic-node-tags) is exempt from
+the limit. Additional copies count even if their case differs. If retiring a
+rule leaves more than 64 manual tags, you can still edit other fields by
+keeping the tag list unchanged.
 Sending an empty `tags` array clears manual tags. Matching managed tags
 are restored before the update returns. A group owner can
 create nodes in their group; only the node owner can update or delete a node.
@@ -612,7 +615,7 @@ An `all` condition needs **every** listed probe to be able to evaluate the node.
 If any condition fails this check, the whole rule is inapplicable.
 An unprobeable node counts as neither up nor down for that probe.
 
-- If no rule for a tag applies, the node keeps any existing tags of that name, including their spelling.
+- If no rule for a tag applies, the node keeps every copy in its original spelling and position.
 - If any applicable rule matches, the node gets one copy of the tag in the rule's spelling. If every applicable rule misses, all variants of that tag are removed.
 - A probeable node with no current observation defaults to up. Changing the endpoint or credential can invalidate the previous observation. A probe that stops reporting keeps its last status indefinitely.
 - Address families affect run targets only. A single-stack probe never receives a domain-name target. Its default up status can therefore prevent an `--all-down` rule from matching that node. Use dual-stack probes for domain names.

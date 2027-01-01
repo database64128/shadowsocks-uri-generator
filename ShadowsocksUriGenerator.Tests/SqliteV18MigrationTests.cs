@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using ShadowsocksUriGenerator.Storage;
 
 namespace ShadowsocksUriGenerator.Tests;
@@ -102,6 +104,35 @@ public sealed class SqliteV18MigrationTests
         await using var fixture = await ProbeFixture.CreateAsync();
         await fixture.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync(sql));
         await Assert.That(() => fixture.Store.UpgradeAsync()).Throws<InvalidDataException>();
+    }
+
+    [Test]
+    [Arguments("'   '")]
+    [Arguments("'a' || char(0)")]
+    [Arguments("X'313233'")]
+    public async Task RejectsInvalidRuleTags(string value)
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await using var db = new StorageContext(fixture.Store.Options);
+        string sql = $"INSERT INTO TagRules(Tag) VALUES ({value})";
+        var error = await Assert.That(() => db.Database.ExecuteSqlRawAsync(sql)).Throws<SqliteException>();
+        await Assert.That(error!.Message).Contains("CK_TagRules_Tag");
+    }
+
+    [Test]
+    public async Task TagCheckRejectsRawIntegersButTextAffinityConvertsNumericInput()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await using var db = new StorageContext(fixture.Store.Options);
+        var entity = db.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(TagRuleRecord))!;
+        string check = entity.GetCheckConstraints().Single(x => x.Name == "CK_TagRules_Tag").Sql;
+        string sql = $"SELECT ({check}) AS Value FROM (SELECT 123 AS Tag)";
+        await Assert.That(await db.Database.SqlQueryRaw<int>(sql).SingleAsync()).IsEqualTo(0);
+
+        // SQLite applies TEXT affinity before checking a value inserted into the v18 table.
+        await db.Database.ExecuteSqlRawAsync("INSERT INTO TagRules(Tag) VALUES (123)");
+        await Assert.That(await db.Database.SqlQueryRaw<string>("SELECT typeof(Tag) AS Value FROM TagRules").SingleAsync()).IsEqualTo("text");
+        await Assert.That(await db.TagRules.Select(x => x.Tag).SingleAsync()).IsEqualTo("123");
     }
 
     [Test]

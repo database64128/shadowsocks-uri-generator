@@ -172,6 +172,58 @@ public sealed class TagRuleWriteTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RepeatedManagedTagsCountAgainstTheOwnerLimit(bool withPlugin)
+    {
+        await using var f = await ProbeFixture.CreateAsync();
+        int group = await f.AddGroupAsync(owner: "alice");
+        await f.AddProbeAsync();
+        await AddAsync(f, "reachable", AnyUp, "probe");
+        await AddAsync(f, "down", AnyDown, "probe");
+        var owned = new OwnedResourceDatabase(f.Store.Options);
+        var details = new OwnedNodeDetails("example.org", 80, withPlugin ? "plugin" : null, null, null, null, false, [], []);
+        var (_, uuid) = await owned.CreateNodeAsync(1, group, "node", details);
+        long revision = await f.Store.GetRevisionAsync();
+
+        // The count fits 64 plus both managed names, but only one name is present.
+        string[] tags = [.. Enumerable.Range(1, 64).Select(i => $"tag{i}"), "Reachable", "REACHABLE"];
+        var create = await owned.CreateNodeAsync(1, group, "extra", details with { Tags = tags });
+        var update = await owned.UpdateNodeAsync(1, uuid!.Value, details with { Port = 443, Tags = [.. Enumerable.Repeat("reachable", 10_000)] });
+        await Assert.That(create.Result).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(create.NodeId).IsNull();
+        await Assert.That(update).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(await f.Store.GetRevisionAsync()).IsEqualTo(revision);
+        await Assert.That(await f.Store.ReadAsync(db => db.Nodes.Select(x => x.Port).SingleAsync())).IsEqualTo(80);
+        await CheckAsync(f, withPlugin ? [] : ["reachable"]);
+
+        // Removing one manual tag brings the counted total back to 64.
+        await Assert.That(await owned.UpdateNodeAsync(1, uuid.Value, details with { Tags = tags[1..] })).IsEqualTo(OwnedResourceResult.Success);
+        await CheckAsync(f, withPlugin ? tags[1..] : [.. tags[1..^2], "reachable"]);
+    }
+
+    [Test]
+    public async Task UnchangedTagsAfterRuleRetirementAllowFullAndPartialOwnerEdits()
+    {
+        await using var f = await ProbeFixture.CreateAsync();
+        int group = await f.AddGroupAsync(owner: "alice");
+        await f.AddProbeAsync();
+        await AddAsync(f, "up", AnyUp, "probe");
+        var owned = new OwnedResourceDatabase(f.Store.Options);
+        string[] manual = [.. Enumerable.Range(1, 64).Select(i => $"tag{i}")];
+        var details = new OwnedNodeDetails("example.org", 80, null, null, null, null, false, manual, []);
+        var (_, uuid) = await owned.CreateNodeAsync(1, group, "node", details);
+        await new TagRuleDatabase(f.Store.Options).RemoveAsync([1]);
+        string[] retained = [.. manual, "up"];
+        await CheckAsync(f, retained);
+        await Assert.That(await owned.UpdateNodeAsync(1, uuid!.Value, details with { Port = 443, Tags = retained })).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(await owned.UpdateNodeAsync(1, "alpha", "node", new OwnedNodePatch(Port: 8443))).IsEqualTo(OwnedResourceResult.Success);
+        await Assert.That(await owned.UpdateNodeAsync(1, uuid.Value, details with { Tags = [.. manual, "UP"] })).IsEqualTo(OwnedResourceResult.InvalidInput);
+        await Assert.That(await f.Store.ReadAsync(db => db.Nodes.Select(x => x.Port).SingleAsync())).IsEqualTo(8443);
+        await CheckAsync(f, retained);
+    }
+
+    [Test]
     public async Task MembershipChangesRecomputeOnlyAffectedGroups()
     {
         await using var f = await ProbeFixture.CreateAsync();

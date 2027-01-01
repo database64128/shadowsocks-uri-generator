@@ -70,7 +70,7 @@ public sealed class TagRuleDatabaseTests
         var added = await rules.AddAsync("Été", new Dictionary<TagRuleKind, string[]> { [AnyUp] = ["1", "probe"] });
         await Assert.That(added.ChangedNodes).IsEqualTo(1);
         var node = (await fixture.Nodes.GetAsync("alpha", "node"))!;
-        await Assert.That(node.Tags.SequenceEqual(["first", "Été", "middle", "last"])).IsTrue();
+        await Assert.That(node.Tags.SequenceEqual(["first", "Été", "middle", "FIRST", "last"])).IsTrue();
         await Assert.That(node.IdentityPsks.SequenceEqual(["été", "ÉTÉ"])).IsTrue();
         await Assert.That((await rules.ListAsync()).Single().Conditions[AnyUp].Length).IsEqualTo(1);
         long revision = await fixture.Store.GetRevisionAsync();
@@ -79,8 +79,31 @@ public sealed class TagRuleDatabaseTests
         await Assert.That(await fixture.Store.GetRevisionAsync()).IsEqualTo(revision);
         await rules.EditAsync(1, null, new Dictionary<TagRuleKind, string[]> { [AnyUp] = [], [AnyDown] = ["probe"] });
         node = (await fixture.Nodes.GetAsync("alpha", "node"))!;
-        await Assert.That(node.Tags.SequenceEqual(["first", "middle", "last"])).IsTrue();
+        await Assert.That(node.Tags.SequenceEqual(["first", "middle", "FIRST", "last"])).IsTrue();
         await Assert.That(node.IdentityPsks.SequenceEqual(["été", "ÉTÉ"])).IsTrue();
+    }
+
+    [Test]
+    public async Task FullAndProbeScopedSyncPreserveManualAndInapplicableDuplicates()
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        int group = await fixture.AddGroupAsync(owner: "alice");
+        var (_, hash) = await fixture.AddProbeAsync(threshold: 1);
+        await fixture.AddProbeAsync("bob", "outside");
+        var rules = new TagRuleDatabase(fixture.Store.Options);
+        await rules.AddAsync("A", new Dictionary<TagRuleKind, string[]> { [AnyUp] = ["probe"] });
+        await rules.AddAsync("B", new Dictionary<TagRuleKind, string[]> { [AnyUp] = ["outside"] });
+
+        var owned = new OwnedResourceDatabase(fixture.Store.Options);
+        var details = new OwnedNodeDetails("example.org", 80, null, null, null, null, false,
+            ["HK", "b", "a", "B", "hk", "A", "b", "HK"], []);
+        await owned.CreateNodeAsync(1, group, "node", details);
+        var node = (await fixture.Nodes.GetAsync("alpha", "node"))!;
+        await Assert.That(node.Tags.SequenceEqual(["HK", "b", "A", "B", "hk", "b", "HK"])).IsTrue();
+
+        await fixture.ProbeAsync(hash, ProbeOutcome.Timeout, ProbeOutcome.Timeout);
+        node = (await fixture.Nodes.GetAsync("alpha", "node"))!;
+        await Assert.That(node.Tags.SequenceEqual(["HK", "b", "B", "hk", "b", "HK"])).IsTrue();
     }
 
     [Test]

@@ -128,6 +128,35 @@ public sealed class ProbeApiIntegrationTests
     });
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task RepeatedManagedTagsRejectTheEntirePostAndPut(bool withPlugin) => RunAsync([], async context =>
+    {
+        await context.Store.ExecuteAsync(db => db.Groups.Where(x => x.Name == "private").ExecuteUpdateAsync(s => s.SetProperty(x => x.OwnerUserId, 1)));
+        int group = (await context.Store.FindGroupAsync("private"))!.Id;
+        await context.ManageAsync(HttpMethod.Post, "/manage/v1/probes", context.Alice, """{"name":"probe","downConsecutiveFailures":1}""");
+        var rules = new TagRuleDatabase(context.Store.Options);
+        await rules.AddAsync("reachable", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["probe"] });
+        string path = $"/manage/v1/groups/{group}/nodes";
+        var details = new { host = Host, port = 80, plugin = withPlugin ? "plugin" : null, tags = Array.Empty<string>() };
+        var valid = await context.SendAsync(HttpMethod.Post, path, context.Alice, new { name = "node", details }, "https");
+        await Assert.That(valid.Status).IsEqualTo(HttpStatusCode.Created);
+        var node = (await context.Store.FindNodeAsync("private", "node"))!;
+        long revision = await context.Store.GetRevisionAsync();
+
+        var oversized = details with { port = 443, tags = Enumerable.Repeat("reachable", 66).ToArray() };
+        var post = await context.SendAsync(HttpMethod.Post, path, context.Alice, new { name = "extra", details = oversized }, "https");
+        var put = await context.SendAsync(HttpMethod.Put, $"/manage/v1/nodes/{node.Uuid}", context.Alice, oversized, "https");
+        await Assert.That(post.Status).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(put.Status).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await context.Store.GetRevisionAsync()).IsEqualTo(revision);
+        await Assert.That(await context.Store.FindNodeAsync("private", "extra")).IsNull();
+        var unchanged = (await new NodeDatabase(context.Store.Options).GetAsync("private", "node"))!;
+        await Assert.That(unchanged.Port).IsEqualTo(80);
+        await Assert.That(unchanged.Tags.SequenceEqual(withPlugin ? [] : ["reachable"])).IsTrue();
+    });
+
+    [Test]
     public Task ConcurrentReportsCommitTagsBeforeReturningAndOwnerUpdatesCannotClearThem() => RunAsync([], async context =>
     {
         await context.Store.ExecuteAsync(db => db.Nodes.Where(x => x.Name == "hidden").ExecuteUpdateAsync(s => s.SetProperty(x => x.OwnerUserId, 1)));

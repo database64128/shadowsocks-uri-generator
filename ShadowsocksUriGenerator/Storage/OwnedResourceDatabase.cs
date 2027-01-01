@@ -1060,11 +1060,12 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         OwnedNodeDetails details,
         CancellationToken cancellationToken)
     {
-        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+        bool tagsChanged = !node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value).SequenceEqual(details.Tags);
+        if (tagsChanged && !await WithinTagLimitAsync(db, details.Tags, cancellationToken))
             return false;
         node.UpdateEndpoint(details.Host, details.Port, details.Plugin, details.PluginVersion,
             details.PluginOptions, details.PluginArguments, details.Deactivated, details.TcpFastOpen, details.IdentityPsks);
-        if (!node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value).SequenceEqual(details.Tags))
+        if (tagsChanged)
         {
             node.Values.RemoveAll(x => !x.IsIdentityPsk);
             AddTags(node, details.Tags);
@@ -1097,7 +1098,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         if (tags.Count <= 64)
             return true;
         var managed = await TagRuleSynchronizer.ManagedTagsAsync(db, ct);
-        return tags.Count(tag => !managed.Contains(tag)) <= 64;
+        if (tags.Count > 64 + managed.Count)
+            return false;
+        // Exempt only the first occurrence of each managed name, regardless of spelling.
+        return tags.Count(tag => !managed.Remove(tag)) <= 64;
     }
 
     private static string? EmptyToNull(string value) => value.Length == 0 ? null : value;

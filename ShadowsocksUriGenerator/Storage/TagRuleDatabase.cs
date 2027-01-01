@@ -137,8 +137,7 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
 
         var affected = await TagRuleSynchronizer.LoadRulesAsync(db.TagRules.Where(x => x.Tag == tag || x.Tag == oldTag), ct);
         bool retained = id is not null && oldTag != tag && !affected.Any(x => x.Tag == oldTag);
-        int changed = await TagRuleSynchronizer.ApplyAsync(db, db.Nodes, affected, ct,
-            retained ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { oldTag } : null);
+        int changed = await TagRuleSynchronizer.ApplyAsync(db, db.Nodes, affected, ct);
         await transaction.CommitAsync(ct);
         return new([(rule.Id, tag)], changed, retained ? [oldTag] : []);
     }
