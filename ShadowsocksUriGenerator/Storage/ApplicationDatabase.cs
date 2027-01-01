@@ -30,15 +30,13 @@ public static class ApplicationDatabase
 
     /// <summary>
     /// Opens the application database from a SQLite connection string, resolving relative file paths
-    /// against <paramref name="contentRoot"/> and rejecting legacy configuration keys, non-file, or non-writable data sources.
+    /// against the current working directory and rejecting legacy configuration keys, non-file, or non-writable data sources.
     /// </summary>
     public static Task<StorageDatabase> OpenConnectionStringAsync(
         string? connectionString,
-        string contentRoot,
         string? legacyDatabasePath = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(contentRoot);
         if (!string.IsNullOrWhiteSpace(legacyDatabasePath))
         {
             throw new InvalidOperationException(
@@ -71,11 +69,10 @@ public static class ApplicationDatabase
         if (rawDataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"SQLite 'file:' URI data sources are not supported in ConnectionStrings:{ConnectionStringName}; specify a local file path.");
 
-        string root = Path.GetFullPath(contentRoot);
         string path;
         try
         {
-            path = Path.GetFullPath(rawDataSource, root);
+            path = Path.GetFullPath(rawDataSource);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -83,7 +80,7 @@ public static class ApplicationDatabase
         }
 
         bool allowCreate = openMode == SqliteOpenMode.ReadWriteCreate;
-        string dataDirectory = Path.GetDirectoryName(path) ?? root;
+        string dataDirectory = Path.GetDirectoryName(path) ?? Environment.CurrentDirectory;
         builder.DataSource = path;
         builder.Mode = SqliteOpenMode.ReadWrite;
         builder.ForeignKeys = true;

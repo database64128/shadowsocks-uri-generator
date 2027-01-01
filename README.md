@@ -62,7 +62,7 @@ options for your deployment as described below. When running under systemd, the
 server automatically uses the systemd console log formatter and sends readiness
 and shutdown notifications (`Type=notify`). The SQLite database is configured by
 `ConnectionStrings:Storage` (default: `Data Source=data.db`); relative `Data Source`
-paths resolve against the server content root, and in-memory, read-only, or
+paths resolve against the working directory, and in-memory, read-only, or
 `file:` URI data sources are rejected at startup. The server creates the database
 when the file does not exist and no legacy JSON files are present beside it.
 
@@ -327,7 +327,7 @@ made after migration are not written back to JSON.
 | Legacy Setting / Option / Command | Replacement | Migration Notes |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` environment variable | `TelegramBot:BotToken` in `appsettings.json` or `TelegramBot__BotToken` env var | Standard .NET configuration binding; both hosts validate the token before opening/upgrading SQLite and fail fast on startup if missing or whitespace. |
-| `Storage:DatabasePath` (`Storage__DatabasePath`) | `ConnectionStrings:Storage` (`ConnectionStrings__Storage`, default `Data Source=data.db`) | Residual non-empty `Storage:DatabasePath` / `Storage__DatabasePath` causes immediate startup exit (`1`). Relative `Data Source` paths resolve against `ContentRootPath`; `:memory:`, `Mode=Memory`, `Mode=ReadOnly`, `file:` URIs, and missing files under explicit `Mode=ReadWrite` are rejected. |
+| `Storage:DatabasePath` (`Storage__DatabasePath`) | `ConnectionStrings:Storage` (`ConnectionStrings__Storage`, default `Data Source=data.db`) | Residual non-empty `Storage:DatabasePath` / `Storage__DatabasePath` causes immediate startup exit (`1`). Relative `Data Source` paths resolve against the working directory; `:memory:`, `Mode=Memory`, `Mode=ReadOnly`, `file:` URIs, and missing files under explicit `Mode=ReadWrite` are rejected. |
 | `ServiceRunIntervalSecs`, `ServicePullFromServers`, `ServiceDeployToServers` (SQLite `Settings` / CLI `settings set`) | `ScheduledTasks:IntervalSecs`, `ScheduledTasks:PullFromServers`, `ScheduledTasks:DeployToServers` in `Server/appsettings.json` (or `ScheduledTasks__*`) | Dropped from SQLite `Settings` during the `v12 -> v13` upgrade (a warning is printed to `stderr` if non-default values were present); configure non-default values in `Server/appsettings.json`. |
 | `ApiServerSecretPath` (`--api-server-secret-path`) | Merged into `ApiServerBaseUrl` (`--api-server-base-url https://example.com/<prefix>`) | Automatically combined during SQLite `v12 -> v13` upgrade and `ss-uri-gen-rescue migrate-json`. Note: `ss-uri-gen online-config get-links` now exits with code `1` when `ApiServerBaseUrl` is unconfigured. |
 | `OutlineServerGlobalDefaultUser`, `OutlineServerApplyDefaultUserOnAssociation`, `OutlineServerApplyDataLimitOnAssociation` | Explicit CLI options on `ss-uri-gen outline-server add`: `--default-user <user>` and `--apply-data-limit <true\|false>` | Dropped from SQLite `Settings`. `--apply-data-limit` still defaults to `true`; pass `--apply-data-limit false` explicitly if you previously disabled `OutlineServerApplyDataLimitOnAssociation`. |
