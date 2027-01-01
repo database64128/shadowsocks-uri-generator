@@ -182,6 +182,7 @@ var rootCommand = new RootCommand("A light-weight command line automation tool f
             TelegramCommands.Create(OpenStoreAsync),
             RegistrationCommands.Create(OpenStoreAsync),
             ProbeCommands.Create(OpenStoreAsync),
+            TagRuleCommands.Create(OpenStoreAsync),
         };
 
 var usernameArgument = new Argument<string>("username")

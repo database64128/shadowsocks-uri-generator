@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace ShadowsocksUriGenerator.Storage;
@@ -55,10 +56,21 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
                 .ToDictionary(g => g.Key, g => g.OrderBy(x => x.ProbeId).Select(x => (x.ProbeId, names[x.ProbeId])).ToArray()))).ToArray();
         }, cancellationToken);
 
+    /// <summary>Opens an existing file read-only for diagnostics, without creating, migrating or changing journal mode.</summary>
+    public static Task<TagRuleExplanation?> ExplainFileAsync(string path, string group, string node, CancellationToken cancellationToken = default)
+    {
+        var connection = new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false };
+        var readOnly = new DbContextOptionsBuilder<StorageContext>().UseSqlite(connection.ToString()).Options;
+        return new TagRuleDatabase(readOnly).ExplainAsync(group, node, cancellationToken);
+    }
+
     /// <summary>Explains decisions in one read snapshot without synchronizing the node.</summary>
     public Task<TagRuleExplanation?> ExplainAsync(string group, string node, CancellationToken cancellationToken = default) =>
         ProbeConnectivityDatabase.ReadSnapshotAsync(options, async db =>
         {
+            int version = await db.Revisions.Select(x => x.SchemaVersion).SingleAsync(cancellationToken);
+            if (version != StorageDatabase.CurrentSchemaVersion)
+                throw new InvalidDataException($"Expected SQLite v{StorageDatabase.CurrentSchemaVersion}, found v{version}. The database was left unchanged.");
             var row = await db.Nodes.AsNoTracking().Include(x => x.Values.Where(v => !v.IsIdentityPsk).OrderBy(v => v.Position))
                 .SingleOrDefaultAsync(x => x.Name == node && db.Groups.Any(g => g.Id == x.GroupId && g.Name == group), cancellationToken);
             if (row is null)
@@ -95,9 +107,9 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         var knownIds = ids.Values.ToHashSet();
         int Resolve(string value)
         {
-            if (ids.TryGetValue(value, out int probeId))
+            if (value.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(3), out int probeId) && knownIds.Contains(probeId))
                 return probeId;
-            if (int.TryParse(value, out probeId) && knownIds.Contains(probeId))
+            if (ids.TryGetValue(value, out probeId) || (int.TryParse(value, out probeId) && knownIds.Contains(probeId)))
                 return probeId;
             throw new ArgumentException($"Probe '{value}' does not exist.");
         }

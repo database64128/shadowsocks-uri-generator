@@ -66,9 +66,9 @@ internal static class ProbeCommands
             if (result.GetValue(namesOnly))
                 Console.Out.WriteNameList(probes.Select(x => x.Name), result.GetValue(onePerLine));
             else
-                WriteTable(["Probe", "Owner", "Down After", "Created (UTC)", "Last Run (UTC)", "Completed (UTC)"], [.. probes.Select(x => new[]
+                WriteTable(["ID", "Probe", "Owner", "Down After", "Created (UTC)", "Last Run (UTC)", "Completed (UTC)"], [.. probes.Select(x => new[]
                 {
-                    x.Name, x.Owner, x.DownConsecutiveFailures.ToString(CultureInfo.InvariantCulture),
+                    x.Id.ToString(CultureInfo.InvariantCulture), x.Name, x.Owner, x.DownConsecutiveFailures.ToString(CultureInfo.InvariantCulture),
                     Format(x.CreatedAt), Format(x.LastRunStartedAt), Format(x.LastRunCompletedAt),
                 })]);
             return 0;

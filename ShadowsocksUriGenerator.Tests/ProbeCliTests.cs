@@ -126,7 +126,7 @@ public sealed class ProbeCliTests
 
     private static string Row(string output, string cell) => output.Split('\n').Single(x => x.Contains($"| {cell} ", StringComparison.Ordinal));
 
-    private static async Task<(int ExitCode, string Output)> RunCliAsync(string directory, string[] arguments)
+    internal static async Task<(int ExitCode, string Output)> RunCliAsync(string directory, string[] arguments)
     {
         string configuration = new DirectoryInfo(AppContext.BaseDirectory).Name;
         string dll = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "ShadowsocksUriGenerator.CLI", configuration, "ss-uri-gen.dll"));
