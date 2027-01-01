@@ -113,6 +113,7 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
         int[] nodeIds = [.. targets.Values.Select(x => x.NodeId)];
         var states = await db.ProbeNodeStates.Where(x => x.ProbeId == probe.Id && EF.Parameter(nodeIds).Contains(x.NodeId))
             .ToDictionaryAsync(x => x.NodeId, cancellationToken);
+        var accepted = new List<int>(reports.Count);
         int discarded = 0;
         foreach (var report in reports)
         {
@@ -138,8 +139,15 @@ public sealed class ProbeRunDatabase(DbContextOptions<StorageContext> options, T
                 db.ProbeNodeStates.Add(state);
             }
             state.Observe(report, run.CompletedAt.Value);
+            accepted.Add(target.NodeId);
         }
-        await ProbeDatabase.SaveAsync(db, cancellationToken);
+        if (accepted.Count == 0)
+            await ProbeDatabase.SaveAsync(db, cancellationToken);
+        else
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishWriteAsync(db, db.Nodes.Where(x => EF.Parameter(accepted).Contains(x.Id)), cancellationToken, probe.Id);
+        }
         await transaction.CommitAsync(cancellationToken);
         return (ProbeRunStatus.Success, discarded);
     }

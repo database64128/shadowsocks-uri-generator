@@ -258,8 +258,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             data,
             resolvedDefaultUser is { PendingUserId: int pendingId, RemoteName: var remoteName } ? (pendingId, remoteName) : null,
             cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, group.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(OutlineAssociationStatus.Success);
     }
@@ -357,8 +357,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
             data,
             resolvedDefaultUser is { PendingUserId: int pendingId, RemoteName: var remoteName } ? (pendingId, remoteName) : null,
             cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, group.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return data.Info;
     }
@@ -389,8 +389,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         if (removeCredentials)
             await db.Memberships.Where(x => x.GroupId == group.Id).ExecuteUpdateAsync(
                 setters => setters.SetProperty(x => x.Method, "").SetProperty(x => x.Password, ""), cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, group.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
     }
@@ -537,8 +537,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
                 }
                 if (applied)
                 {
-                    await BumpRevisionAsync(db, cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
+                    await TagRuleSynchronizer.FinishGroupWriteAsync(db, group.Id, cancellationToken);
                     await transaction.CommitAsync(cancellationToken);
                 }
             }
@@ -632,8 +632,8 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
         }
         if (!applied)
             return;
-        await BumpRevisionAsync(db, CancellationToken.None);
         await db.SaveChangesAsync(CancellationToken.None);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, group.Id, CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
     }
 
@@ -1268,8 +1268,4 @@ public sealed class GroupSyncDatabase(DbContextOptions<StorageContext> options)
     private sealed record MemberSnapshot(int UserId, string UserName, string RemoteUserName, string Method, string Password, long DataLimitInBytes);
 
     private sealed record MembershipCredential(int UserId, string Method, string Password);
-
-    private static Task<int> BumpRevisionAsync(StorageContext db, CancellationToken cancellationToken) =>
-        db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(
-            setters => setters.SetProperty(x => x.Revision, x => x.Revision + 1), cancellationToken);
 }

@@ -107,6 +107,49 @@ public sealed class ProbeApiIntegrationTests
     });
 
     [Test]
+    public Task ConcurrentReportsCommitTagsBeforeReturningAndOwnerUpdatesCannotClearThem() => RunAsync([], async context =>
+    {
+        await context.Store.ExecuteAsync(db => db.Nodes.Where(x => x.Name == "hidden").ExecuteUpdateAsync(s => s.SetProperty(x => x.OwnerUserId, 1)));
+        string token = (await context.ManageAsync(HttpMethod.Post, "/manage/v1/probes", context.Alice,
+            """{"name":"probe","downConsecutiveFailures":1}""")).Json.GetProperty("token").GetString()!;
+        var rules = new TagRuleDatabase(context.Store.Options);
+        await rules.AddAsync("down", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyDown] = ["probe"] });
+        var run = (await context.StartRunAsync(token, "probe")).Json;
+        string path = $"/probe/v1/runs/{run.GetProperty("runId").GetInt64()}/results";
+        var target = run.GetProperty("targets")[0];
+        var entry = new
+        {
+            nodeId = target.GetProperty("nodeId").GetGuid(),
+            endpointVersion = target.GetProperty("endpointVersion").GetInt64(),
+            credentialHash = target.GetProperty("credentialHash").GetString(),
+            tcpOutcome = 1,
+            udpOutcome = 1,
+        };
+        async Task AssertTagAsync()
+        {
+            var listed = await context.ManageAsync(HttpMethod.Get, "/manage/v1/nodes", context.Alice);
+            var tags = listed.Json.EnumerateArray().Single().GetProperty("details").GetProperty("tags");
+            await Assert.That(tags.EnumerateArray().Single().GetString()).IsEqualTo("down");
+        }
+
+        long revision = await context.Store.GetRevisionAsync();
+        async Task SubmitAsync()
+        {
+            var response = await context.SendAsync(HttpMethod.Put, path, token, new { results = new[] { entry } }, null);
+            await Assert.That(response.Status).IsEqualTo(HttpStatusCode.NoContent);
+            await AssertTagAsync();
+        }
+        await Task.WhenAll(SubmitAsync(), SubmitAsync());
+        await SubmitAsync();
+        await Assert.That(await context.Store.GetRevisionAsync()).IsEqualTo(revision + 1);
+        await Assert.That(await context.Store.ReadAsync(db => db.ProbeNodeStates.Select(x => x.ConsecutiveFailures).SingleAsync())).IsEqualTo(1);
+        var update = await context.ManageAsync(HttpMethod.Put, $"/manage/v1/nodes/{entry.nodeId}", context.Alice,
+            """{"host":"secret-host.example","port":8388,"tags":[]}""");
+        await Assert.That(update.Status).IsEqualTo(HttpStatusCode.NoContent);
+        await AssertTagAsync();
+    });
+
+    [Test]
     public Task ProbesReportResultsThatAreVisibleWithoutSecrets() => RunAsync([], async context =>
     {
         string token = (await context.ManageAsync(HttpMethod.Post, "/manage/v1/probes", context.Alice, """{"name":"probe","downConsecutiveFailures":1}""")).Json.GetProperty("token").GetString()!;

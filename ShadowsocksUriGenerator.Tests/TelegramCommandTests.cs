@@ -258,11 +258,14 @@ public class TelegramCommandTests
         {
             Message = new Message { Id = 1, Chat = new Chat { Id = 1, Type = ChatType.Private }, From = new Telegram.Bot.Types.User { Id = 1, FirstName = "Test" }, Text = text },
         });
+        await fixture.AddProbeAsync();
+        await new TagRuleDatabase(store.Options).AddAsync("managed", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["probe"] });
         Add("/node_create alpha one host=example.com port=8388 tcp_fast_open=true");
         Add("/node_update alpha one tags=fast");
         Add("/node_update alpha one tcp_fast_open=false");
         Add("/node_update alpha one tcp_fast_open=invalid");
         Add("/node_update alpha one tcp_fast_open=true");
+        Add("/node_update alpha one tags=");
         updates.Writer.Complete();
         await handler.RunAsync(updates.Reader);
 
@@ -271,6 +274,9 @@ public class TelegramCommandTests
         await Assert.That(responses.Replies[2]).Contains("TFO: false");
         await Assert.That(responses.Replies[3]).Contains("must be true or false");
         await Assert.That(responses.Replies[4]).Contains("TFO: true");
+        await Assert.That(responses.Replies[0]).Contains("managed");
+        await Assert.That(responses.Replies[1]).Contains("managed").And.Contains("fast");
+        await Assert.That((await fixture.Nodes.GetAsync("alpha", "one"))!.Tags.Single()).IsEqualTo("managed");
         var node = (await store.FindNodeAsync("alpha", "one"))!;
         await Assert.That((node.TcpFastOpen, node.EndpointVersion)).IsEqualTo((true, 2L));
     }

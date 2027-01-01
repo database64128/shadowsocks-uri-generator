@@ -582,8 +582,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         db.Memberships.RemoveRange(memberships);
         if (memberships.Length != 0)
         {
-            await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishGroupWriteAsync(db, g.Id, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
         return new(GroupMembershipBatchStatus.Success, missingUsers, notMembers, memberships.Length);
@@ -643,8 +643,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         }
         if (changed)
         {
-            await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishGroupWriteAsync(db, g.Id, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
         return new(GroupCredentialBatchStatus.Success, userResults);
@@ -722,8 +722,8 @@ public sealed class GroupDatabase(DbContextOptions<StorageContext> options)
         }
         if (changed)
         {
-            await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishGroupWriteAsync(db, g.Id, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
         return new(GroupCredentialBatchStatus.Success, userResults);

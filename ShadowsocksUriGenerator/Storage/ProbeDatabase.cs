@@ -215,10 +215,18 @@ public sealed class ProbeDatabase(DbContextOptions<StorageContext> options, Time
             return ProbeMutationStatus.ProbeNotFound;
         if (actor is not null && probe.OwnerUserId != actor.UserId)
             return ProbeMutationStatus.Forbidden;
+        int previousOwner = probe.OwnerUserId;
+        int previousThreshold = probe.DownConsecutiveFailures;
         var status = await mutate(db, probe);
         if (status != ProbeMutationStatus.Success)
             return status;
-        await SaveAsync(db, cancellationToken);
+        if (previousOwner != probe.OwnerUserId || previousThreshold != probe.DownConsecutiveFailures)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishWriteAsync(db, db.Nodes, cancellationToken, probe.Id);
+        }
+        else
+            await SaveAsync(db, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return status;
     }

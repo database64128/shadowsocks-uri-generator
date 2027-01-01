@@ -384,8 +384,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             .Select(x => new { x.Id, x.Name })
             .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
         db.Memberships.RemoveRange(memberships);
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishWriteAsync(db, db.Nodes.Where(x => removedIds.Contains(x.GroupId)), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         if (allGroups)
             return [.. memberships.Select(x => new AdminMembershipMutation(userName, namesById.GetValueOrDefault(x.GroupId) ?? "", AdminMutationStatus.Success, true))];
@@ -431,8 +431,8 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
             membership.Method = method;
             membership.Password = password;
         }
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, groupId.Value, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(userName, groupName, AdminMutationStatus.Success, true);
     }
@@ -449,6 +449,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
         if (userId is null)
             return [new(userName, "*", AdminMutationStatus.UserNotFound, false)];
         var results = new List<AdminMembershipMutation>();
+        var changedGroups = new List<int>();
         if (allGroups)
         {
             var memberships = await db.Memberships.Where(x => x.UserId == userId.Value).ToArrayAsync(cancellationToken);
@@ -468,6 +469,7 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 }
                 membership.Method = "";
                 membership.Password = "";
+                changedGroups.Add(membership.GroupId);
                 results.Add(new(userName, name, AdminMutationStatus.Success, true));
             }
         }
@@ -502,13 +504,14 @@ public sealed class AdminDatabase(DbContextOptions<StorageContext> options)
                 }
                 membership.Method = "";
                 membership.Password = "";
+                changedGroups.Add(membership.GroupId);
                 results.Add(new(userName, groupName, AdminMutationStatus.Success, true));
             }
         }
         if (results.Any(x => x.Changed))
         {
-            await BumpRevisionAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            await TagRuleSynchronizer.FinishWriteAsync(db, db.Nodes.Where(x => changedGroups.Contains(x.GroupId)), cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         return results;

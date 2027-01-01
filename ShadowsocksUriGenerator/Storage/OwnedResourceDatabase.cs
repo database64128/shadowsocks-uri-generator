@@ -352,7 +352,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             membership.Password = CredentialGenerator.GeneratePassword(normalizedMethod);
         }
         await db.SaveChangesAsync(cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, groupId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -436,7 +436,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         membership.Method = normalizedMethod;
         membership.Password = password;
         await db.SaveChangesAsync(cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, groupId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -487,7 +487,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         membership.Method = "";
         membership.Password = "";
         await db.SaveChangesAsync(cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, groupId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -583,7 +583,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             await db.Memberships.Where(x => x.GroupId == groupId && chunk.Contains(x.UserId))
                 .ExecuteDeleteAsync(cancellationToken);
         }
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishGroupWriteAsync(db, groupId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -681,6 +681,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return (OwnedResourceResult.InvalidInput, null);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+            return (OwnedResourceResult.InvalidInput, null);
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return (result, null);
@@ -708,7 +710,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             node.Values.Add(new NodeValueRecord { IsIdentityPsk = true, Position = i, Value = details.IdentityPsks[i] });
         db.Nodes.Add(node);
         await db.SaveChangesAsync(cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return (OwnedResourceResult.Success, nodeId);
     }
@@ -725,11 +727,13 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+            return OwnedResourceResult.InvalidInput;
         var (result, node) = await GetOwnedNodeAsync(db, userId, groupName, nodeName, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
         await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -761,10 +765,10 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             patch.Tags ?? current.Tags,
             patch.IdentityPsks ?? current.IdentityPsks,
             TcpFastOpen: patch.TcpFastOpen ?? current.TcpFastOpen);
-        if (!IsValidDetails(details))
+        if (!IsValidDetails(details) || !await WithinTagLimitAsync(db, details.Tags, cancellationToken))
             return OwnedResourceResult.InvalidInput;
         await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -964,11 +968,13 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+            return OwnedResourceResult.InvalidInput;
         var (result, node) = await GetOwnedNodeAsync(db, userId, nodeId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
         await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -998,7 +1004,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             node!.UpdateEndpoint(node.Host, node.Port, node.Plugin, node.PluginVersion, node.PluginOpts,
                 node.PluginArguments, node.Deactivated, tcpFastOpen.Value, null);
         await db.SaveChangesAsync(cancellationToken);
-        await BumpRevisionAsync(db, cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -1080,10 +1086,18 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
         details.Port is > 0 and <= 65535 &&
         (details.Plugin?.Length ?? 0) <= 512 && (details.PluginVersion?.Length ?? 0) <= 512 &&
         (details.PluginOptions?.Length ?? 0) <= 65536 && (details.PluginArguments?.Length ?? 0) <= 65536 &&
-        IsValidValues(details.Tags) && IsValidValues(details.IdentityPsks);
+        IsValidValues(details.Tags) && IsValidValues(details.IdentityPsks) && details.IdentityPsks.Count <= 64;
 
     private static bool IsValidValues(IReadOnlyList<string>? values) =>
-        values is not null && values.Count <= 64 && values.All(value => value is not null && value.Length <= 512);
+        values is not null && values.All(value => value is not null && value.Length <= 512);
+
+    private static async Task<bool> WithinTagLimitAsync(StorageContext db, IReadOnlyList<string> tags, CancellationToken ct)
+    {
+        if (tags.Count <= 64)
+            return true;
+        var managed = (await db.TagRules.Select(x => x.Tag).Distinct().ToArrayAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return tags.Count(tag => !managed.Contains(tag)) <= 64;
+    }
 
     private static string? EmptyToNull(string value) => value.Length == 0 ? null : value;
 

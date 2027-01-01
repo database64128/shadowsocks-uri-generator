@@ -139,8 +139,8 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
         foreach (string psk in identityPsks)
             node.Values.Add(new NodeValueRecord { IsIdentityPsk = true, Position = position++, Value = psk });
         db.Nodes.Add(node);
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(group, name, NodeMutationStatus.Success);
     }
@@ -208,8 +208,8 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
                 if (existing.Add(tag))
                     node.Values.Add(new NodeValueRecord { Position = position++, Value = tag });
         }
-        await BumpRevisionAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(group, name, NodeMutationStatus.Success);
     }
@@ -289,7 +289,7 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
             .SetProperty(x => x.Deactivated, deactivated), cancellationToken);
         if (updated != 0)
         {
-            await BumpRevisionAsync(db, cancellationToken);
+            await TagRuleSynchronizer.FinishWriteAsync(db, query, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         return new(true, missingNodes);
@@ -308,48 +308,24 @@ public sealed class NodeDatabase(DbContextOptions<StorageContext> options)
     {
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var query = from node in db.Nodes.AsQueryable()
-                    join g in db.Groups.AsNoTracking() on node.GroupId equals g.Id
-                    select new { Node = node, GroupName = g.Name };
+        var query = db.Nodes.AsQueryable();
         if (!allGroups)
-            query = query.Where(x => groups.Contains(x.GroupName));
+            query = query.Where(x => db.Groups.Any(g => g.Id == x.GroupId && groups.Contains(g.Name)));
         if (!allNodes)
-            query = query.Where(x => names.Contains(x.Node.Name));
-        var rows = await query.ToArrayAsync(cancellationToken);
-        foreach (var row in rows)
+            query = query.Where(x => names.Contains(x.Name));
+        var rows = await query.Include(x => x.Values.Where(v => !v.IsIdentityPsk)).ToArrayAsync(cancellationToken);
+        var removed = remove.ToHashSet(StringComparer.Ordinal);
+        foreach (var node in rows)
         {
-            var node = row.Node;
-            var values = await db.NodeValues.Where(x => x.NodeId == node.Id && !x.IsIdentityPsk).ToArrayAsync(cancellationToken);
-            HashSet<string> existingTags;
-            if (clear)
-            {
-                db.NodeValues.RemoveRange(values);
-                existingTags = new HashSet<string>(StringComparer.Ordinal);
-            }
-            else
-            {
-                var removeTagSet = remove.ToHashSet(StringComparer.Ordinal);
-                db.NodeValues.RemoveRange(values.Where(x => removeTagSet.Contains(x.Value)));
-                existingTags = values.Where(x => !removeTagSet.Contains(x.Value))
-                    .Select(x => x.Value)
-                    .ToHashSet(StringComparer.Ordinal);
-            }
-            if (add.Count > 0)
-            {
-                int position = values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
-                foreach (string tag in add.Distinct(StringComparer.Ordinal))
-                {
-                    if (!existingTags.Add(tag))
-                        continue;
-                    db.NodeValues.Add(new NodeValueRecord { NodeId = node.Id, Position = position++, Value = tag });
-                }
-            }
+            int position = node.Values.Select(x => x.Position).DefaultIfEmpty().Max() + 1;
+            node.Values.RemoveAll(x => clear || removed.Contains(x.Value));
+            var existing = node.Values.Select(x => x.Value).ToHashSet(StringComparer.Ordinal);
+            foreach (string tag in add)
+                if (existing.Add(tag))
+                    node.Values.Add(new NodeValueRecord { Position = position++, Value = tag });
         }
-        if (rows.Length != 0)
-        {
-            await BumpRevisionAsync(db, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-        }
+        if (await db.SaveChangesAsync(cancellationToken) != 0)
+            await TagRuleSynchronizer.FinishWriteAsync(db, query, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
