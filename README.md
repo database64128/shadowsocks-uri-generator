@@ -24,6 +24,7 @@ Shadowsocks URI Generator is a management and distribution platform for censorsh
 - Dynamic online config delivery with support for [Open Online Config](https://github.com/Shadowsocks-NET/OpenOnlineConfig), [SIP008](https://shadowsocks.org/en/wiki/SIP008-Online-Configuration-Delivery.html), `shadowsocks-go` client configs, and `sing-box` outbound configs.
 - Run as a service to execute scheduled tasks.
 - Collect node connectivity results from probes in different networks.
+- [Assign node tags automatically](#automatic-node-tags) based on probe status.
 - Easy user interactions via [Telegram bots](https://core.telegram.org/bots).
 
 ## Build
@@ -294,6 +295,8 @@ made after migration are not written back to JSON.
 
 #### Breaking Configuration & CLI Migration Reference
 
+> **SQLite `v17 -> v18`** — Stop all writers and back up `data.db` and any `-wal` and `-shm` files **before** upgrading. Upgrade the server, CLI, scheduled worker and bot together. Older binaries cannot open v18. The upgrade adds empty `TagRules` and `TagRuleConditions` tables and their indexes in one transaction. It preserves tag order, identity PSKs, TFO, probe history, current status and the revision. The rescue CLI creates v18 directly with no rules. The standalone probe has no database to upgrade.
+
 > **SQLite `v16 -> v17`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files. Upgrade the server, CLI and bot together because older binaries cannot open v17. The upgrade adds `Nodes.TcpFastOpen` in place. It enables TFO on nodes tagged `TFO` (case-insensitive) and **deletes those tags** in the same transaction. The migration increments `EndpointVersion` for each node converted from a `TFO` tag, resetting its current connectivity status until a probe reports results for the new configuration. Other tags, identity PSKs and probe history are preserved. The rescue CLI applies the same rule when importing legacy JSON. Replace `tag=TFO` in delivery URLs with `supportsTFO=true`.
 
 > **SQLite `v15 -> v16`** — Stop all processes and back up `data.db` and any `-wal` and `-shm` files before upgrading. Older binaries cannot open a v16 database, so upgrade the server, CLI, and bot together. The upgrade adds four empty tables for connectivity probes and leaves existing data unchanged.
@@ -476,8 +479,11 @@ to `false`, just like `deactivated`.** Details supply `host`, `port`, optional
 `plugin`, `pluginVersion`, `pluginOptions`, `pluginArguments`, `deactivated`,
 `tcpFastOpen`, `tags`, and `identityPsks`. Provide arrays for the last two
 fields. Host, plugin and version are limited to 512 characters each. Options
-and arguments allow 65,536 characters each. Tags and identity PSKs each allow
-up to 64 entries of at most 512 characters each. A group owner can
+and arguments allow 65,536 characters each. Each node allows up to 64 manual
+tags and 64 identity PSKs of at most 512 characters each. Tags managed by
+[automatic rules](#automatic-node-tags) do not count toward the tag limit.
+Sending an empty `tags` array clears manual tags. Matching managed tags
+are restored before the update returns. A group owner can
 create nodes in their group; only the node owner can update or delete a node.
 Groups linked to Outline or an SSMv1 server accept the same node and group
 operations as unlinked groups; group rename/delete is rejected only if it would
@@ -524,6 +530,7 @@ Users can manage their own probes with a management token:
 - `PATCH /manage/v1/probes/{probeId}` changes `name`, `downConsecutiveFailures`, or both.
 - `POST /manage/v1/probes/{probeId}/token/rotate` replaces the token.
 - `DELETE /manage/v1/probes/{probeId}` deletes the probe and its history.
+  It returns 409 if a tag rule references the probe. Only the local administrator can inspect and change those rules.
 - `GET /manage/v1/connectivity?groupId=` returns how each probe currently sees each node.
   It lists every pair of a visible node and a probe, so that nodes not tested yet can be
   told from nodes that cannot be tested.
@@ -570,6 +577,70 @@ Probe tokens and management tokens are not interchangeable. Probes need HTTPS li
 management clients, except when they connect directly over loopback or a Unix domain
 socket. If a reverse proxy runs on the same host, **it must set forwarding headers**;
 see the [reverse proxy guide](docs/reverse-proxy-guide.md#local-probes).
+
+### Automatic node tags
+
+Use `ss-uri-gen tag-rule` (alias `tr`) in the server's data directory. Only
+the local CLI manages rules. **Use probes owned by trusted users** because
+their reports can change which nodes subscribers receive. Let the probes run
+for at least the configured number of consecutive failures before adding rules.
+Adding a rule immediately takes over matching manual tags, ignoring case.
+
+For example, use two local probes and two overseas probes to distinguish
+local reachability, blocking and a general outage.
+
+```console
+$ ss-uri-gen probe list
+$ ss-uri-gen tag-rule add reachable --any-up ChinaTelecom ChinaUnicom
+$ ss-uri-gen tr add blocked --any-up US-LAX US-SFO --all-down ChinaTelecom ChinaUnicom
+$ ss-uri-gen tr add down --all-down US-LAX US-SFO ChinaTelecom ChinaUnicom
+$ ss-uri-gen tr list
+$ ss-uri-gen tr explain MyGroupA MyNode
+```
+
+Each rule names one tag (1–512 characters) and at least one condition.
+`--any-up` and `--any-down` require at least one listed probe in the specified
+state. `--all-up` and `--all-down` require every listed probe in that state.
+Conditions in one rule are combined with AND. Rules for the same tag are
+combined with OR. Use the same spelling for the tag in every rule.
+Probe names are case-sensitive. You can also use the numeric IDs from
+`probe list`. Use `id:5` to select probe 5 if a probe is named `5`.
+
+A probe can evaluate an active node without a plugin when its owner has a
+credential for that group. An `any` condition needs at least one such probe.
+An `all` condition needs **every** listed probe to be able to evaluate the node.
+If any condition fails this check, the whole rule is inapplicable.
+An unprobeable node counts as neither up nor down for that probe.
+
+- If no rule for a tag applies, the node keeps any existing tags of that name, including their spelling.
+- If any applicable rule matches, the node gets one copy of the tag in the rule's spelling. If every applicable rule misses, all variants of that tag are removed.
+- A probeable node with no current observation defaults to up. Changing the endpoint or credential can invalidate the previous observation. A probe that stops reporting keeps its last status indefinitely.
+- Address families affect run targets only. A single-stack probe never receives a domain-name target. Its default up status can therefore prevent an `--all-down` rule from matching that node. Use dual-stack probes for domain names.
+
+Rules are evaluated in the same transaction as an accepted report or a relevant
+configuration change. Automatic tags work with the usual subscription filters.
+Clearing tags through the CLI, management API or Telegram `tags=` immediately
+restores any tags that still match. `tr explain` reads a snapshot without
+writing or upgrading the database. It shows current tags, probeability,
+observation validity, failure counts, latest TCP and UDP results, rule decisions
+and the final action for each tag. A local error or unsupported test can update
+the report time without changing the failure count.
+
+Use the IDs from `tr list` to edit or remove rules. An edit replaces each
+specified condition and keeps the others. Use `--clear-any-up`,
+`--clear-all-up`, `--clear-any-down` or `--clear-all-down` to drop a condition.
+
+```console
+$ ss-uri-gen tr edit 1 --tag local --clear-any-up --all-up ChinaTelecom ChinaUnicom
+$ ss-uri-gen tr remove 1
+$ ss-uri-gen tr remove 2 3 --remove-assigned-tags
+```
+
+Renaming or deleting the last rule for a tag leaves its assignments as manual
+tags. With `--remove-assigned-tags`, deletion clears a retired tag only on
+nodes where at least one of the deleted rules applied. If rules remain for
+that tag, they decide its value. Remove all references before deleting a probe
+or its owner. The CLI lists the blocking rule IDs and tags.
 
 ## Standalone connectivity probe
 
@@ -774,7 +845,8 @@ association and its stored statistics.
 `plugin_arguments`, `deactivated`, `tcp_fast_open=true|false`, `tags` and `ipsks`.
 Node details show the TFO setting. `/node_update` accepts the same fields and
 changes only the fields you supply. An empty value clears a text
-field, and an empty `tags=` or `ipsks=` clears the list. The ownership and conflict
+field, and an empty `tags=` or `ipsks=` clears the list. [Automatic node tags](#automatic-node-tags)
+that still match are restored immediately. The ownership and conflict
 rules above also apply. `/link` and `/unlink` update SQLite atomically.
 The commands are also available in the long-polling bot. When the webhook queue
 is full the server returns 503 so Telegram can retry; webhook delivery is not
