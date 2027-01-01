@@ -22,7 +22,7 @@ Configure NGINX to overwrite the client’s forwarded headers. The server uses o
 
 Set `X-Forwarded-For` to `$remote_addr` to discard any client-supplied address chain. For direct connections this is the client address. Behind Cloudflare, configure [ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) with only Cloudflare’s trusted ranges as shown below so NGINX resolves the client address before forwarding.
 
-When the proxy strips a path prefix, set `X-Forwarded-Prefix` to that public path without a trailing slash. Swagger UI and ReDoc use it to address the API. At the site root, use `proxy_set_header X-Forwarded-Prefix "";` to suppress any client-supplied prefix.
+When the proxy strips a path prefix, set `X-Forwarded-Prefix` to that public path without a trailing slash. Swagger UI and ReDoc use it to address the API. At the site root, use `proxy_set_header X-Forwarded-Prefix "";` to suppress any client-supplied prefix. Leave `PathBase` empty when the proxy strips that prefix; if the server handles the prefix via `PathBase` instead, forward the path unchanged and do not send `X-Forwarded-Prefix` for the same prefix.
 
 ## Local probes
 
@@ -110,6 +110,7 @@ This example uses Cloudflare's [Authenticated Origin Pulls](https://developers.c
 
 ```json
 {
+  "PathBase": "/ad304cf2-98f8-44d3-824d-b8931d5e724c",
   "ClientCertificates": {
     "TrustedCAPath": "origin-pull-ca.pem"
   },
@@ -127,7 +128,7 @@ This example uses Cloudflare's [Authenticated Origin Pulls](https://developers.c
 }
 ```
 
-The other options are [Kestrel's own](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints). `Kestrel:Endpoints` replaces `Urls`, so list every listener there, including one for [local probes](#local-probes).
+`PathBase` is optional (leave it empty to serve at `/`). When set, matching is case-sensitive and applies to every route and listener—including Swagger UI, ReDoc, OpenAPI, the Telegram webhook (`TelegramBotWebhook:RoutePattern`), and [local probes](#local-probes) (append `:/<prefix>` to a Unix socket probe `APIBaseUrl`)—and requests outside the prefix return `404`. The other options are [Kestrel's own](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints). `Kestrel:Endpoints` replaces `Urls`, so list every listener there, including one for [local probes](#local-probes).
 
 > [!WARNING]
 > **Cloudflare's CA certificate is shared by all of its customers.** It proves that a connection comes from Cloudflare, but not that it comes from your zone. Another customer can point their own zone at your server. To rule this out, use zone-level or per-hostname Authenticated Origin Pulls with a client certificate from your own CA, and set `TrustedCAPath` to the root certificate of that CA.
@@ -150,7 +151,7 @@ The other options are [Kestrel's own](https://learn.microsoft.com/aspnet/core/fu
 ### Differences from a local reverse proxy
 
 - The server only sees the connection from the CDN. It cannot tell whether the client used HTTPS to reach the CDN, so enforce HTTPS there.
-- The server does not remove a path prefix. Do not use one in `ApiServerBaseUrl` unless the CDN removes it.
+- To serve the API under a path prefix without a reverse proxy or CDN path rewriting, set `PathBase` in `appsettings.json` to match `ApiServerBaseUrl`. If the CDN strips that prefix before forwarding, leave `PathBase` empty.
 - Logs contain the address of the CDN instead of the client's. `Management:TrustedProxies` accepts only single IP addresses, not the CDN's address ranges.
 
 ### Troubleshooting

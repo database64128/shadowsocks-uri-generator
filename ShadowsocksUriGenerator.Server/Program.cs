@@ -24,6 +24,7 @@ botWebhookSection.Bind(botWebhookOptions);
 bool enableBotWebhook = !string.IsNullOrEmpty(botWebhookOptions.Url);
 
 ManagementCredentials managementCredentials;
+ServerPathBase? serverPathBase;
 WebhookAuthentication? webhookAuthentication;
 ClientCertificateAuthority? clientCertificateAuthority = null;
 StorageDatabase? sqliteStore = null;
@@ -32,6 +33,7 @@ try
     scheduledTasksOptions.Validate();
     builder.AddProbing();
     managementCredentials = new ManagementCredentials(builder.Configuration.GetSection("Management"));
+    serverPathBase = ServerPathBase.Load(builder.Configuration);
     webhookAuthentication = enableBotWebhook ? new WebhookAuthentication(botWebhookOptions.SecretToken) : null;
     if (enableBotWebhook)
         _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
@@ -98,6 +100,7 @@ if (clientCertificateAuthority is not null)
     app.Lifetime.ApplicationStopped.Register(clientCertificateAuthority.Dispose);
 
 managementCredentials.UseTrustedProxyForwarding(app);
+serverPathBase?.Use(app);
 app.MapOpenApi();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("../openapi/v1.json", "Shadowsocks URI Generator API Server v1"));
 app.UseReDoc(options => options.SpecUrl = "../openapi/v1.json");
