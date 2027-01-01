@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using System.Globalization;
 
 namespace ShadowsocksUriGenerator.Storage;
 
@@ -20,7 +21,11 @@ public sealed record TagRuleReference(string Owner, string Probe, int RuleId, st
 public sealed record TagRuleInfo(int Id, string Tag, IReadOnlyDictionary<TagRuleKind, (int Id, string Name)[]> Conditions);
 
 /// <summary>The rules changed, the number of distinct nodes whose tags changed and any tags left unmanaged.</summary>
-public sealed record TagRuleChange(IReadOnlyList<(int Id, string Tag)> Rules, int ChangedNodes, IReadOnlyList<string> RetainedTags);
+public sealed record TagRuleChange(IReadOnlyList<(int Id, string Tag)> Rules, int ChangedNodes, IReadOnlyList<string> RetainedTags)
+{
+    /// <summary>The resolved conditions after adding or editing a rule, including any unchanged conditions.</summary>
+    public IReadOnlyDictionary<TagRuleKind, (int Id, string Name)[]>? Conditions { get; init; }
+}
 
 /// <summary>The result after checking probeability and then evaluating a rule.</summary>
 public enum TagRuleResult
@@ -55,9 +60,12 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         {
             var rules = await TagRuleSynchronizer.LoadRulesAsync(db.TagRules, cancellationToken);
             var names = await db.Probes.Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
-            return rules.Select(rule => new TagRuleInfo(rule.Id, rule.Tag, rule.Conditions.GroupBy(x => x.Kind)
-                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.ProbeId).Select(x => (x.ProbeId, names[x.ProbeId])).ToArray()))).ToArray();
+            return rules.Select(rule => new TagRuleInfo(rule.Id, rule.Tag, DescribeConditions(rule, names))).ToArray();
         }, cancellationToken);
+
+    private static Dictionary<TagRuleKind, (int Id, string Name)[]> DescribeConditions(TagRuleRecord rule, Dictionary<int, string> names) =>
+        rule.Conditions.GroupBy(x => x.Kind)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.ProbeId).Select(x => (x.ProbeId, names[x.ProbeId])).ToArray());
 
     /// <summary>Opens an existing file read-only for diagnostics, without creating, migrating or changing journal mode.</summary>
     public static Task<TagRuleExplanation?> ExplainFileAsync(string path, string group, string node, CancellationToken cancellationToken = default)
@@ -105,16 +113,17 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         if (tags.TryGetValue(tag, out string? existing) && tag != existing)
             throw new ArgumentException($"Tag '{tag}' differs only in case from a managed tag.");
 
-        var probes = await db.Probes.Select(x => new { x.Id, x.Name }).ToArrayAsync(ct);
-        var ids = probes.ToDictionary(x => x.Name, x => x.Id, StringComparer.Ordinal);
-        var knownIds = ids.Values.ToHashSet();
+        var names = await db.Probes.Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        var ids = names.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
         int Resolve(string value)
         {
-            if (value.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(3), out int probeId))
-                return knownIds.Contains(probeId) ? probeId : throw new ArgumentException($"Probe ID {probeId} does not exist.");
-            if (ids.TryGetValue(value, out probeId) || (int.TryParse(value, out probeId) && knownIds.Contains(probeId)))
+            bool explicitId = value.StartsWith("id:", StringComparison.Ordinal);
+            if (!explicitId && ids.TryGetValue(value, out int probeId))
                 return probeId;
-            throw new ArgumentException($"Probe '{value}' does not exist.");
+            var digits = explicitId ? value.AsSpan(3) : value.AsSpan();
+            if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out probeId))
+                throw new ArgumentException($"Probe '{value}' does not exist.");
+            return names.ContainsKey(probeId) ? probeId : throw new ArgumentException($"Probe ID {probeId} does not exist.");
         }
 
         foreach (var (kind, values) in conditions)
@@ -132,14 +141,15 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         rule.Tag = tag;
         if (id is null)
             db.TagRules.Add(rule);
+        var resolved = DescribeConditions(rule, names);
         if (await db.SaveChangesAsync(ct) == 0)
-            return new([(rule.Id, tag)], 0, []);
+            return new([(rule.Id, tag)], 0, []) { Conditions = resolved };
 
         var affected = await TagRuleSynchronizer.LoadRulesAsync(db.TagRules.Where(x => x.Tag == tag || x.Tag == oldTag), ct);
         bool retained = id is not null && oldTag != tag && !affected.Any(x => x.Tag == oldTag);
         int changed = await TagRuleSynchronizer.ApplyAsync(db, db.Nodes, affected, ct);
         await transaction.CommitAsync(ct);
-        return new([(rule.Id, tag)], changed, retained ? [oldTag] : []);
+        return new([(rule.Id, tag)], changed, retained ? [oldTag] : []) { Conditions = resolved };
     }
 
     /// <summary>Removes rules together. Optionally clears retired tags only where the deleted rules applied.</summary>

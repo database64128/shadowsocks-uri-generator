@@ -99,11 +99,12 @@ public sealed class ProbeCliTests
             var rules = new TagRuleDatabase(f.Store.Options);
             await rules.AddAsync("reachable", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["trusted"] });
             long revision = await f.Store.GetRevisionAsync();
-            foreach (string[] command in new string[][] { ["probe", "remove", "trusted"], ["user", "remove", "bob", "alice"] })
+            foreach (string[] command in new string[][] { ["probe", "remove", "trusted"], ["user", "remove", "bob", "alice", "alice"] })
             {
                 var (exit, output) = await RunCliAsync(directory.FullName, command);
                 await Assert.That(exit).IsEqualTo(1);
                 await Assert.That(output).Contains("trusted").And.Contains("rule 1").And.Contains("reachable");
+                await Assert.That(output.Split("rule 1").Length).IsEqualTo(2);
                 await Assert.That(await f.Store.GetRevisionAsync()).IsEqualTo(revision);
                 await Assert.That((await f.Store.FindGroupAsync("alpha"))!.OwnerUserId).IsEqualTo(1);
                 await Assert.That((await f.Store.FindNodeAsync("alpha", "node"))!.OwnerUserId).IsEqualTo(1);

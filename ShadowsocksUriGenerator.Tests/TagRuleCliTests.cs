@@ -40,7 +40,7 @@ public sealed class TagRuleCliTests
             var explained = await RunAsync(0, "tr", "explain", "alpha", "node");
             await Assert.That(explained).Contains("Current tags for alpha/node: reachable").And.Contains("Up, no observation (default Up)")
                 .And.Contains("Unprobeable (probe owner has no group credential)").And.Contains("NotApplicable (unprobeable: outside)")
-                .And.Contains("reachable: Assigned").And.Contains("private: Kept unchanged (not applicable)").And.Contains("down: Removed")
+                .And.Contains("reachable: Would assign").And.Contains("private: Kept unchanged (not applicable)").And.Contains("down: Would remove")
                 .And.Contains("NotMatched").And.Contains("LastObservedAt: never");
             await Assert.That(explained).DoesNotContain(hash).And.DoesNotContain("secret-psk");
             await Assert.That(await fixture.Store.GetRevisionAsync()).IsEqualTo(revision);
@@ -58,6 +58,55 @@ public sealed class TagRuleCliTests
             await fixture.ProbeAsync(hash, ProbeOutcome.Success, ProbeOutcome.Success);
             await Assert.That(await RunAsync(0, "tr", "remove", "1")).Contains("retained as manual tags");
             await Assert.That((await fixture.Nodes.GetAsync("alpha", "node"))!.Tags.SequenceEqual(["reachable", "new"])).IsTrue();
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task AddAndEditReportTheResolvedProbeWhenNamesLookLikeIds()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var fixture = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
+            await fixture.AddProbeAsync(name: "2");
+            await fixture.AddProbeAsync(name: "second");
+            var add = await ProbeCliTests.RunCliAsync(directory.FullName, ["tr", "add", "tag", "--any-up", "2"]);
+            await Assert.That(add.ExitCode).IsEqualTo(0);
+            await Assert.That(add.Output).Contains("2 (#1)").And.DoesNotContain("second (#2)");
+            var edit = await ProbeCliTests.RunCliAsync(directory.FullName, ["tr", "edit", "1", "--any-up", "id:2"]);
+            await Assert.That(edit.ExitCode).IsEqualTo(0);
+            await Assert.That(edit.Output).Contains("second (#2)").And.DoesNotContain("2 (#1)");
+            var unchanged = await ProbeCliTests.RunCliAsync(directory.FullName, ["tr", "edit", "1", "--any-up", "second"]);
+            await Assert.That(unchanged.ExitCode).IsEqualTo(0);
+            await Assert.That(unchanged.Output).Contains("second (#2)").And.Contains("Nodes changed: 0");
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task StaleNeutralObservationDoesNotExplainTheCurrentStatus()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var fixture = await ProbeFixture.CreateAsync(Path.Combine(directory.FullName, "data.db"));
+            await fixture.AddGroupAsync();
+            await fixture.AddNodeAsync();
+            var (_, hash) = await fixture.AddProbeAsync();
+            var rules = new TagRuleDatabase(fixture.Store.Options);
+            await rules.AddAsync("up", new Dictionary<TagRuleKind, string[]> { [TagRuleKind.AnyUp] = ["probe"] });
+            await fixture.ProbeAsync(hash, ProbeOutcome.LocalError, ProbeOutcome.Success);
+            await fixture.SetCredentialAsync("alice", password: "changed");
+            var (exit, output) = await ProbeCliTests.RunCliAsync(directory.FullName, ["tr", "explain", "alpha", "node"]);
+            await Assert.That(exit).IsEqualTo(0);
+            await Assert.That(output).Contains("stale credential").And.Contains("TCP: LocalError").And.DoesNotContain("neutral");
         }
         finally
         {

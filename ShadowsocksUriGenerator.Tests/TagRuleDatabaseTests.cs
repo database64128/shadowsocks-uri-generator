@@ -107,6 +107,21 @@ public sealed class TagRuleDatabaseTests
     }
 
     [Test]
+    [Arguments("id:+1")]
+    [Arguments("id: 1")]
+    [Arguments("id:1 ")]
+    [Arguments("+1")]
+    [Arguments(" 1")]
+    [Arguments("1 ")]
+    public async Task NumericProbeIdsRejectSignsAndWhitespace(string value)
+    {
+        await using var fixture = await ProbeFixture.CreateAsync();
+        await fixture.AddProbeAsync();
+        var rules = new TagRuleDatabase(fixture.Store.Options);
+        await Assert.That(() => rules.AddAsync("tag", new Dictionary<TagRuleKind, string[]> { [AnyUp] = [value] })).Throws<ArgumentException>();
+    }
+
+    [Test]
     public async Task ValidateBeforeChangingRulesOrTags()
     {
         await using var fixture = await ProbeFixture.CreateAsync();

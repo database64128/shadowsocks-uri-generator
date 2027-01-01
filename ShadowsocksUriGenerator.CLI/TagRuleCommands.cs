@@ -108,6 +108,9 @@ internal static class TagRuleCommands
     {
         foreach (var (id, tag) in change.Rules)
             Console.WriteLine($"{action} rule {id}: {tag}");
+        if (change.Conditions is not null)
+            foreach (var (kind, probes) in change.Conditions.OrderBy(x => x.Key))
+                Console.WriteLine($"  {kind}: {string.Join(", ", probes.Select(x => $"{x.Name} (#{x.Id})"))}");
         foreach (string tag in change.RetainedTags)
             Console.WriteLine($"No rules remain for '{tag}'. Existing assignments are retained as manual tags.");
         Console.WriteLine($"Nodes changed: {change.ChangedNodes}");
@@ -141,7 +144,8 @@ internal static class TagRuleCommands
             string observed = probe.LastObservedAt?.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) ?? "never";
             Console.WriteLine($"  LastObservedAt: {observed}, effective ConsecutiveFailures / DownConsecutiveFailures: {probe.ConsecutiveFailures} / {probe.DownConsecutiveFailures}");
             Console.WriteLine($"  TCP: {Format(probe.TcpOutcome, probe.TcpLatencyMs)}, UDP: {Format(probe.UdpOutcome, probe.UdpLatencyMs)}");
-            if (probe.TcpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported || probe.UdpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported)
+            if (probe.Observation == "current" &&
+                (probe.TcpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported || probe.UdpOutcome is ProbeOutcome.LocalError or ProbeOutcome.Unsupported))
                 Console.WriteLine("  The latest report is neutral. Its timestamp does not indicate recovery.");
         }
         foreach (var rule in view.Rules)
@@ -151,7 +155,7 @@ internal static class TagRuleCommands
         }
         foreach (var (tag, assign) in view.Assignments)
         {
-            string action = assign switch { true => "Assigned", false => "Removed", null => "Kept unchanged (not applicable)" };
+            string action = assign switch { true => "Would assign", false => "Would remove", null => "Kept unchanged (not applicable)" };
             Console.WriteLine($"{tag}: {action}");
         }
         return 0;

@@ -606,8 +606,12 @@ Each rule names one tag (1–512 characters) and at least one condition.
 state. `--all-up` and `--all-down` require every listed probe in that state.
 Conditions in one rule are combined with AND. Rules for the same tag are
 combined with OR. Use the same spelling for the tag in every rule.
+To change only the case of a managed tag, remove and recreate its rules or
+rename it through a temporary name.
 Probe names are case-sensitive. You can also use the numeric IDs from
-`probe list`. Use `id:5` to select probe 5 if a probe is named `5`.
+`probe list`. Use `id:5` to select probe 5 if a probe is named `5`. The `id:`
+prefix requires decimal digits with no sign or spaces. Both `add` and `edit`
+show each selected probe by name and ID.
 
 A probe can evaluate an active node without a plugin when its owner has a
 credential for that group. An `any` condition needs at least one such probe.
@@ -623,11 +627,16 @@ An unprobeable node counts as neither up nor down for that probe.
 Rules are evaluated in the same transaction as an accepted report or a relevant
 configuration change. Automatic tags work with the usual subscription filters.
 Clearing tags through the CLI, management API or Telegram `tags=` immediately
-restores any tags that still match. `tr explain` reads a snapshot without
-writing or upgrading the database. It shows current tags, probeability,
-observation validity, failure counts, latest TCP and UDP results, rule decisions
-and the final action for each tag. A local error or unsupported test can update
-the report time without changing the failure count.
+restores any tags that still match.
+
+`tr explain` opens the database read-only and leaves its contents and schema
+unchanged. If no other connection has a [WAL database](https://www.sqlite.org/wal.html)
+open, SQLite may need directory write permission to create temporary `-wal`
+and `-shm` files. The output shows current tags, probeability, observation
+validity, failure counts, latest TCP and UDP results, rule decisions and the action
+for each tag (`Would assign`, `Would remove` or `Kept unchanged (not applicable)`).
+A local error or unsupported test can update the report time without changing
+the failure count.
 
 Use the IDs from `tr list` to edit or remove rules. An edit replaces each
 specified condition and keeps the others. Use `--clear-any-up`,
@@ -642,8 +651,9 @@ $ ss-uri-gen tr remove 2 3 --remove-assigned-tags
 Renaming or deleting the last rule for a tag leaves its assignments as manual
 tags. With `--remove-assigned-tags`, deletion clears a retired tag only on
 nodes where at least one of the deleted rules applied. If rules remain for
-that tag, they decide its value. Remove all references before deleting a probe
-or its owner. The CLI lists the blocking rule IDs and tags.
+that tag, they alone decide its value even with `--remove-assigned-tags`.
+If none of them apply, the node keeps the tag unchanged. Remove all references
+before deleting a probe or its owner. The CLI lists the blocking rule IDs and tags.
 
 ## Standalone connectivity probe
 
