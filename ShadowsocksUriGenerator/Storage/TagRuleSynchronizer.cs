@@ -7,6 +7,9 @@ namespace ShadowsocksUriGenerator.Storage;
 /// <summary>Loads the inputs once per batch. All writes use the caller's SQLite transaction.</summary>
 internal static class TagRuleSynchronizer
 {
+    internal static async Task<HashSet<string>> ManagedTagsAsync(StorageContext db, CancellationToken ct) =>
+        (await db.TagRules.Select(x => x.Tag).Distinct().ToArrayAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     internal static Task<TagRuleRecord[]> LoadRulesAsync(IQueryable<TagRuleRecord> query, CancellationToken ct) =>
         query.AsNoTracking().Include(x => x.Conditions).OrderBy(x => x.Id).ToArrayAsync(ct);
 
@@ -24,7 +27,10 @@ internal static class TagRuleSynchronizer
         if (probeId is int id)
         {
             // Include the other alternatives for each affected tag, even those not referencing this probe.
-            var tags = db.TagRules.Where(x => x.Conditions.Any(c => c.ProbeId == id)).Select(x => x.Tag);
+            var tags = from condition in db.TagRuleConditions
+                       join rule in db.TagRules on condition.RuleId equals rule.Id
+                       where condition.ProbeId == id
+                       select rule.Tag;
             query = query.Where(x => tags.Contains(x.Tag));
         }
         var rules = await LoadRulesAsync(query, ct);
@@ -48,16 +54,25 @@ internal static class TagRuleSynchronizer
         var batch = await LoadAsync(db, nodes, rules, ct);
         var deletes = new JsonArray();
         var writes = new JsonArray();
-        int changed = 0;
+        var changed = new HashSet<int>();
+        var duplicates = new List<NodeValueRecord>();
         foreach (var node in nodes)
         {
             ct.ThrowIfCancellationRequested();
             var actions = batch.Evaluate(node);
+            if (!actions.Values.Any(x => x.HasValue))
+                continue;
             int before = deletes.Count + writes.Count;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in node.Values)
             {
-                if (!actions.TryGetValue(row.Value, out var assign) || assign is null)
+                if (!actions.TryGetValue(row.Value, out var assign))
+                {
+                    if (!seen.Add(row.Value))
+                        duplicates.Add(row);
+                    continue;
+                }
+                if (assign is null)
                     continue;
                 if (!assign.Value || retired?.Contains(row.Value) == true || !seen.Add(row.Value))
                     deletes.Add(new JsonArray(node.Id, row.Position));
@@ -69,7 +84,21 @@ internal static class TagRuleSynchronizer
                 if (assign == true && retired?.Contains(tag) != true && !seen.Contains(tag))
                     writes.Add(new JsonArray(node.Id, position++, tag));
             if (before != deletes.Count + writes.Count)
-                changed++;
+                changed.Add(node.Id);
+        }
+
+        // Keep the first spelling and position of duplicate manual tags. A scoped update can omit
+        // other managed tags, so check their names once before touching any duplicate outside the scope.
+        if (duplicates.Count != 0)
+        {
+            var managed = await ManagedTagsAsync(db, ct);
+            foreach (var row in duplicates)
+            {
+                if (managed.Contains(row.Value) || retired?.Contains(row.Value) == true)
+                    continue;
+                deletes.Add(new JsonArray(row.NodeId, row.Position));
+                changed.Add(row.NodeId);
+            }
         }
 
         // Only changed positions are written. Use a bounded number of commands even for a 10,000-target PUT.
@@ -84,9 +113,9 @@ internal static class TagRuleSynchronizer
                 SELECT value ->> 0, 0, value ->> 1, value ->> 2 FROM json_each({writes.ToJsonString()}) WHERE true
                 ON CONFLICT (NodeId, IsIdentityPsk, Position) DO UPDATE SET Value = excluded.Value
                 """, ct);
-        if (changed != 0 && !revisionAlreadyBumped)
+        if (changed.Count != 0 && !revisionAlreadyBumped)
             await db.Revisions.Where(x => x.Id == 1).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revision, x => x.Revision + 1), ct);
-        return changed;
+        return changed.Count;
     }
 
     internal static async Task<TagRuleExplanation> ExplainAsync(StorageContext db, NodeRecord node, TagRuleRecord[] rules, CancellationToken ct)

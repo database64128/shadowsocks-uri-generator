@@ -252,6 +252,46 @@ public sealed class TagRuleWriteTests
     }
 
     [Test]
+    public async Task UnchangedDecisionsDoNotWriteTagsOrIncrementRevisionAgain()
+    {
+        await using var f = await ProbeFixture.CreateAsync();
+        await f.AddGroupAsync();
+        await f.AddNodeAsync();
+        var (_, hash) = await f.AddProbeAsync();
+        await AddAsync(f, "up", AnyUp, "probe");
+        await f.Store.ExecuteAsync(db => db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER NoInsert BEFORE INSERT ON NodeValues BEGIN SELECT RAISE(ABORT, 'unexpected insert'); END;
+            CREATE TRIGGER NoUpdate BEFORE UPDATE ON NodeValues BEGIN SELECT RAISE(ABORT, 'unexpected update'); END;
+            CREATE TRIGGER NoDelete BEFORE DELETE ON NodeValues BEGIN SELECT RAISE(ABORT, 'unexpected delete'); END;
+            """));
+        long revision = await f.Store.GetRevisionAsync();
+        var added = await AddAsync(f, "up", AllUp, "probe");
+        await Assert.That(added.ChangedNodes).IsEqualTo(0);
+        await Assert.That(await f.Store.GetRevisionAsync()).IsEqualTo(revision);
+        await f.ProbeAsync(hash, ProbeOutcome.Success, ProbeOutcome.Success);
+        await Assert.That(await f.Store.GetRevisionAsync()).IsEqualTo(revision + 2); // Start and complete.
+        await CheckAsync(f, "up");
+    }
+
+    [Test]
+    public async Task DeletingNodesAndGroupsStillCascadesWithoutRemovingRules()
+    {
+        await using var f = await ProbeFixture.CreateAsync();
+        await f.AddGroupAsync();
+        await f.AddNodeAsync();
+        await f.AddNodeAsync("other");
+        var (_, hash) = await f.AddProbeAsync();
+        await AddAsync(f, "up", AnyUp, "probe");
+        await f.ProbeAsync(hash, ProbeOutcome.Success, ProbeOutcome.Success);
+        await f.Nodes.RemoveAsync("alpha", ["node"]);
+        await Assert.That(await f.Store.ReadAsync(db => db.NodeValues.CountAsync())).IsEqualTo(1);
+        await f.Groups.RemoveAsync(["alpha"]);
+        await Assert.That(await f.Store.ReadAsync(async db => await db.NodeValues.CountAsync() + await db.ProbeNodeStates.CountAsync()
+            + await db.ProbeResults.CountAsync())).IsEqualTo(0);
+        await Assert.That(await f.Store.ReadAsync(db => db.TagRuleConditions.CountAsync())).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task TenThousandReportsUseBoundedReadsAndBatchTheTagWrites()
     {
         await using var f = await ProbeFixture.CreateAsync();

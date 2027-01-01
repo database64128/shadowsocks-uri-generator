@@ -64,7 +64,7 @@ public sealed class TagRuleDatabaseTests
         await using var fixture = await ProbeFixture.CreateAsync();
         await fixture.AddGroupAsync();
         await fixture.Nodes.AddAsync("alpha", "node", "192.0.2.1", 80, null, null, null, null, null,
-            ["first", "ÉTÉ", "middle", "été", "last"], ["été", "ÉTÉ"]);
+            ["first", "ÉTÉ", "middle", "été", "FIRST", "last"], ["été", "ÉTÉ"]);
         await fixture.AddProbeAsync();
         var rules = new TagRuleDatabase(fixture.Store.Options);
         var added = await rules.AddAsync("Été", new Dictionary<TagRuleKind, string[]> { [AnyUp] = ["1", "probe"] });
@@ -93,7 +93,7 @@ public sealed class TagRuleDatabaseTests
         await rules.AddAsync("Été", valid);
         foreach (string tag in new[] { "", " ", "a\nb", new string('a', 513), "été" })
             await Assert.That(() => rules.AddAsync(tag, valid)).Throws<ArgumentException>();
-        foreach (string[] invalid in new string[][] { [], ["12345"], ["probe", "missing"] })
+        foreach (string[] invalid in new string[][] { [], ["12345"], ["id:12345"], ["probe", "missing"] })
             await Assert.That(() => rules.EditAsync(1, null, new Dictionary<TagRuleKind, string[]> { [AnyUp] = invalid })).Throws<ArgumentException>();
         await Assert.That(() => rules.AddAsync("new", new Dictionary<TagRuleKind, string[]>())).Throws<ArgumentException>();
         await Assert.That(() => rules.EditAsync(1, "ÉTÉ", valid)).Throws<ArgumentException>();

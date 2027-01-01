@@ -98,8 +98,8 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         if (string.IsNullOrWhiteSpace(tag) || tag.Length > 512 || tag.Any(char.IsControl))
             throw new ArgumentException("A tag must contain 1 to 512 characters, with no control characters.");
         // SQLite NOCASE only folds ASCII. Enforce a single spelling under the same comparer as subscription filters.
-        var tags = await db.TagRules.Select(x => x.Tag).Distinct().ToArrayAsync(ct);
-        if (tags.Any(x => x != tag && StringComparer.OrdinalIgnoreCase.Equals(x, tag)))
+        var tags = await TagRuleSynchronizer.ManagedTagsAsync(db, ct);
+        if (tags.TryGetValue(tag, out string? existing) && tag != existing)
             throw new ArgumentException($"Tag '{tag}' differs only in case from a managed tag.");
 
         var probes = await db.Probes.Select(x => new { x.Id, x.Name }).ToArrayAsync(ct);
@@ -107,8 +107,8 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
         var knownIds = ids.Values.ToHashSet();
         int Resolve(string value)
         {
-            if (value.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(3), out int probeId) && knownIds.Contains(probeId))
-                return probeId;
+            if (value.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(3), out int probeId))
+                return knownIds.Contains(probeId) ? probeId : throw new ArgumentException($"Probe ID {probeId} does not exist.");
             if (ids.TryGetValue(value, out probeId) || (int.TryParse(value, out probeId) && knownIds.Contains(probeId)))
                 return probeId;
             throw new ArgumentException($"Probe '{value}' does not exist.");
@@ -134,7 +134,8 @@ public sealed class TagRuleDatabase(DbContextOptions<StorageContext> options)
 
         var affected = await TagRuleSynchronizer.LoadRulesAsync(db.TagRules.Where(x => x.Tag == tag || x.Tag == oldTag), ct);
         bool retained = id is not null && oldTag != tag && !affected.Any(x => x.Tag == oldTag);
-        int changed = await TagRuleSynchronizer.ApplyAsync(db, db.Nodes, affected, ct);
+        int changed = await TagRuleSynchronizer.ApplyAsync(db, db.Nodes, affected, ct,
+            retained ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { oldTag } : null);
         await transaction.CommitAsync(ct);
         return new([(rule.Id, tag)], changed, retained ? [oldTag] : []);
     }

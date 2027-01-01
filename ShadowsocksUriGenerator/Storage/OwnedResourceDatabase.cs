@@ -681,11 +681,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return (OwnedResourceResult.InvalidInput, null);
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
-            return (OwnedResourceResult.InvalidInput, null);
         var (result, group) = await GetOwnedGroupAsync(db, userId, groupId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return (result, null);
+        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+            return (OwnedResourceResult.InvalidInput, null);
         if (await db.Nodes.AnyAsync(x => x.GroupId == groupId && x.Name == nodeName, cancellationToken))
             return (OwnedResourceResult.Conflict, null);
 
@@ -727,13 +727,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
-            return OwnedResourceResult.InvalidInput;
         var (result, node) = await GetOwnedNodeAsync(db, userId, groupName, nodeName, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
+        if (!await TryApplyNodeDetailsAsync(db, node!, details, cancellationToken))
+            return OwnedResourceResult.InvalidInput;
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -765,10 +763,8 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             patch.Tags ?? current.Tags,
             patch.IdentityPsks ?? current.IdentityPsks,
             TcpFastOpen: patch.TcpFastOpen ?? current.TcpFastOpen);
-        if (!IsValidDetails(details) || !await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+        if (!IsValidDetails(details) || !await TryApplyNodeDetailsAsync(db, node!, details, cancellationToken))
             return OwnedResourceResult.InvalidInput;
-        await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -968,13 +964,11 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             return OwnedResourceResult.InvalidInput;
         await using var db = new StorageContext(options);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
-            return OwnedResourceResult.InvalidInput;
         var (result, node) = await GetOwnedNodeAsync(db, userId, nodeId, cancellationToken);
         if (result != OwnedResourceResult.Success)
             return result;
-        await ApplyNodeDetailsAsync(db, node!, details, cancellationToken);
-        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node!.Id, cancellationToken);
+        if (!await TryApplyNodeDetailsAsync(db, node!, details, cancellationToken))
+            return OwnedResourceResult.InvalidInput;
         await transaction.CommitAsync(cancellationToken);
         return OwnedResourceResult.Success;
     }
@@ -1060,17 +1054,24 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
             : (OwnedResourceResult.Forbidden, null);
     }
 
-    private static async Task ApplyNodeDetailsAsync(
+    private static async Task<bool> TryApplyNodeDetailsAsync(
         StorageContext db,
         NodeRecord node,
         OwnedNodeDetails details,
         CancellationToken cancellationToken)
     {
+        if (!await WithinTagLimitAsync(db, details.Tags, cancellationToken))
+            return false;
         node.UpdateEndpoint(details.Host, details.Port, details.Plugin, details.PluginVersion,
             details.PluginOptions, details.PluginArguments, details.Deactivated, details.TcpFastOpen, details.IdentityPsks);
-        node.Values.RemoveAll(x => !x.IsIdentityPsk);
-        AddTags(node, details.Tags);
+        if (!node.Values.Where(x => !x.IsIdentityPsk).Select(x => x.Value).SequenceEqual(details.Tags))
+        {
+            node.Values.RemoveAll(x => !x.IsIdentityPsk);
+            AddTags(node, details.Tags);
+        }
         await db.SaveChangesAsync(cancellationToken);
+        await TagRuleSynchronizer.FinishNodeWriteAsync(db, node.Id, cancellationToken);
+        return true;
     }
 
     private static void AddTags(NodeRecord node, IReadOnlyList<string> tags)
@@ -1095,7 +1096,7 @@ public sealed class OwnedResourceDatabase(DbContextOptions<StorageContext> optio
     {
         if (tags.Count <= 64)
             return true;
-        var managed = (await db.TagRules.Select(x => x.Tag).Distinct().ToArrayAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var managed = await TagRuleSynchronizer.ManagedTagsAsync(db, ct);
         return tags.Count(tag => !managed.Contains(tag)) <= 64;
     }
 
