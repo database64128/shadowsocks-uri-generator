@@ -68,7 +68,7 @@ when the file does not exist and no legacy JSON files are present beside it.
 
 API documentation is available at `/swagger/` (Swagger UI) and `/api-docs/`
 (ReDoc); the OpenAPI document is at `/openapi/v1.json`. When using a
-reverse-proxy prefix, expose these routes under that prefix too.
+reverse-proxy prefix or `PathBase`, these routes are served under that prefix.
 
 To run scheduled tasks in the server, configure the `ScheduledTasks` section in
 `appsettings.json` (or via `ScheduledTasks__*` environment variables): set
@@ -103,15 +103,29 @@ server content root. The server exits with code `1` if the file is missing or in
 See [Direct TLS behind a CDN](docs/reverse-proxy-guide.md#direct-tls-behind-a-cdn) for
 a Cloudflare example and the limits of this check.
 
-To generate API URLs and tokens, set `ApiServerBaseUrl` (including any reverse-proxy
-secret path prefix, e.g., `https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`).
+To mount the server under a required path prefix directly (for example when
+running behind a CDN without a local reverse proxy), set `PathBase` in
+`appsettings.json` (or via the `PathBase` environment variable) to a path
+starting with `/` (for example `/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`; a single
+trailing `/` is trimmed). It is empty by default, which serves from `/`. The
+server exits with code `1` if `PathBase` is `/` or contains empty segments, `.`
+or `..` segments, whitespace, control characters, `?`, `#`, `\`, or `%`. Prefix
+matching is case-sensitive and applies to every route and listener, including
+Swagger UI, ReDoc, OpenAPI, the Telegram webhook, and local probes (include the
+prefix in `APIBaseUrl`, or append `:/<prefix>` to a Unix socket path); requests
+outside the prefix return `404` and cannot bypass it with `X-Forwarded-Prefix`.
+Do not strip the same prefix in a reverse proxy or CDN when `PathBase` is set.
+
+To generate API URLs and tokens, set `ApiServerBaseUrl` (including any path
+prefix, e.g., `https://example.com/8c1da4d8-8684-4a2c-9abb-57b9d5fa7e52`).
 Any path prefix in `ApiServerBaseUrl` is a **URL-generation setting**, not an access-control rule in the
-server. Configure a reverse proxy to accept that prefix and strip it before
-forwarding requests to the server's root routes, and restrict direct access to the
-server. Delivery URLs grant access to user configurations, so a secret path alone is
-not a substitute for authentication or transport security. Delivery URLs contain a
-secret, not the user ID. Never expose them in proxy access logs, telemetry or error
-reports; configure the reverse proxy and ASP.NET Core logging accordingly. Protect
+server. Either set `PathBase` in `appsettings.json` or configure a reverse proxy
+to accept that prefix and strip it before forwarding requests to the server's
+root routes, and restrict direct access to the server. Delivery URLs grant
+access to user configurations, so a secret path alone is not a substitute for
+authentication or transport security. Delivery URLs contain a secret, not the
+user ID. Never expose them in proxy access logs, telemetry or error reports;
+configure the reverse proxy and ASP.NET Core logging accordingly. Protect
 existing logs and backups because they may already contain delivery credentials.
 
 ```console
