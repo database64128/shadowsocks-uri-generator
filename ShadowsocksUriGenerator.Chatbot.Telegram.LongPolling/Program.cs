@@ -15,7 +15,6 @@ try
     _ = BotService.ValidateBotToken(builder.Configuration[$"{BotConfig.SectionName}:{nameof(BotConfig.BotToken)}"]);
     database = await ApplicationDatabase.OpenConnectionStringAsync(
         builder.Configuration.GetConnectionString(ApplicationDatabase.ConnectionStringName),
-        builder.Environment.ContentRootPath,
         builder.Configuration[ApplicationDatabase.LegacyDatabasePathConfigurationKey]);
 }
 catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or InvalidDataException)

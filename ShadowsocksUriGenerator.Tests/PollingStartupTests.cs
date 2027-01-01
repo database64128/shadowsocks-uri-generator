@@ -237,6 +237,33 @@ public class PollingStartupTests
         }
     }
 
+    [Test]
+    public async Task RelativeDatabasePathResolvesAgainstWorkingDirectoryNotContentRoot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-db-cwd-{Guid.NewGuid():N}");
+        var workDir = Path.Combine(directory, "work");
+        var nestedDir = Path.Combine(workDir, "nested");
+        var contentRootDir = Path.Combine(directory, "content-root");
+        Directory.CreateDirectory(nestedDir);
+        Directory.CreateDirectory(contentRootDir);
+        try
+        {
+            await using (await ServerProcess.StartAsync(
+                workDir,
+                $"--contentRoot={contentRootDir}",
+                "--ConnectionStrings:Storage=Data Source=nested/custom.db"))
+            {
+            }
+
+            await Assert.That(File.Exists(Path.Combine(nestedDir, "custom.db"))).IsTrue();
+            await Assert.That(Directory.GetFiles(contentRootDir, "*.db", SearchOption.AllDirectories).Length).IsEqualTo(0);
+        }
+        finally
+        {
+            TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
     private static async Task<(int ExitCode, string Stderr)> RunHostExpectingExitAsync(
         string workingDirectory,
         string dllPath,
@@ -249,10 +276,8 @@ public class PollingStartupTests
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            // Set ContentRoot to workingDirectory so appsettings.json in workingDirectory is loaded.
         };
         info.ArgumentList.Add(dllPath);
-        info.ArgumentList.Add($"--contentRoot={workingDirectory}");
         foreach (var arg in extraArgs)
             info.ArgumentList.Add(arg);
         if (env is not null)

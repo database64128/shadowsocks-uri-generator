@@ -91,7 +91,7 @@ public class ApplicationDatabaseTests
     }
 
     [Test]
-    public async Task OpenConnectionStringResolvesRelativePathsEnforcesWalAndGuardsLegacyJson()
+    public async Task OpenConnectionStringEnforcesWalAndGuardsLegacyJson()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-connstr-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -99,23 +99,20 @@ public class ApplicationDatabaseTests
         {
             var subDir = Path.Combine(root, "nested");
             Directory.CreateDirectory(subDir);
+            var dbPath = Path.Combine(subDir, "custom.db");
             var legacyFile = Path.Combine(subDir, "Users.json");
             await File.WriteAllTextAsync(legacyFile, "{}");
 
             // Refuses to create a new empty DB when legacy JSON sits in the resolved directory.
-            await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync("Data Source=nested/custom.db", root))
+            await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync($"Data Source={dbPath}"))
                 .Throws<InvalidOperationException>();
-            await Assert.That(File.Exists(Path.Combine(subDir, "custom.db"))).IsFalse();
+            await Assert.That(File.Exists(dbPath)).IsFalse();
             File.Delete(legacyFile);
 
-            using var store = await ApplicationDatabase.OpenConnectionStringAsync("Data Source=nested/custom.db;Default Timeout=45", root);
+            using var store = await ApplicationDatabase.OpenConnectionStringAsync($"Data Source={dbPath};Default Timeout=45");
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
-            await Assert.That(File.Exists(Path.Combine(subDir, "custom.db"))).IsTrue();
+            await Assert.That(File.Exists(dbPath)).IsTrue();
             await Assert.That(await store.FindUserAsync("alice")).IsNotNull();
-
-            // Null or whitespace uses default data.db under contentRoot.
-            using var defaultStore = await ApplicationDatabase.OpenConnectionStringAsync(null, root);
-            await Assert.That(File.Exists(Path.Combine(root, ApplicationDatabase.DefaultFileName))).IsTrue();
         }
         finally
         {
@@ -131,40 +128,39 @@ public class ApplicationDatabaseTests
         Directory.CreateDirectory(root);
         try
         {
+            var modernPath = Path.Combine(root, "modern.db");
+            var missingPath = Path.Combine(root, "missing.db");
+            var explicitPath = Path.Combine(root, "explicit.db");
+
             // Legacy Storage:DatabasePath must be rejected even when ConnectionStrings:Storage is also present.
             var exDefault = await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync(
                 null,
-                root,
                 legacyDatabasePath: "legacy/data.db")).Throws<InvalidOperationException>();
             await Assert.That(exDefault!.Message).Contains("Storage:DatabasePath");
             await Assert.That(exDefault.Message).Contains("ConnectionStrings:Storage");
 
             var exBoth = await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync(
-                "Data Source=modern.db",
-                root,
+                $"Data Source={modernPath}",
                 legacyDatabasePath: "legacy/data.db")).Throws<InvalidOperationException>();
             await Assert.That(exBoth!.Message).Contains("Storage:DatabasePath");
             await Assert.That(Directory.GetFiles(root, "*", SearchOption.AllDirectories).Length).IsEqualTo(0);
 
             // Explicit Mode=ReadWrite refuses to create a missing database file.
             var exMissingRw = await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync(
-                "Data Source=missing.db;Mode=ReadWrite",
-                root)).Throws<InvalidOperationException>();
+                $"Data Source={missingPath};Mode=ReadWrite")).Throws<InvalidOperationException>();
             await Assert.That(exMissingRw!.Message).Contains("Mode=ReadWrite");
-            await Assert.That(File.Exists(Path.Combine(root, "missing.db"))).IsFalse();
+            await Assert.That(File.Exists(missingPath)).IsFalse();
 
             // Explicit Mode=ReadWriteCreate creates the database; subsequent Mode=ReadWrite opens it cleanly.
             using (var created = await ApplicationDatabase.OpenConnectionStringAsync(
-                "Data Source=explicit.db;Mode=ReadWriteCreate",
-                root))
+                $"Data Source={explicitPath};Mode=ReadWriteCreate"))
             {
                 await new AdminDatabase(created.Options).AddUsersAsync(["alice"]);
             }
             SqliteConnection.ClearAllPools();
 
             using (var reopened = await ApplicationDatabase.OpenConnectionStringAsync(
-                "Data Source=explicit.db;Mode=ReadWrite",
-                root))
+                $"Data Source={explicitPath};Mode=ReadWrite"))
             {
                 await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
             }
@@ -188,18 +184,8 @@ public class ApplicationDatabaseTests
     [Arguments("not a valid connection string")]
     public async Task OpenConnectionStringRejectsUnsupportedOrInvalidConnectionStrings(string invalidConnectionString)
     {
-        var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-bad-cs-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(root);
-        try
-        {
-            await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync(invalidConnectionString, root))
-                .Throws<InvalidOperationException>();
-            await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(0);
-        }
-        finally
-        {
-            TestDirectory.Delete(root, recursive: true);
-        }
+        await Assert.That(() => ApplicationDatabase.OpenConnectionStringAsync(invalidConnectionString))
+            .Throws<InvalidOperationException>();
     }
 
     [Test]
