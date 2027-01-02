@@ -7,6 +7,7 @@ using ShadowsocksUriGenerator.Storage;
 using ShadowsocksUriGenerator.Utils;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
+using System.Text.Json.Serialization;
 
 using var consoleEncodingScope = ConsoleHelper.ConfigureUtf8OutputEncoding();
 var builder = WebApplication.CreateBuilder(args);
@@ -58,6 +59,9 @@ builder.Services.Configure<JsonOptions>(options =>
 {
     options.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
     options.SerializerOptions.IgnoreReadOnlyProperties = true;
+    // Web defaults allow reading numbers from JSON strings, which makes OpenAPI emit
+    // ["integer", "string"] with a regex pattern and breaks Swagger UI validation on required numeric parameters.
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
     // Generated metadata must precede ASP.NET Core's reflection fallback. These options replace the contexts' own,
     // so the online config models declare their naming policy and ignore condition themselves.
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, OnlineConfigSnakeCaseJsonSerializerContext.Default);

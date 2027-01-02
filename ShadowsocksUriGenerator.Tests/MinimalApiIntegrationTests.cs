@@ -131,24 +131,39 @@ public class MinimalApiIntegrationTests
                     var syncOp = swagger.RootElement.GetProperty("paths").GetProperty(syncRoute).GetProperty("post");
                     await Assert.That(syncOp.GetProperty("description").GetString()).Contains("\"groups\"");
                 }
-                foreach (var path in swagger.RootElement.GetProperty("paths").EnumerateObject()
-                             .Where(path => path.Name.StartsWith("/manage/v1", StringComparison.Ordinal)))
+                foreach (var path in swagger.RootElement.GetProperty("paths").EnumerateObject())
                 {
+                    bool isManagement = path.Name.StartsWith("/manage/v1", StringComparison.Ordinal);
                     foreach (var operation in path.Value.EnumerateObject()
                                  .Where(operation => operation.Name is "get" or "post" or "put" or "patch" or "delete"))
                     {
-                        await Assert.That(operation.Value.GetProperty("summary").GetString()).IsNotNullOrEmpty();
-                        await Assert.That(operation.Value.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                        if (isManagement)
+                        {
+                            await Assert.That(operation.Value.GetProperty("summary").GetString()).IsNotNullOrEmpty();
+                            await Assert.That(operation.Value.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                        }
                         if (!operation.Value.TryGetProperty("parameters", out var documentedParameters))
                             continue;
                         foreach (var parameter in documentedParameters.EnumerateArray())
                         {
-                            await Assert.That(parameter.GetProperty("name").GetString()).IsNotNullOrEmpty();
-                            await Assert.That(parameter.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                            string name = parameter.GetProperty("name").GetString()!;
+                            await Assert.That(name).IsNotNullOrEmpty();
+                            if (isManagement)
+                                await Assert.That(parameter.GetProperty("description").GetString()).IsNotNullOrEmpty();
+                            // Swagger UI's parameter validator only accepts a single string schema type;
+                            // union types such as ["integer", "string"] break required parameters like groupId, probeId, and runId.
+                            var schema = parameter.GetProperty("schema");
+                            await Assert.That(schema.GetProperty("type").ValueKind).IsEqualTo(JsonValueKind.String);
+                            if (name is "groupId" or "probeId" or "runId" or "beforeRunId" or "limit")
+                            {
+                                await Assert.That(schema.GetProperty("type").GetString()).IsEqualTo("integer");
+                                await Assert.That(schema.TryGetProperty("pattern", out _)).IsFalse();
+                            }
                         }
                     }
                 }
                 var schemas = swagger.RootElement.GetProperty("components").GetProperty("schemas");
+                await AssertNoNumericStringSchemasAsync(schemas);
                 var sipProperties = schemas.GetProperty("SIP008Config").GetProperty("properties");
                 await Assert.That(sipProperties.TryGetProperty("bytes_used", out _)).IsTrue();
                 await Assert.That(sipProperties.TryGetProperty("bytesUsed", out _)).IsFalse();
@@ -415,6 +430,37 @@ public class MinimalApiIntegrationTests
         finally
         {
             TestDirectory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task AssertNoNumericStringSchemasAsync(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (element.TryGetProperty("type", out var type))
+                {
+                    if (type.ValueKind == JsonValueKind.Array)
+                    {
+                        var types = type.EnumerateArray().Select(x => x.GetString()).ToArray();
+                        if (types.Contains("integer", StringComparer.Ordinal) || types.Contains("number", StringComparer.Ordinal))
+                        {
+                            await Assert.That(types.Contains("string", StringComparer.Ordinal)).IsFalse();
+                            await Assert.That(element.TryGetProperty("pattern", out _)).IsFalse();
+                        }
+                    }
+                    else if (type.ValueKind == JsonValueKind.String && type.GetString() is "integer" or "number")
+                    {
+                        await Assert.That(element.TryGetProperty("pattern", out _)).IsFalse();
+                    }
+                }
+                foreach (var property in element.EnumerateObject())
+                    await AssertNoNumericStringSchemasAsync(property.Value);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    await AssertNoNumericStringSchemasAsync(item);
+                break;
         }
     }
 
