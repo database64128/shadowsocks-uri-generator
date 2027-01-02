@@ -16,7 +16,7 @@ public class DeliveryIntegrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
@@ -127,7 +127,7 @@ public class DeliveryIntegrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });

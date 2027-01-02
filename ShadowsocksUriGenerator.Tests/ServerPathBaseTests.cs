@@ -93,7 +93,7 @@ public sealed class ServerPathBaseTests
         string logs;
         try
         {
-            using (var store = await ApplicationDatabase.OpenAsync(directory.FullName))
+            using (var store = await TestDatabase.OpenAsync(directory.FullName))
             {
                 await store.WriteAsync(db =>
                 {

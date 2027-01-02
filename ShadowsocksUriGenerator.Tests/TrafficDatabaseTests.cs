@@ -11,7 +11,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(async db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -56,7 +56,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -93,7 +93,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -171,7 +171,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var groups = await new GroupDatabase(store.Options).AddAsync(["Alpha", "alpha"], null, false, null, null);
             await Assert.That(groups.All(x => x.Added)).IsTrue();
             var users = await new AdminDatabase(store.Options).AddUsersAsync(["Alice", "alice"]);
@@ -192,7 +192,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -217,7 +217,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -258,7 +258,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });
@@ -343,7 +343,7 @@ public class TrafficDatabaseTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Id = 1, Name = "alice", DeliverySecret = "alice" });

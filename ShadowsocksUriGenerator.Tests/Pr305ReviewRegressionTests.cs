@@ -576,7 +576,7 @@ public class Pr305ReviewRegressionTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await RunCli(directory, "user", "add", "alice")).ExitCode).IsEqualTo(0);
             await Assert.That((await RunCli(directory, "group", "add", "alpha")).ExitCode).IsEqualTo(0);
             await Assert.That((await RunCli(directory, "node", "add", "alpha", "n1", "example.com", "8388", "--tags", "old")).ExitCode).IsEqualTo(0);
@@ -667,7 +667,7 @@ public class Pr305ReviewRegressionTests
             var ok = await RunRescue(directory, "migrate-json", "--source-dir", srcGood, "--database", dbGood);
             await Assert.That(ok.ExitCode).IsEqualTo(0);
 
-            var store = await ApplicationDatabase.OpenAsync(dbGood, directory);
+            var store = await ApplicationDatabase.OpenAsync(dbGood);
             var alpha = await store.FindGroupAsync("alpha");
             await Assert.That(alpha!.SsmServerMethod).IsEqualTo(ShadowsocksMethods.DefaultSsmv1ServerMethod);
             await Assert.That(alpha.OutlineApiUrl).IsEqualTo("https://outline.example.com:8443/a%23b");

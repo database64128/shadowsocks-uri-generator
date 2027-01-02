@@ -20,12 +20,18 @@ public static class ApplicationDatabase
 
     private static readonly string[] s_legacyFiles = ["Users.json", "Nodes.json", "Settings.json", "TelegramBotConfig.json"];
 
-    /// <summary>Opens the default database in the specified data directory.</summary>
-    public static Task<StorageDatabase> OpenAsync(string directory, CancellationToken cancellationToken = default)
+    /// <summary>Opens the application database at the specified file path (default: <see cref="DefaultFileName"/>).</summary>
+    public static Task<StorageDatabase> OpenAsync(string databasePath = DefaultFileName, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        string root = Path.GetFullPath(directory);
-        return OpenAsync(Path.Combine(root, DefaultFileName), root, cancellationToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        string path = Path.GetFullPath(databasePath);
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadWrite,
+            ForeignKeys = true,
+        }.ToString();
+        return OpenCoreAsync(path, connectionString, allowCreate: true, cancellationToken);
     }
 
     /// <summary>
@@ -80,38 +86,18 @@ public static class ApplicationDatabase
         }
 
         bool allowCreate = openMode == SqliteOpenMode.ReadWriteCreate;
-        string dataDirectory = Path.GetDirectoryName(path) ?? Environment.CurrentDirectory;
         builder.DataSource = path;
         builder.Mode = SqliteOpenMode.ReadWrite;
         builder.ForeignKeys = true;
-        return OpenCoreAsync(path, dataDirectory, builder.ToString(), allowCreate, cancellationToken);
-    }
-
-    /// <summary>Opens a database at an explicit path while checking legacy JSON in the data directory.</summary>
-    public static Task<StorageDatabase> OpenAsync(string databasePath, string dataDirectory, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
-        string path = Path.GetFullPath(databasePath);
-        string root = Path.GetFullPath(dataDirectory);
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWrite,
-            ForeignKeys = true,
-        }.ToString();
-        return OpenCoreAsync(path, root, connectionString, allowCreate: true, cancellationToken);
+        return OpenCoreAsync(path, builder.ToString(), allowCreate, cancellationToken);
     }
 
     private static async Task<StorageDatabase> OpenCoreAsync(
         string path,
-        string root,
         string connectionString,
         bool allowCreate,
         CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(root))
-            throw new DirectoryNotFoundException($"Data directory does not exist: {root}");
         var databaseDirectory = Path.GetDirectoryName(path);
         if (databaseDirectory is null || !Directory.Exists(databaseDirectory))
             throw new DirectoryNotFoundException($"Database directory does not exist: {databaseDirectory}");
@@ -121,19 +107,17 @@ public static class ApplicationDatabase
             if (!allowCreate)
                 throw new InvalidOperationException($"Database file does not exist at '{path}' and ConnectionStrings:{ConnectionStringName} specifies Mode=ReadWrite (automatic database creation is disabled).");
 
-            var legacy = s_legacyFiles.Where(name => File.Exists(Path.Combine(root, name))).ToArray();
+            var legacy = s_legacyFiles.Where(name => File.Exists(Path.Combine(databaseDirectory, name))).ToArray();
             if (legacy.Length != 0)
-                throw new InvalidOperationException($"Legacy data files found in {root}: {string.Join(", ", legacy)}. Run the rescue migrate-json command before starting the application.");
-            else
+                throw new InvalidOperationException($"Legacy data files found in {databaseDirectory}: {string.Join(", ", legacy)}. Run the rescue migrate-json command before starting the application.");
+
+            try
             {
-                try
-                {
-                    await NewDatabase.CreateAsync(path, static (_, _) => Task.CompletedTask, cancellationToken);
-                }
-                catch (IOException) when (File.Exists(path))
-                {
-                    // Another process may have completed initialization first.
-                }
+                await NewDatabase.CreateAsync(path, static (_, _) => Task.CompletedTask, cancellationToken);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another process may have completed initialization first.
             }
         }
         var store = new StorageDatabase(new DbContextOptionsBuilder<StorageContext>().UseSqlite(connectionString).Options);

@@ -15,9 +15,10 @@ public class ApplicationDatabaseTests
             foreach (var name in new[] { "Users.json", "Nodes.json", "Settings.json", "TelegramBotConfig.json" })
             {
                 var path = Path.Combine(root, name);
+                var databasePath = Path.Combine(root, ApplicationDatabase.DefaultFileName);
                 await File.WriteAllTextAsync(path, "{}");
-                await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();
-                await Assert.That(File.Exists(Path.Combine(root, ApplicationDatabase.DefaultFileName))).IsFalse();
+                await Assert.That(() => ApplicationDatabase.OpenAsync(databasePath)).Throws<InvalidOperationException>();
+                await Assert.That(File.Exists(databasePath)).IsFalse();
                 await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("{}");
                 File.Delete(path);
             }
@@ -35,10 +36,11 @@ public class ApplicationDatabaseTests
         Directory.CreateDirectory(root);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(root);
+            var databasePath = Path.Combine(root, ApplicationDatabase.DefaultFileName);
+            var store = await ApplicationDatabase.OpenAsync(databasePath);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             await File.WriteAllTextAsync(Path.Combine(root, "Users.json"), "legacy backup");
-            var reopened = await ApplicationDatabase.OpenAsync(root);
+            var reopened = await ApplicationDatabase.OpenAsync(databasePath);
             await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
             await Assert.That(await reopened.GetRevisionAsync()).IsEqualTo(1);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Users.json"))).IsEqualTo("legacy backup");
@@ -58,7 +60,7 @@ public class ApplicationDatabaseTests
         {
             var database = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await File.WriteAllTextAsync(database, "not a database");
-            await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<SqliteException>();
+            await Assert.That(() => ApplicationDatabase.OpenAsync(database)).Throws<SqliteException>();
             await Assert.That(await File.ReadAllTextAsync(database)).IsEqualTo("not a database");
         }
         finally
@@ -68,7 +70,7 @@ public class ApplicationDatabaseTests
     }
 
     [Test]
-    public async Task OpensConfiguredDatabasePathBesideLegacyDataDirectory()
+    public async Task OpensExplicitDatabasePath()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-path-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -78,7 +80,7 @@ public class ApplicationDatabaseTests
             Directory.CreateDirectory(databaseDirectory);
             var path = Path.Combine(databaseDirectory, "custom.db");
 
-            var store = await ApplicationDatabase.OpenAsync(path, root);
+            var store = await ApplicationDatabase.OpenAsync(path);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
 
             await Assert.That(File.Exists(path)).IsTrue();
@@ -209,7 +211,7 @@ public class ApplicationDatabaseTests
                 command.CommandText = "PRAGMA journal_mode=DELETE";
                 await Assert.That((string)(await command.ExecuteScalarAsync())!).IsEqualTo("delete");
             }
-            var reopened = await ApplicationDatabase.OpenAsync(root);
+            var reopened = await ApplicationDatabase.OpenAsync(path);
             await Assert.That(await reopened.FindUserAsync("imported")).IsNotNull();
             await using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
             await verify.OpenAsync();
@@ -236,7 +238,7 @@ public class ApplicationDatabaseTests
                 throw new InvalidDataException("invalid import"))).Throws<InvalidDataException>();
             await Assert.That(File.Exists(database)).IsFalse();
             await Assert.That(Directory.GetFiles(root).Length).IsEqualTo(1);
-            await Assert.That(() => ApplicationDatabase.OpenAsync(root)).Throws<InvalidOperationException>();
+            await Assert.That(() => ApplicationDatabase.OpenAsync(database)).Throws<InvalidOperationException>();
         }
         finally
         {
@@ -251,7 +253,7 @@ public class ApplicationDatabaseTests
         Directory.CreateDirectory(root);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(root);
+            var store = await TestDatabase.OpenAsync(root);
             var admin = new AdminDatabase(store.Options);
             await admin.AddUsersAsync(["alice", "bob"]);
             var alice = await store.FindUserAsync("alice");
@@ -305,7 +307,7 @@ public class ApplicationDatabaseTests
         Directory.CreateDirectory(root);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(root);
+            var store = await TestDatabase.OpenAsync(root);
             var admin = new AdminDatabase(store.Options);
             await admin.AddUsersAsync(["alice", "bob"]);
             var alice = await store.FindUserAsync("alice");

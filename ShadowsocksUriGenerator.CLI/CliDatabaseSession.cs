@@ -7,7 +7,7 @@ internal sealed class CliDatabaseSession : IDisposable
     private StorageDatabase? _store;
 
     public async Task<StorageDatabase> OpenAsync(CancellationToken cancellationToken = default) =>
-        _store ??= await ApplicationDatabase.OpenAsync(Environment.CurrentDirectory, cancellationToken);
+        _store ??= await ApplicationDatabase.OpenAsync(cancellationToken: cancellationToken);
 
     public void Dispose()
     {

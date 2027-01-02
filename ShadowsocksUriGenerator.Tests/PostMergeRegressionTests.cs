@@ -244,7 +244,7 @@ public class PostMergeRegressionTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             var groupDb = new GroupDatabase(store.Options);
             await groupDb.AddAsync(["alpha"], null, false, null, null);
@@ -552,7 +552,7 @@ public class PostMergeRegressionTests
             // Changing only --ssmv1-server-method on an SSMv1-configured group must succeed and preserve exemption.
             var methodOnly = await RunCli(directory, "group", "edit", "ssm", "--ssmv1-server-method", "2022-blake3-aes-256-gcm");
             await Assert.That(methodOnly.ExitCode).IsEqualTo(0);
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var ssmGroup = await store.FindGroupAsync("ssm");
             await Assert.That(ssmGroup!.SsmServerMethod).IsEqualTo("2022-blake3-aes-256-gcm");
             await Assert.That(ssmGroup.SsmEndpointExempt).IsTrue();

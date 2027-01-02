@@ -48,7 +48,7 @@ public class ReviewRegressionTests
                 "/ssm/stats?clear=true" => """{"downlinkPackets":10,"downlinkBytes":1000,"uplinkPackets":5,"uplinkBytes":500,"tcpSessions":1,"udpSessions":0,"users":[{"username":"alice","downlinkPackets":4,"downlinkBytes":400,"uplinkPackets":1,"uplinkBytes":100,"tcpSessions":1,"udpSessions":0},{"username":"bob","downlinkPackets":3,"downlinkBytes":300,"uplinkPackets":2,"uplinkBytes":200,"tcpSessions":0,"udpSessions":0},{"username":"deleted-user","downlinkPackets":3,"downlinkBytes":300,"uplinkPackets":2,"uplinkBytes":200,"tcpSessions":0,"udpSessions":0}]}""",
                 _ => "{}",
             });
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.AddRange(
@@ -89,7 +89,7 @@ public class ReviewRegressionTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             SqliteConnection.ClearAllPools();
 
@@ -101,7 +101,7 @@ public class ReviewRegressionTests
             await Assert.That(invalidExitCode).IsNotEqualTo(0);
             await Assert.That(invalidOutput).Contains("per-group");
 
-            var reopened = await ApplicationDatabase.OpenAsync(directory);
+            var reopened = await TestDatabase.OpenAsync(directory);
             var alice = await new AdminDatabase(reopened.Options).GetUserAsync("alice");
             await Assert.That(alice!.PerGroupDataLimitInBytes).IsEqualTo(10L * 1024L * 1024L * 1024L);
         }
@@ -130,7 +130,7 @@ public class ReviewRegressionTests
             var (exitCode, output) = await RunDotnetToolAsync(rescueAssembly, directory, "migrate-json", "--source-dir", directory, "--database", dbPath);
 
             await Assert.That(exitCode).IsEqualTo(0).Because(output);
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var alice = await store.FindUserAsync("alice");
             var membership = await store.ReadAsync(db => db.Memberships.AsNoTracking().SingleAsync());
             await Assert.That(membership.UserId).IsEqualTo(alice!.Id);
@@ -384,7 +384,7 @@ public class ReviewRegressionTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var nodeId = Guid.Parse("00112233-4455-4677-8899-aabbccddeeff");
             await store.WriteAsync(db =>
             {

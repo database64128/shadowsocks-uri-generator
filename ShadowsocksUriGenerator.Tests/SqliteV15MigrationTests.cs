@@ -201,7 +201,7 @@ public sealed class SqliteV15MigrationTests
             })));
             await Assert.That(snapshots[0].Distinct().Count()).IsEqualTo(6);
             await Assert.That(snapshots.All(x => x.SequenceEqual(snapshots[0]))).IsTrue();
-            using var reopened = await ApplicationDatabase.OpenAsync(directory.FullName);
+            using var reopened = await TestDatabase.OpenAsync(directory.FullName);
             await Assert.That(await reopened.ReadAsync(db => db.NodeValues.CountAsync())).IsEqualTo(5);
             await Assert.That(await reopened.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
         }

@@ -14,7 +14,7 @@ public sealed class ProbeMaintenanceServiceTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory.FullName);
+            using var store = await TestDatabase.OpenAsync(directory.FullName);
             await AddRunsAsync(store, DateTimeOffset.UtcNow);
             await using var server = await ServerProcess.StartAsync(directory.FullName, "--ScheduledTasks:Enabled=false", "--Probing:RetentionDays=7");
             await WaitForRunsAsync(store, 2);
@@ -32,7 +32,7 @@ public sealed class ProbeMaintenanceServiceTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory.FullName);
+            using var store = await TestDatabase.OpenAsync(directory.FullName);
             var clock = new FastClock();
             await AddRunsAsync(store, clock.GetUtcNow());
             string connectionString = $"Data Source={Path.Combine(directory.FullName, ApplicationDatabase.DefaultFileName)};Foreign Keys=True;Default Timeout=1";

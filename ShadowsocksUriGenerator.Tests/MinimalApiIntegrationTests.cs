@@ -17,7 +17,7 @@ public class MinimalApiIntegrationTests
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ss-uri-gen-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
-        var store = await ApplicationDatabase.OpenAsync(directory);
+        var store = await TestDatabase.OpenAsync(directory);
         await store.WriteAsync(db =>
         {
             db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "alice-id" });
@@ -312,7 +312,7 @@ public class MinimalApiIntegrationTests
         var directory = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.Add(new UserRecord { Name = "alice", Id = 1, DeliverySecret = "delivery-secret" });

@@ -128,7 +128,7 @@ public class ScheduledTaskTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var monitor = new StaticOptionsMonitor<ScheduledTasksOptions>(new ScheduledTasksOptions
             {
                 Enabled = true,
