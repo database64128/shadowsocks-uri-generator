@@ -413,7 +413,7 @@ public sealed class ImmutableRemoteUserNameTests
         Directory.CreateDirectory(directory);
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             var admin = new AdminDatabase(store.Options);
             var groups = new GroupDatabase(store.Options);
             var owned = new OwnedResourceDatabase(store.Options);

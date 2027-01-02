@@ -17,7 +17,7 @@ public class ManagementTokenStorageTests
         public async Task InitializeAsync()
         {
             Directory.CreateDirectory(DirectoryPath);
-            Store = await ApplicationDatabase.OpenAsync(DirectoryPath);
+            Store = await TestDatabase.OpenAsync(DirectoryPath);
         }
 
         public async ValueTask DisposeAsync()
@@ -52,7 +52,7 @@ public class ManagementTokenStorageTests
         await Assert.That(await tokens.CreateAsync("alice", "one", HashA)).IsEqualTo(ManagementTokenStatus.Success);
         await Assert.That(await tokens.CreateAsync("alice", "one", HashB)).IsEqualTo(ManagementTokenStatus.DuplicateName);
         await Assert.That(await tokens.CreateAsync("bob", "two", HashA)).IsEqualTo(ManagementTokenStatus.DuplicateHash);
-        var reopened = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
+        var reopened = await TestDatabase.OpenAsync(db.DirectoryPath);
         var persisted = new ManagementTokenStore(reopened.Options);
         var owned = new OwnedResourceDatabase(reopened.Options);
         await Assert.That((await persisted.ListAsync("alice")).Value!).IsEquivalentTo(["one"]);
@@ -80,7 +80,7 @@ public class ManagementTokenStorageTests
         await using var db = new Database();
         await db.InitializeAsync();
         await SeedAsync(db.Store);
-        var upgraded = await ApplicationDatabase.OpenAsync(db.DirectoryPath);
+        var upgraded = await TestDatabase.OpenAsync(db.DirectoryPath);
         await Assert.That(await upgraded.FindUserAsync("alice")).IsNotNull();
         await Assert.That(await upgraded.ReadAsync(db => db.BotAssociations.AsNoTracking().SingleAsync(x => x.TelegramUserId == 42))).IsNotNull();
         var tokens = new ManagementTokenStore(upgraded.Options);

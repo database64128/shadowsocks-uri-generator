@@ -23,7 +23,7 @@ public class OwnedApiIntegrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Users.AddRange(

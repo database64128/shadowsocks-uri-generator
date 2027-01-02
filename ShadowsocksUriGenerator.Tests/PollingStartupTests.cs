@@ -64,7 +64,7 @@ public class PollingStartupTests
         try
         {
             // Seed a v12 SQLite database so any premature database open would upgrade it to v13.
-            using (var initial = await ApplicationDatabase.OpenAsync(directory))
+            using (var initial = await TestDatabase.OpenAsync(directory))
             {
             }
             SqliteConnection.ClearAllPools();

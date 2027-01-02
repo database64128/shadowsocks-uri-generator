@@ -25,7 +25,7 @@ public class RegistrationWorkflowIntegrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var (Token, ExpiresAt) = await IssueRegistrationToken(directory);
             var botIssue = await IssueRegistrationToken(directory, "--hours", "6");
             await Assert.That((ExpiresAt - DateTimeOffset.UtcNow) > TimeSpan.FromHours(23)).IsTrue();

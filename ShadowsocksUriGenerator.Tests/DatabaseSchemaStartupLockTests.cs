@@ -113,7 +113,7 @@ public class DatabaseSchemaStartupLockTests
 
     private static async Task CreateV3Async(string root)
     {
-        var store = await ApplicationDatabase.OpenAsync(root);
+        var store = await TestDatabase.OpenAsync(root);
         await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
         await store.ExecuteAsync(db => db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(setters => setters
             .SetProperty(x => x.ApiServerBaseUrl, "https://example.test")));
@@ -164,13 +164,13 @@ public class DatabaseSchemaStartupLockTests
         var root = NewDirectory();
         try
         {
-            await ApplicationDatabase.OpenAsync(root);
+            await TestDatabase.OpenAsync(root);
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var writer = new SqliteConnection(ConnectionString(path));
             await writer.OpenAsync();
             await using var transaction = writer.BeginTransaction();
             await ExecuteAsync(writer, "UPDATE Revisions SET Revision=42 WHERE Id=1", transaction);
-            var opening = Task.Run(() => ApplicationDatabase.OpenAsync(root));
+            var opening = Task.Run(() => TestDatabase.OpenAsync(root));
             using var timeout = new CancellationTokenSource();
             var completed = await Task.WhenAny(opening, Task.Delay(TimeSpan.FromSeconds(2), timeout.Token)) == opening;
             timeout.Cancel();
@@ -226,7 +226,7 @@ public class DatabaseSchemaStartupLockTests
             var openings = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
             {
                 await gate.Task;
-                return await ApplicationDatabase.OpenAsync(root);
+                return await TestDatabase.OpenAsync(root);
             })).ToArray();
             gate.SetResult();
             var stores = await Task.WhenAll(openings);
@@ -250,7 +250,7 @@ public class DatabaseSchemaStartupLockTests
                  'OutlineServerApplyDefaultUserOnAssociation', 'OutlineServerApplyDataLimitOnAssociation', 'OutlineServerGlobalDefaultUser')
                 """;
             await Assert.That(Convert.ToInt32(await command.ExecuteScalarAsync())).IsEqualTo(0);
-            var reopened = await ApplicationDatabase.OpenAsync(root);
+            var reopened = await TestDatabase.OpenAsync(root);
             await Assert.That((await reopened.GetSettingsAsync()).ApiServerBaseUrl).IsEqualTo("https://example.test/secret");
         }
         finally { TestDirectory.Delete(root, recursive: true); }
@@ -292,13 +292,13 @@ public class DatabaseSchemaStartupLockTests
         var root = NewDirectory();
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(root);
+            var store = await TestDatabase.OpenAsync(root);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var connection = new SqliteConnection(ConnectionString(path));
             await connection.OpenAsync();
             await ExecuteAsync(connection, "DROP TABLE bearer_tokens");
-            var reopened = await ApplicationDatabase.OpenAsync(root);
+            var reopened = await TestDatabase.OpenAsync(root);
             await Assert.That(await reopened.FindUserAsync("alice")).IsNotNull();
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='bearer_tokens'";
@@ -313,7 +313,7 @@ public class DatabaseSchemaStartupLockTests
         var root = NewDirectory();
         try
         {
-            await ApplicationDatabase.OpenAsync(root);
+            await TestDatabase.OpenAsync(root);
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var connection = new SqliteConnection(ConnectionString(path));
             await connection.OpenAsync();
@@ -346,14 +346,14 @@ public class DatabaseSchemaStartupLockTests
         var root = NewDirectory();
         try
         {
-            await ApplicationDatabase.OpenAsync(root);
+            await TestDatabase.OpenAsync(root);
             var path = Path.Combine(root, ApplicationDatabase.DefaultFileName);
             await using var connection = new SqliteConnection(ConnectionString(path));
             await connection.OpenAsync();
             await ExecuteAsync(connection, sql);
             try
             {
-                await ApplicationDatabase.OpenAsync(root);
+                await TestDatabase.OpenAsync(root);
                 throw new Exception("Expected the invalid schema to be rejected.");
             }
             catch (Exception ex) when (ex is InvalidDataException or SqliteException) { }
@@ -375,7 +375,7 @@ public class DatabaseSchemaStartupLockTests
             var starts = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
             {
                 await gate.Task;
-                return await ApplicationDatabase.OpenAsync(root);
+                return await TestDatabase.OpenAsync(root);
             })).ToArray();
             gate.SetResult();
             var stores = await Task.WhenAll(starts);
@@ -392,7 +392,7 @@ public class DatabaseSchemaStartupLockTests
         var root = NewDirectory();
         try
         {
-            var initial = await ApplicationDatabase.OpenAsync(root);
+            var initial = await TestDatabase.OpenAsync(root);
             await new AdminDatabase(initial.Options).AddUsersAsync(["alice", "bob"]);
             await new GroupDatabase(initial.Options).AddAsync(["alpha"], "alice", isPublic: false, null, null);
             await new GroupDatabase(initial.Options).SetCredentialAsync("alpha", "aes-256-gcm", "secret", ["alice", "bob"], allUsers: false, generate: false, overwrite: true);
@@ -428,7 +428,7 @@ public class DatabaseSchemaStartupLockTests
             var openings = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
             {
                 await gate.Task;
-                return await ApplicationDatabase.OpenAsync(root);
+                return await TestDatabase.OpenAsync(root);
             })).ToArray();
             gate.SetResult();
             var stores = await Task.WhenAll(openings);

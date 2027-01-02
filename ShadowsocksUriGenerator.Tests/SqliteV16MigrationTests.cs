@@ -183,7 +183,7 @@ public sealed class SqliteV16MigrationTests
                 await RewindToV15Async(connection);
             }
 
-            var stores = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => ApplicationDatabase.OpenAsync(directory.FullName))));
+            var stores = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => TestDatabase.OpenAsync(directory.FullName))));
 
             foreach (var store in stores)
                 await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);

@@ -347,7 +347,7 @@ public class Ssmv1SecurityTests
 
             for (int i = 0; i < 2; i++)
             {
-                var upgraded = await ApplicationDatabase.OpenAsync(directory);
+                var upgraded = await TestDatabase.OpenAsync(directory);
                 await Assert.That(await upgraded.ReadAsync(async db => (await db.Revisions.SingleAsync()).SchemaVersion)).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
                 var owned = await upgraded.FindGroupAsync("owned");
                 await Assert.That(owned!.OwnerUserId).IsEqualTo(OwnerId);
@@ -414,7 +414,7 @@ public class Ssmv1SecurityTests
         Directory.CreateDirectory(directory);
         try
         {
-            await test(await ApplicationDatabase.OpenAsync(directory), directory);
+            await test(await TestDatabase.OpenAsync(directory), directory);
         }
         finally
         {

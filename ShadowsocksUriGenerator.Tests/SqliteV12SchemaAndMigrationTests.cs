@@ -16,7 +16,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var collectedAt = new DateTimeOffset(2026, 6, 1, 12, 34, 56, TimeSpan.Zero);
             var outlineCreatedAt = new DateTimeOffset(2025, 1, 15, 8, 0, 0, TimeSpan.Zero);
 
@@ -155,8 +155,8 @@ public sealed class SqliteV12SchemaAndMigrationTests
             }
 
             // Upgrade v11 -> v12.
-            var store = await ApplicationDatabase.OpenAsync(directory);
-            await ApplicationDatabase.OpenAsync(freshDirectory);
+            var store = await TestDatabase.OpenAsync(directory);
+            await TestDatabase.OpenAsync(freshDirectory);
 
             // Post-upgrade: schema version is 12 and sqlite_sequence is completely removed.
             await using (var afterConn = OpenRawConnection(dbPath))
@@ -238,7 +238,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
             await CreateV11DatabaseAsync(dbPath, null, 0, userDataLimit: invalidValue);
 
-            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            await Assert.That(() => TestDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
 
             await using var conn = OpenRawConnection(dbPath);
             await conn.OpenAsync();
@@ -379,7 +379,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         Directory.CreateDirectory(freshDirectory);
         try
         {
-            await ApplicationDatabase.OpenAsync(freshDirectory);
+            await TestDatabase.OpenAsync(freshDirectory);
             var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
             File.Copy(Path.Combine(freshDirectory, ApplicationDatabase.DefaultFileName), dbPath);
 
@@ -416,7 +416,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                 await insert.ExecuteNonQueryAsync();
             }
 
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var settings = await store.GetSettingsAsync();
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo(expectedBaseUrl);
             await Assert.That(settings.ApiRequestConcurrency).IsEqualTo(expectedConcurrency);
@@ -451,7 +451,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         Directory.CreateDirectory(freshDirectory);
         try
         {
-            var freshStore = await ApplicationDatabase.OpenAsync(freshDirectory);
+            var freshStore = await TestDatabase.OpenAsync(freshDirectory);
             await new RegistrationTokenStore(freshStore.Options).IssueRegistrationAsync(TimeSpan.FromHours(1));
             freshStore.Dispose();
 
@@ -485,7 +485,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                     """);
             }
 
-            var upgradedStore = await ApplicationDatabase.OpenAsync(directory);
+            var upgradedStore = await TestDatabase.OpenAsync(directory);
             var upper = (await upgradedStore.FindMembershipAsync("Alice", "alpha"))!;
             var lower = (await upgradedStore.FindMembershipAsync("alice", "alpha"))!;
             await Assert.That(upper.RemoteUserName).IsEqualTo("Alice");
@@ -521,7 +521,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
             }
 
             upgradedStore.Dispose();
-            var ex = await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            var ex = await Assert.That(() => TestDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
             await Assert.That(ex!.Message).Contains($"Unsupported SQLite schema version {StorageDatabase.CurrentSchemaVersion + 1}; expected {StorageDatabase.CurrentSchemaVersion}.");
 
             // Corrupted database missing the unique RemoteUserName index is also rejected.
@@ -533,7 +533,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                     DROP INDEX "IX_Memberships_GroupId_RemoteUserName";
                     """);
             }
-            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            await Assert.That(() => TestDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
         }
         finally
         {
@@ -552,7 +552,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            (await ApplicationDatabase.OpenAsync(directory)).Dispose();
+            (await TestDatabase.OpenAsync(directory)).Dispose();
             var dbPath = Path.Combine(directory, ApplicationDatabase.DefaultFileName);
             await using (var connection = OpenRawConnection(dbPath))
             {
@@ -574,7 +574,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                     """);
             }
 
-            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            await Assert.That(() => TestDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
 
             await using var verify = OpenRawConnection(dbPath);
             await verify.OpenAsync();
@@ -601,7 +601,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
         Directory.CreateDirectory(directory);
         try
         {
-            (await ApplicationDatabase.OpenAsync(directory)).Dispose();
+            (await TestDatabase.OpenAsync(directory)).Dispose();
             await using (var connection = OpenRawConnection(Path.Combine(directory, ApplicationDatabase.DefaultFileName)))
             {
                 await connection.OpenAsync();
@@ -611,7 +611,7 @@ public sealed class SqliteV12SchemaAndMigrationTests
                     """);
             }
 
-            await Assert.That(() => ApplicationDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
+            await Assert.That(() => TestDatabase.OpenAsync(directory)).Throws<InvalidDataException>();
         }
         finally
         {

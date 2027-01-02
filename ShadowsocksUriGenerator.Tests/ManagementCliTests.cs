@@ -15,7 +15,7 @@ public class ManagementCliTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
             var alice = await store.FindUserAsync("alice");
             await store.WriteAsync(db =>
@@ -83,7 +83,7 @@ public class ManagementCliTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, "user", "add", "alice", "bob")).ExitCode).IsEqualTo(0);
 
             var (ExitCode, Output) = await Run(directory, "group", "add", "team", "--type", "public");

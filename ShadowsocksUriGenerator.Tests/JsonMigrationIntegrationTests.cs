@@ -30,7 +30,7 @@ public class JsonMigrationIntegrationTests
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "TelegramBotConfig.json"))).IsEqualTo(botJson);
 
             var options = new DbContextOptionsBuilder<StorageContext>().UseSqlite($"Data Source={database};Pooling=False").Options;
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var alice = await store.FindUserAsync("alice");
             var membership = await store.FindMembershipAsync("alice", "alpha");
             var node = await store.FindNodeAsync("alpha", "node");
@@ -90,7 +90,7 @@ public class JsonMigrationIntegrationTests
             await File.WriteAllTextAsync(Path.Combine(directory, "Nodes.json"), json);
             var (exitCode, _) = await RunMigration(directory, Path.Combine(directory, ApplicationDatabase.DefaultFileName));
             await Assert.That(exitCode).IsEqualTo(0);
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             var nodes = await store.ReadAsync(db => db.Nodes.OrderBy(x => x.Id).ToArrayAsync());
             await Assert.That(nodes.Select(x => x.Port).SequenceEqual([1001, 1002, 1003, 1004, 2001])).IsTrue();
             await Assert.That(nodes[0].Uuid).IsEqualTo(Guid.Parse("00112233-4455-4677-8899-aabbccddeeff"));
@@ -138,7 +138,7 @@ public class JsonMigrationIntegrationTests
             using (var response = await server.Client.GetAsync("/openapi/v1.json"))
                 await Assert.That(response.IsSuccessStatusCode).IsTrue();
 
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             await Assert.That(await store.ReadAsync(db => db.Revisions.Select(x => x.SchemaVersion).SingleAsync())).IsEqualTo(StorageDatabase.CurrentSchemaVersion);
             await Assert.That(await store.ReadAsync(async db => await db.Probes.CountAsync() + await db.ProbeRuns.CountAsync()
                 + await db.ProbeResults.CountAsync() + await db.ProbeNodeStates.CountAsync())).IsEqualTo(0);
@@ -189,7 +189,7 @@ public class JsonMigrationIntegrationTests
             await Assert.That(exitCode).IsEqualTo(0);
             await Assert.That(output).Contains("Telegram user 999");
             await Assert.That(output).Contains("missing from Users.json");
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var associations = await store.ReadAsync(db => db.BotAssociations.AsNoTracking().ToArrayAsync());
             await Assert.That(associations.Length).IsEqualTo(1);
             await Assert.That(associations.Single().TelegramUserId).IsEqualTo(123);

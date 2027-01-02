@@ -13,7 +13,7 @@ public class RegistrationTokenStorageTests
         public async Task InitializeAsync()
         {
             Directory.CreateDirectory(DirectoryPath);
-            Store = await ApplicationDatabase.OpenAsync(DirectoryPath);
+            Store = await TestDatabase.OpenAsync(DirectoryPath);
         }
 
         public ValueTask DisposeAsync()

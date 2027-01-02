@@ -9,7 +9,7 @@ public class NodeDatabaseTests
     {
         string directory = Path.Combine(Environment.CurrentDirectory, $"node-database-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
-        var store = await ApplicationDatabase.OpenAsync(directory);
+        var store = await TestDatabase.OpenAsync(directory);
         try
         {
             await store.WriteAsync(db =>

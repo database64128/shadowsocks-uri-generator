@@ -12,7 +12,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
     public async Task UpgradePreservesLegacySecretsOwnershipTokensAndAssociations()
     {
         await using var database = await V2Database.CreateAsync();
-        var store = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        var store = await TestDatabase.OpenAsync(database.DirectoryPath);
         await AssertV5DroppedStaticSettingsAsync(database.DatabasePath);
 
         var alice = await store.FindUserAsync("alice");
@@ -77,7 +77,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
     public async Task ReopeningCurrentSchemaRepairsLowercaseGuidText()
     {
         await using var database = await V2Database.CreateAsync();
-        _ = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        _ = await TestDatabase.OpenAsync(database.DirectoryPath);
         var expected = Guid.Parse("00112233-4455-4677-8899-aabbccddeeff");
         await using (var connection = new SqliteConnection($"Data Source={database.DatabasePath};Pooling=False"))
         {
@@ -88,7 +88,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
             await command.ExecuteNonQueryAsync();
         }
 
-        var reopened = await ApplicationDatabase.OpenAsync(database.DirectoryPath);
+        var reopened = await TestDatabase.OpenAsync(database.DirectoryPath);
         await Assert.That(await reopened.ReadAsync(db => db.Nodes.AsNoTracking().AnyAsync(x => x.Uuid == expected))).IsTrue();
         SqliteConnection.ClearAllPools();
     }
@@ -106,7 +106,7 @@ public sealed class SqliteV2ToV5MigrationIntegrationTests
                 bobSecret: bobSecret,
                 groupOwnerSecret: sharedOrMissing);
 
-            await Assert.That(() => ApplicationDatabase.OpenAsync(database.DirectoryPath)).Throws<InvalidDataException>();
+            await Assert.That(() => TestDatabase.OpenAsync(database.DirectoryPath)).Throws<InvalidDataException>();
             await AssertV2DatabaseUnchanged(database.DatabasePath);
         }
     }

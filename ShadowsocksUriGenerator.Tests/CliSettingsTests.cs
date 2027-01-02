@@ -17,7 +17,7 @@ public class CliSettingsTests
             var get = await Run(directory, ["settings", "get"]);
             await Assert.That(get.ExitCode).IsEqualTo(0);
             await Assert.That(get.Output).Contains("https://example.com");
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var settings = await store.GetSettingsAsync();
             await Assert.That(settings.SsmTrafficRetentionDays).IsEqualTo(42);
             await Assert.That(settings.ApiServerBaseUrl).IsEqualTo("https://example.com");
@@ -64,7 +64,7 @@ public class CliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             var added = await Task.WhenAll(Run(directory, ["user", "add", "alice"]), Run(directory, ["user", "add", "bob"]));
             foreach (var (ExitCode, Output) in added)
                 await Assert.That(ExitCode).IsEqualTo(0);
@@ -233,7 +233,7 @@ public class CliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await store.WriteAsync(db =>
             {
                 db.Groups.AddRange(
@@ -290,7 +290,7 @@ public class CliSettingsTests
         var directory = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, ["group", "add", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388", "--tcp-fast-open", "true"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "edit", "alpha", "one", "--add-tags", "fast"])).ExitCode).IsEqualTo(0);
@@ -318,7 +318,7 @@ public class CliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, ["user", "add", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "add", "alpha"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388"])).ExitCode).IsEqualTo(0);
@@ -385,7 +385,7 @@ public class CliSettingsTests
         Directory.CreateDirectory(directory);
         try
         {
-            var store = await ApplicationDatabase.OpenAsync(directory);
+            var store = await TestDatabase.OpenAsync(directory);
             await Assert.That((await Run(directory, ["user", "add", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["group", "add", "alpha", "--owner", "alice"])).ExitCode).IsEqualTo(0);
             await Assert.That((await Run(directory, ["node", "add", "alpha", "one", "example.com", "8388", "--owner", "alice"])).ExitCode).IsEqualTo(0);

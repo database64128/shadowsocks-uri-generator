@@ -180,7 +180,7 @@ public sealed class ClientCertificateTests
         using var trusted = root.Issue(ClientAuthentication);
         await RunAsync(root.Pem, ["Https:Url=https://127.0.0.1:0"], async (server, directory) =>
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory);
+            using var store = await TestDatabase.OpenAsync(directory);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice"]);
             var (managementToken, managementHash) = ManagementToken.Generate();
             await new ManagementTokenStore(store.Options).CreateAsync("alice", "primary", managementHash);

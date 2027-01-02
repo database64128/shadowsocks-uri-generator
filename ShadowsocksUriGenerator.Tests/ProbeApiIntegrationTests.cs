@@ -17,7 +17,7 @@ public sealed class ProbeApiIntegrationTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            using var store = await ApplicationDatabase.OpenAsync(directory.FullName);
+            using var store = await TestDatabase.OpenAsync(directory.FullName);
             await new AdminDatabase(store.Options).AddUsersAsync(["alice", "bob"]);
             var groups = new GroupDatabase(store.Options);
             await groups.AddAsync(["private"], null, isPublic: false, null, null);

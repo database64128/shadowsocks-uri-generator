@@ -55,6 +55,9 @@ internal static class TestDatabase
 
     public const string RecreateV14NodesSql = DropProbeTablesSql + "DROP TABLE NodeValues; DROP TABLE Nodes; " + CreateLegacyNodeTablesSql;
 
+    public static Task<StorageDatabase> OpenAsync(string directory, CancellationToken cancellationToken = default) =>
+        ApplicationDatabase.OpenAsync(Path.Combine(directory, ApplicationDatabase.DefaultFileName), cancellationToken);
+
     public static async Task<string[]> ReadSchemaAsync(SqliteConnection connection)
     {
         await using var command = connection.CreateCommand();
